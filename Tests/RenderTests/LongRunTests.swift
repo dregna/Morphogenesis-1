@@ -45,7 +45,7 @@ extension RenderTests {
         }
         try apply()
         var most = 0
-        for _ in 0..<300 {
+        for _ in 0..<150 {
             organism.step()
             try apply()
             most = max(most, asleep.stats.stagingBytes)

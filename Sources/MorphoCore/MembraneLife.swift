@@ -42,16 +42,25 @@ extension Organism {
     private func tend(_ membrane: inout Membrane, _ a: Branch, _ b: Branch, for duration: Double) {
         let isHeld = a.bearsMembranes && b.bearsMembranes
         membrane.age += duration
+        membrane.size = max(membrane.size, membraneSize(a, membrane.rangeA.start, b, membrane.rangeB.start))
+        // The stouter a web, the slower it lives: it comes, feeds, starves and goes slowly.
+        let bulk = membrane.bulk, slowness = bulk.squareRoot()
         // Old tissue is dearer to keep, and in the end it fails.
-        let age = membrane.age / (config.membraneLifespan * sqrt(membrane.scale))
-        let upkeep = config.membraneUpkeep * membrane.energy * duration * (1 + age * age)
+        let age = membrane.age / (config.membraneLifespan * sqrt(membrane.size))
+        let upkeep = config.membraneUpkeep * membrane.energy * duration * (1 + age * age) / bulk
         let paid = isHeld ? pay(upkeep, from: a, b, inFull: false) : 0
         economy.membranes.burned += paid
         // Met in full, rounding aside.
         let supply = !isHeld ? 0 : paid < upkeep * (1 - 1e-9) ? paid / upkeep : 1
 
-        // One lean turn does no harm.
-        membrane.nourishment += (supply - membrane.nourishment) * (1 - exp(-duration / 40))
+        // What its branches fail to give it takes from its own tissue, and grows thinner.
+        let eaten = min(membrane.energy, upkeep - paid)
+        let left = membrane.energy > 0 ? 1 - eaten / membrane.energy : 1
+        membrane.energy -= eaten
+        economy.membranes.burned += eaten
+
+        // One lean turn does no harm, and a stout web lives through a famine.
+        membrane.nourishment += (supply - membrane.nourishment) * (1 - exp(-duration / (40 * bulk * bulk * slowness)))
         let nourishment = membrane.nourishment
 
         mend(&membrane, a, b, supply: supply, for: duration)
@@ -60,15 +69,16 @@ extension Organism {
         let condition = nourishment * (1 - membrane.tear) * min(1, max(0, 2 - age))
         let prospect = isHeld ? min(max((condition - 0.3) / 0.7, 0), 1) : 0
         // One that starves takes twice as long to fade as one that has lost its hold.
-        let fade = config.membraneFade * (isHeld ? 2 : 1)
-        let vitality = min(max(prospect, membrane.vitality - duration / fade),
-                           membrane.vitality + duration / Self.membraneRise)
+        let fade = config.membraneFade * (isHeld ? 2 : 1) * slowness
+        let risen = supply < 1 ? membrane.vitality * left
+            : membrane.vitality + duration / (Self.membraneRise * slowness)
+        let vitality = min(max(prospect, membrane.vitality - duration / fade), risen)
         // Without food the tissue shrinks, which pulls it taut.
         var width = membrane.restWidth
         if membrane.span > width {
-            width += (membrane.span - width) * (1 - exp(-duration * nourishment / config.membraneRelaxation))
+            width += (membrane.span - width) * (1 - exp(-duration * nourishment / (config.membraneRelaxation * slowness)))
         }
-        width *= 1 - (1 - nourishment) * duration / 150
+        width *= 1 - (1 - nourishment) * duration / (150 * bulk)
         var reach = membrane.rangeA.length, span = membrane.span
         if isHeld, supply >= 1, membrane.tension < membrane.daring, membrane.tear < 0.2, age < 1,
            let further = extend(membrane, a, b, for: duration) {
@@ -81,7 +91,11 @@ extension Organism {
         if wanted <= membrane.energy {
             release(membrane.energy - wanted, to: a, b, at: membrane)
         } else if pay(wanted - membrane.energy, from: a, b, inFull: true) <= 0 {
-            // Then its size and vitality stay as they are for this turn.
+            // Then its size stays as it is for this turn, and so does its vitality, as far as
+            // there is tissue for it.
+            let whole = membrane.substance(length: membrane.rangeA.length, width: membrane.restWidth, vitality: 1,
+                                           config: config)
+            if whole > 0 { membrane.vitality = min(membrane.vitality, membrane.energy / whole) }
             adjust(&membrane, age: age, for: duration)
             return
         }
@@ -90,8 +104,8 @@ extension Organism {
             membrane.rangeA.end = membrane.rangeA.start + reach
             membrane.rangeB.end = membrane.rangeB.start + reach
             membrane.span = span
-            hang(&membrane, a, b)
         }
+        hang(&membrane, a, b)
         membrane.restWidth = width
         membrane.vitality = vitality
         adjust(&membrane, age: age, for: duration)
@@ -122,11 +136,11 @@ extension Organism {
         -> (length: Double, span: Double)? {
         let pace = membrane.kind == .frill ? 0.95 : config.membraneGrowth
         let room = min(a.membraneLimit - membrane.rangeA.start, b.membraneLimit - membrane.rangeB.start,
-                       config.membraneLength * membrane.scale)
+                       config.membraneLength * membrane.size)
         let length = min(membrane.rangeA.length + pace * min(a.fullVelocity, b.fullVelocity) * duration, room)
         guard length > membrane.rangeA.length else { return nil }
         let gap = membraneGap(a, membrane.rangeA.start + length, b, membrane.rangeB.start + length).width
-        return gap <= membraneReach(membrane.scale) ? (length, max(0, gap)) : nil
+        return gap <= membraneReach(membrane.size) ? (length, max(0, gap)) : nil
     }
 
     /// Brings what can be seen of a membrane into line with its condition, gradually.
@@ -139,15 +153,16 @@ extension Organism {
         let strain = max(0, membrane.span / membrane.restWidth - 1)
         approach(&membrane.tension, min(2, strain / elasticity), over: 5)
         approach(&membrane.perforation,
-                 min(0.9, 0.1 + 0.4 * min(1, age) + 0.15 * membrane.tension + 0.3 * membrane.tear + 0.2 * (1 - membrane.nourishment)),
+                 min(0.9, 0.1 + 0.4 * min(1, age) + 0.15 * membrane.tension + 0.3 * membrane.tear
+                    + 0.4 * (1 - membrane.nourishment)),
                  over: 40)
         let slack = min(max(0, 1 - membrane.span / membrane.restWidth), 1)
-        let fullness = min(1, membrane.rangeA.length / (3 * membrane.scale))
+        let fullness = min(1, membrane.rangeA.length / (3 * membrane.size))
         approach(&membrane.ruffle, membrane.kind == .frill ? fullness * (0.55 + 0.45 * membrane.temperament) : 0.4 * slack,
                  over: 40)
         // It thickens with age, and is drawn thin where it is stretched.
         let body = (0.4 + 0.6 * min(1, 2 * age)) / (1 + 0.3 * membrane.tension)
-        membrane.thickness = config.membraneThickness * membrane.scale * body * membrane.vitality
+        membrane.thickness = config.membraneThickness * membrane.size * body * membrane.vitality
         for handle in membrane.handles { veil.setRadius(membrane.ballRadius, of: handle) }
     }
 
@@ -188,10 +203,15 @@ extension Organism {
     // MARK: Presence
 
     /// Puts balls into `veil` as far as the membrane reaches: one in the middle between its
-    /// sides at every `ballSpacing`.
+    /// sides at every `ballSpacing`. They move outward as it gains in size.
     func hang(_ membrane: inout Membrane, _ a: Branch, _ b: Branch) {
+        if membrane.hungAt != membrane.size {
+            membrane.handles.forEach { veil.remove($0) }
+            membrane.handles = []
+            membrane.hungAt = membrane.size
+        }
         while case let count = membrane.handles.count, count < Membrane.ballLimit,
-              case let s = Double(count + 1) * Membrane.ballSpacing * membrane.scale, s <= membrane.rangeA.length {
+              case let s = Double(count + 1) * Membrane.ballSpacing * membrane.size, s <= membrane.rangeA.length {
             let middle = membraneGap(a, membrane.rangeA.start + s, b, membrane.rangeB.start + s).middle
             membrane.handles.append(veil.insert(position: middle, radius: membrane.ballRadius,
                                                 branch: membrane.id, node: count))
@@ -215,18 +235,18 @@ extension Organism {
 
     /// `b` is the membrane's `branchB`, at whose end of the free edge the event is placed.
     private func record(_ change: BioEvent.MembraneChange.Change, of membrane: Membrane, _ b: Branch) {
-        events.record(.membrane, time: time, branch: b, magnitude: membrane.scale,
+        events.record(.membrane, time: time, branch: b, magnitude: membrane.size,
                       at: b.sample(at: membrane.rangeB.end).position,
                       membrane: .init(id: membrane.id, change: change))
     }
 }
 
 extension Membrane {
-    /// Distance between balls, at scale 1, and how many there are at most.
+    /// Distance between balls, at size 1, and how many there are at most.
     static let ballSpacing = 1.5
     static let ballLimit = 4
     /// Young and failing membranes are hardly in the way.
-    var ballRadius: Double { 0.4 * scale * vitality }
+    var ballRadius: Double { 0.4 * size * vitality }
 
     /// What sets this one apart from others, 0 to 1.
     fileprivate var temperament: Double { Double(seed >> 8 & 0xFFFF) / 0xFFFF }
@@ -240,7 +260,7 @@ extension Membrane {
 
     /// What is reported once it has changed enough, each in proportion to its range.
     fileprivate var attributes: SIMD8<Float> {
-        SIMD8(Float(tension), Float(20 * thickness / scale), Float(perforation), Float(ruffle),
+        SIMD8(Float(tension), Float(20 * thickness / size), Float(perforation), Float(ruffle),
               Float(vitality), Float(tear), 0, 0)
     }
 

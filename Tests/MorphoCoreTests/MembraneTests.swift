@@ -62,8 +62,11 @@ import simd
                 }
                 let shares = [m.perforation, m.ruffle, m.vitality, m.tear, m.tension / 2, m.nourishment]
                 check(shares.allSatisfy { $0 >= 0 && $0 <= 1 }, "attributes are bounded")
-                check(m.thickness >= 0 && m.thickness <= config.membraneThickness * m.scale, "thickness is bounded")
+                check(m.thickness >= 0 && m.thickness <= config.membraneThickness * m.size, "thickness is bounded")
+                check(m.size >= m.scale && m.size < 20, "size is bounded")
                 check(m.energy >= 0 && m.energy.isFinite, "energy is bounded")
+                let tissue = m.substance(length: m.rangeA.length, width: m.restWidth, vitality: m.vitality, config: config)
+                check(m.energy >= tissue * (1 - 1e-9), "what is alive is paid for")
 
                 guard let before = known[m.id] else {
                     check(m.id > largestID, "IDs are never reused")
@@ -75,13 +78,14 @@ import simd
                     continue
                 }
                 check(m.age >= before.age, "age only rises")
+                check(m.size >= before.size && m.size - before.size < 0.05 * m.size, "size only rises, gradually")
                 check(m.rangeA.start == before.rangeA.start && m.rangeB.start == before.rangeB.start, "starts stay")
                 for (now, then, branch) in [(m.rangeA, before.rangeA, a), (m.rangeB, before.rangeB, b)] {
                     check(now.end >= then.end && now.end - then.end <= branch.fullVelocity * turn + 1e-9,
                           "ends advance no faster than tips")
                 }
                 check(abs(m.vitality - before.vitality) <= turn / min(config.membraneFade, 40) + 1e-9, "vitality is gradual")
-                check(abs(m.thickness - before.thickness) < 0.08 * config.membraneThickness * m.scale, "thickness is gradual")
+                check(abs(m.thickness - before.thickness) < 0.08 * config.membraneThickness * m.size, "thickness is gradual")
                 check(abs(m.perforation - before.perforation) < 0.05 && abs(m.ruffle - before.ruffle) < 0.05,
                       "openings and folds are gradual")
                 check(m.tear - before.tear <= turn / 15 + 1e-9, "tears open gradually")
@@ -92,7 +96,7 @@ import simd
                 let last = reported[m.id]!
                 for (now, then) in [(m.tension, last.tension), (m.perforation, last.perforation), (m.ruffle, last.ruffle),
                                     (m.vitality, last.vitality), (m.tear, last.tear),
-                                    (20 * m.thickness / m.scale, 20 * last.thickness / m.scale)] {
+                                    (20 * m.thickness / m.size, 20 * last.thickness / last.size)] {
                     check(abs(now - then) <= 0.05 + 1e-6, "gradual change is reported past its threshold")
                 }
 
@@ -101,11 +105,11 @@ import simd
                     for u in stride(from: 0, through: 1, by: 0.25) {
                         let (sA, sB) = m.places(at: u)
                         let width = membraneGap(a, sA, b, sB).width
-                        check(width <= organism.membraneReach(m.scale) * 1.02, "never wider than the limit")
+                        check(width <= organism.membraneReach(m.size) * 1.02, "never wider than the limit")
                     }
                 }
                 if m.perforation > 0.3 { seen["perforated", default: 0] += 1 }
-                if m.thickness > 0.6 * config.membraneThickness * m.scale { seen["thickened", default: 0] += 1 }
+                if m.thickness > 0.6 * config.membraneThickness * m.size { seen["thickened", default: 0] += 1 }
                 if m.tear < before.tear { seen["healed", default: 0] += 1 }
                 if m.tear > before.tear { seen["tearing", default: 0] += 1 }
                 if m.vitality < before.vitality { seen["fading", default: 0] += 1 }
@@ -114,7 +118,7 @@ import simd
             for (id, last) in known where present[id] == nil {
                 seen["lost", default: 0] += 1
                 check(last.vitality <= turn / config.membraneFade + 1e-9, "none is removed while visible")
-                check(last.thickness <= 0.05 * config.membraneThickness * last.scale, "nor while it has any thickness")
+                check(last.thickness <= 0.05 * config.membraneThickness * last.size, "nor while it has any thickness")
                 check(organism.revision > revision, "loss raises the revision")
                 // The safeguard has had nothing to do.
                 check(organism.branch(id: last.branchA) != nil && organism.branch(id: last.branchB) != nil,
@@ -156,7 +160,7 @@ import simd
                 }
                 // Its presence for other tips lies midway between its sides.
                 for (k, handle) in m.handles.enumerated() {
-                    let s = Double(k + 1) * Membrane.ballSpacing * m.scale
+                    let s = Double(k + 1) * Membrane.ballSpacing * m.size
                     let middle = (a.sample(at: m.rangeA.start + s).position + b.sample(at: m.rangeB.start + s).position) / 2
                     let found = organism.veil.query(middle, reach: 1e-3).contains { $0.branch == m.id && $0.node == k }
                     #expect(found && abs(organism.veil.radius(of: handle) - m.ballRadius) < 1e-6)
@@ -215,6 +219,44 @@ import simd
         #expect(excess > 0.5, "\(excess)")
     }
 
+    /// Great limbs are thick for their scale, settled and old, and bear webs to match.
+    @Test func greatLimbsBearGreatWebs() {
+        var samples = 0, great = 0, settled = 0, fanned = 0, fine: [Double] = []
+        var longest = 0.0, widest = 0.0
+        for seed in 1...4 as ClosedRange<UInt64> {
+            let organism = Self.grown(seconds: 1000, seed: seed)
+            for _ in 0..<6 {
+                organism.advance(ticks: 2000)
+                samples += 1
+                for m in organism.membranes {
+                    let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                    if min(a.generation, b.generation) > 4 { fine.append(m.bulk) }
+                    let radius = min(a.surfaceRadius(at: m.rangeA.start), b.surfaceRadius(at: m.rangeB.start))
+                    guard max(a.generation, b.generation) <= 2, radius > 0.8, m.vitality > 0.2 else { continue }
+                    var length = 0.0, width = 0.0
+                    for k in 1...20 {
+                        let place = m.places(at: Double(k) / 20)
+                        let gap = membraneGap(a, place.a, b, place.b).width
+                        if gap > 0 { length += m.rangeA.length / 20 }
+                        width = max(width, gap)
+                    }
+                    // Both comparable to the thickness of the limbs.
+                    guard length > radius, width > 0.7 * radius else { continue }
+                    great += 1
+                    if m.kind == .frill { fanned += 1 }
+                    if !a.isGrowing && !b.isGrowing { settled += 1 }
+                    longest = max(longest, length)
+                    widest = max(widest, width)
+                }
+            }
+        }
+        #expect(Double(great) / Double(samples) > 4, "\(great) in \(samples)")
+        #expect(settled > great / 3 && fanned > 0, "\(settled) settled, \(fanned) frills")
+        #expect(longest > 10 && widest > 6, "\(longest) by \(widest)")
+        // On twigs they go by scale, as thickness hardly matters there.
+        #expect(fine.count > 100 && fine.sorted()[fine.count / 2] < 1.3)
+    }
+
     @Test func theCountIsCappedAndDensityZeroPreventsThem() {
         var config = Self.small
         config.maxMembranes = 5
@@ -249,6 +291,28 @@ import simd
             #expect(values.allSatisfy { $0 >= 0 && $0 <= 1 })
             #expect(values.max()! - values.min()! > 0.3)
         }
+    }
+
+    /// Growth and youth are what twigs need. Great limbs may be settled and mature.
+    @Test func maturityDoesNotKeepGreatLimbsFromWebs() {
+        var stout = 0, slight = 0
+        for seed in 1...4 as ClosedRange<UInt64> {
+            let organism = Self.grown(seconds: 1400, seed: seed)
+            for site in organism.branches.flatMap({ organism.membraneSites(of: $0) })
+            where !site.a.isGrowing && !site.b.isGrowing {
+                let score = organism.score(site)
+                let age = max(site.a.senescence(at: organism.time), site.b.senescence(at: organism.time))
+                guard age > 0.7, age < 1 else { continue }
+                if site.bulk > 2 {
+                    stout += 1
+                    #expect(score.velocity > 0.45 && score.age > 0.2)
+                } else if site.bulk < 1.2 {
+                    slight += 1
+                    #expect(score.velocity < 0.2 && score.age < 0.15)
+                }
+            }
+        }
+        #expect(stout > 5 && slight > 5, "\(stout), \(slight)")
     }
 
     @Test func theGenomeInclinesToMembranes() {
@@ -359,6 +423,33 @@ import simd
         }
         #expect(starved + orphaned >= count)
         #expect(starved > 9 * orphaned, "\(starved) starved, \(orphaned) lost a branch first")
+    }
+
+    /// The famine at the end of the yolk, as it comes of itself.
+    @Test func stoutWebsOutliveAFamineAndGrowThin() {
+        var stout = (all: 0, left: 0), slight = (all: 0, left: 0), thinnest = 1.0, openest = 0.0
+        for seed in 1...4 as ClosedRange<UInt64> {
+            let organism = Organism(seed: seed, config: .standard)
+            while organism.economy.yolk > 0 { organism.advance(ticks: 10) }
+            organism.advance(ticks: 300)
+            let before = organism.membranes.filter { $0.vitality > 0.3 }
+            organism.advance(ticks: 1700)
+            for m in before {
+                let now = organism.membrane(id: m.id)
+                // Hunger is what this is about, not the loss of a limb.
+                guard [m.branchA, m.branchB].allSatisfy({ organism.branch(id: $0)?.bearsMembranes == true }) else { continue }
+                if m.bulk > 1.7 {
+                    stout = (stout.all + 1, stout.left + (now == nil ? 0 : 1))
+                    thinnest = min(thinnest, now?.vitality ?? 1)
+                    openest = max(openest, now?.perforation ?? 0)
+                } else if m.bulk < 1.2 {
+                    slight = (slight.all + 1, slight.left + (now == nil ? 0 : 1))
+                }
+            }
+        }
+        #expect(stout.all >= 6 && 3 * stout.left >= 2 * stout.all, "\(stout)")
+        #expect(slight.all >= 20 && 4 * slight.left < slight.all, "\(slight)")
+        #expect(thinnest < 0.7 && openest > 0.35, "\(thinnest), \(openest)")
     }
 
     // MARK: Loss
@@ -509,7 +600,7 @@ import simd
         let fields: [(String, WritableKeyPath<Membrane, Double>)] = [
             ("tension", \.tension), ("thickness", \.thickness), ("perforation", \.perforation), ("ruffle", \.ruffle),
             ("age", \.age), ("vitality", \.vitality), ("tear", \.tear), ("energy", \.energy), ("span", \.span),
-            ("restWidth", \.restWidth), ("nourishment", \.nourishment), ("startA", \.rangeA.start), ("endA", \.rangeA.end),
+            ("restWidth", \.restWidth), ("size", \.size), ("nourishment", \.nourishment), ("startA", \.rangeA.start), ("endA", \.rangeA.end),
             ("startB", \.rangeB.start), ("endB", \.rangeB.end),
         ]
         for (name, field) in fields { #expect(isNoticed { $0[keyPath: field] += 1e-9 }, "\(name)") }
@@ -537,6 +628,7 @@ import simd
             let copy = try JSONDecoder().decode(Membrane.self, from: JSONEncoder().encode(membrane))
             // Both follow from the rest.
             membrane.handles = []
+            membrane.hungAt = 0
             membrane.reported = .zero
             #expect(copy == membrane)
         }

@@ -46,7 +46,6 @@ import simd
         // The great limbs are not those of old.
         let now = Set(organism.branches.filter { $0.generation == 1 }.map(\.id))
         #expect(!now.subtracting(limbs).isEmpty)
-        #expect(!limbs.subtracting(now).isEmpty)
         #expect(before.collapses > 5)
         #expect(simd_length(organism.root.sample(at: organism.root.length).position) < 95)
     }
@@ -77,6 +76,26 @@ import simd
             before = stats
         }
         #expect(before.regenerations > 20)
+    }
+
+    /// Great limbs give way to others in time. When any one of them goes is a matter of
+    /// chance, so this looks at many: of those of 1000 s, 71 to 90 % in every four of seeds
+    /// 1 to 16 were gone by 4000 s, and all by 5000 s.
+    @Test func greatLimbsWithdrawInTime() async {
+        let counts = await withTaskGroup(of: (limbs: Int, gone: Int).self) { group in
+            for seed in 1...4 as ClosedRange<UInt64> {
+                group.addTask {
+                    let organism = Organism(seed: seed, config: Self.small)
+                    organism.advance(ticks: 10_000)
+                    let limbs = organism.branches.filter { $0.generation == 1 }.map(\.id)
+                    organism.advance(ticks: 30_000)
+                    return (limbs.count, limbs.filter { organism.branch(id: $0) == nil }.count)
+                }
+            }
+            return await group.reduce(into: (limbs: 0, gone: 0)) { $0 = ($0.limbs + $1.limbs, $0.gone + $1.gone) }
+        }
+        #expect(counts.limbs >= 20)
+        #expect(Double(counts.gone) > 0.4 * Double(counts.limbs), "\(counts)")
     }
 
     @Test func lifeReturnsAfterEveryTipIsKilled() {

@@ -134,31 +134,33 @@ public struct SimConfig: Codable, Equatable {
     public var closingRadius: Double = 0.35
 
     // Membranes, see `Membrane`. `membraneDensity` scales their score; zero prevents them.
-    /// Widest gap between the surfaces of two branches that a membrane spans, at scale 1.
+    /// Widest gap between the surfaces of two branches that a membrane spans, at size 1, see `Membrane.size`.
     public var membraneSpan: Double = 5
-    /// Longest stretch of a branch that one membrane takes up, at scale 1.
+    /// Longest stretch of a branch that one membrane takes up, at size 1.
     public var membraneLength: Double = 13
     /// Score, 0 to 1, that a pair of branches needs to form a membrane.
-    public var membraneThreshold: Double = 0.65
-    /// What the threshold rises by for each membrane per living branch.
-    public var membraneRestraint: Double = 2
+    public var membraneThreshold: Double = 0.6
+    /// What the threshold rises by for each membrane per living branch, between twigs. The
+    /// stouter the branches, the less it rises.
+    public var membraneRestraint: Double = 3
     /// How far the threshold moves with a family's inherited affinity, per deviation.
     public var membraneClustering: Double = 0.28
     /// What the threshold is lower for frills, whose places are few.
     public var membraneFrillBonus: Double = 0.3
     /// Speed at which a web follows its branches, relative to the slower one in full vigour.
     public var membraneGrowth: Double = 0.6
-    /// Thickness of a mature sheet at scale 1.
+    /// Thickness of a mature sheet at size 1.
     public var membraneThickness: Double = 0.05
     /// Relative stretch at which a sheet begins to tear.
     public var membraneElasticity: Double = 0.35
-    /// Seconds in which well-fed tissue widens to 1/e of what it is stretched by.
+    /// Seconds in which well-fed tissue widens to 1/e of what it is stretched by. This and the
+    /// times below are for fine growth; stouter webs take longer.
     public var membraneRelaxation: Double = 12
     /// Energy bound in a sheet per unit area, at scale 1. Finer sheets take more per area.
     public var membraneCost: Double = 0.05
     /// Share of that energy that a young sheet uses per second.
     public var membraneUpkeep: Double = 0.004
-    /// Age in seconds at which a sheet of scale 1 begins to fail.
+    /// Age in seconds at which a sheet of size 1 begins to fail.
     public var membraneLifespan: Double = 1500
     /// Seconds in which a sheet fades away once a branch lets go of it. Hunger takes twice as long.
     public var membraneFade: Double = 40

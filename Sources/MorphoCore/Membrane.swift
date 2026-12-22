@@ -31,8 +31,11 @@ public struct Membrane: Codable, Equatable {
     public let branchB: BranchID
     public internal(set) var rangeA: ArcRange
     public internal(set) var rangeB: ArcRange
-    /// Developmental scale of the finer of the two branches. Lengths go by it.
+    /// Developmental scale of the finer of the two branches.
     public let scale: Double
+    /// What its lengths go by: the scale and the thickness of its branches where it
+    /// starts, see `membraneSize`. It rises as they thicken, and never falls.
+    public internal(set) var size: Double
 
     /// Stretch relative to what the tissue bears: 0 slack, above 1 it tears. At most 2.
     public internal(set) var tension = 0.0
@@ -66,11 +69,13 @@ public struct Membrane: Codable, Equatable {
     var isTorn = false
     /// Balls in `Organism.veil`. They follow from the ranges and `vitality`.
     var handles: [SpatialHash.Handle] = []
+    /// The size for which those were placed.
+    var hungAt = 0.0
     /// The attributes as last reported to observers.
     var reported = SIMD8<Float>.zero
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, branchA, branchB, rangeA, rangeB, scale, tension, thickness, perforation, ruffle, age,
+        case id, kind, branchA, branchB, rangeA, rangeB, scale, size, tension, thickness, perforation, ruffle, age,
              vitality, tear, energy, seed, revision, span, restWidth, nourishment, isTorn
     }
 
@@ -81,12 +86,17 @@ public struct Membrane: Codable, Equatable {
         rangeA = ArcRange(start: site.startA, end: site.startA)
         rangeB = ArcRange(start: site.startB, end: site.startB)
         scale = site.scale
-        restWidth = Self.initialWidth * site.scale
+        size = site.size
+        restWidth = Self.initialWidth * site.size
         self.seed = seed
     }
 
-    /// Width at scale 1 of the slack fold with which a membrane begins.
+    /// Width at size 1 of the slack fold with which a membrane begins.
     private static let initialWidth = 1.0
+
+    /// How much stouter its branches are than their scale alone would make them: about 1
+    /// on fine growth, 3 to 8 between great limbs. Stout webs live more slowly.
+    var bulk: Double { size / scale }
 
     /// Arc lengths on the two branches that face each other at fraction `u` of the ranges,
     /// from 0 at the crotch to 1 at the free edge.
@@ -101,7 +111,7 @@ public struct Membrane: Codable, Equatable {
 
     func digest(into digest: inout StateDigest) {
         for value in [id, kind.rawValue, branchA, branchB, Int(seed), isTorn ? 1 : 0] { digest.add(value) }
-        for value in [rangeA.start, rangeA.end, rangeB.start, rangeB.end, scale, tension, thickness, perforation,
+        for value in [rangeA.start, rangeA.end, rangeB.start, rangeB.end, scale, size, tension, thickness, perforation,
                       ruffle, age, vitality, tear, energy, span, restWidth, nourishment] {
             digest.add(value)
         }
@@ -137,6 +147,14 @@ extension Branch {
 
     /// Whether a membrane can live on this branch.
     var bearsMembranes: Bool { isLiving && !isCollapsing }
+}
+
+/// The size of a membrane between two branches at given places. On fine growth, which is
+/// thinner than its scale, that is about the scale of the finer branch; between great limbs
+/// it is about the radius of the thinner one.
+func membraneSize(_ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> Double {
+    let scale = min(a.scale, b.scale), radius = min(a.surfaceRadius(at: sA), b.surfaceRadius(at: sB))
+    return (scale * scale + radius * radius).squareRoot()
 }
 
 /// The distance between two branches' surfaces at given places, negative where they

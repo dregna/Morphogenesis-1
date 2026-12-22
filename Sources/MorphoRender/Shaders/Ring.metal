@@ -3,15 +3,23 @@
 struct SurfacePoint {
     float3 place;
     float3 normal;
+    /// Along the limb, toward its tip.
+    float3 forth;
     /// Less than 1 where a limb is finer than it is drawn.
     float coverage;
+    SkinPlace skin;
+    /// Of the tissue, in seconds.
+    float age;
+    /// On a collar: where the host's skin would be, and how far this one gives way to it.
+    SkinPlace hostSkin;
+    float hostAge, hostShare;
 };
 
 struct RingCorner {
     Station here;
     /// Out from the centreline.
     float3 out;
-    float radius, coverage;
+    float radius, coverage, angle;
 };
 
 /// The corner of the ring at `u` for column `column` of a grid of 2^level columns.
@@ -33,6 +41,7 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     // As the ring grows, its new corners part gradually from the old ones.
     if (own > 2 && (column >> (level - own)) % 2 == 1) index -= float(own) - wanted;
     float angle = 2 * M_PI_F * index / float(1u << own);
+    corner.angle = angle;
 
     float3 tangent = normalize(corner.here.first);
     float3 normal = bearing(limbs, limb, u, tangent);

@@ -15,10 +15,13 @@ struct StillCommand {
     /// Every `--out` belongs to the latest `--pose`.
     private var pictures: [(pose: StillPose, name: String, out: URL)] = []
     private var repeats = 0
+    private var look = LookConfig()
+    private var timesPasses = false
 
     static let usage = """
         morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
-                          [--size WxH] [--time FRAMES] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
+                          [--size WxH] [--time FRAMES] [--passes yes|no]
+                          [--look FILE.json] [--without shadows|occlusion|lens|bloom|hairs] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
         """
 
     init(arguments: [String]) throws {
@@ -46,6 +49,20 @@ struct StillCommand {
             case "--time":
                 guard let number = Int(value), number > 0 else { throw fail() }
                 repeats = number
+            case "--passes":
+                guard value == "yes" || value == "no" else { throw fail() }
+                timesPasses = value == "yes"
+            case "--look":
+                look = try JSONDecoder().decode(LookConfig.self, from: Data(contentsOf: URL(fileURLWithPath: value)))
+            case "--without":
+                switch value {
+                case "shadows": profile.shadowSize = 0
+                case "occlusion": profile.occlusionTaps = 0
+                case "lens": profile.lensTaps = 0
+                case "bloom": profile.hasBloom = false
+                case "hairs": profile.hasHairs = false
+                default: throw fail()
+                }
             case "--pose":
                 guard let found = StillPose(value) else { throw fail() }
                 pose = (found, value)
@@ -69,6 +86,8 @@ struct StillCommand {
         }
         let renderer = try Renderer(device: device)
         renderer.profile = profile
+        renderer.look = look
+        renderer.timesPasses = timesPasses
         let start = Date()
         let delta = SceneBuilder().delta(from: organism)
         let built = Date()
@@ -95,6 +114,9 @@ struct StillCommand {
                          name, profile.width, profile.height, median(times), median(cullTimes), stats.triangles, stats.pieces,
                          stats.drawCalls, stats.visibleLimbs, stats.limbs, Double(stats.geometryBytes) / 1_048_576,
                          Double(stats.targetBytes) / 1_048_576))
+            if timesPasses {
+                print("  " + stats.passTimes.map { String(format: "%@ %.2f", $0.name, $0.seconds * 1e3) }.joined(separator: ", ") + " ms")
+            }
             let eye = view.position, target = view.position + view.forward * view.focusDistance
             print(String(format: "  %.5f,%.5f,%.5f,%.5f,%.5f,%.5f", eye.x, eye.y, eye.z, target.x, target.y, target.z))
         }

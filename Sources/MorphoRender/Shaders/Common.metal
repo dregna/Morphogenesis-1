@@ -5,6 +5,8 @@ using namespace metal;
 // `u` is a place along a limb in units of its node spacing.
 
 constant uint noLimb = 0xffffffff;
+/// Of the nearest thing that is drawn. Depth is this over the distance.
+constant float near = nearDistance;
 
 struct NodeShape {
     packed_float3 place;
@@ -40,11 +42,19 @@ struct LimbRecord {
     float damage, porosity, decay;
     uint generation;
     float pulsePhase, pulseVelocity;
+    uint seed;
 };
 
 struct CollarColumn {
     packed_float3 top, topHandle, rimHandle, rim, topAcross, rimAcross;
-    float width;
+    float width, rimPlace;
+};
+
+struct CollarPlace {
+    packed_float3 place;
+    float fallen;
+    packed_float2 hostBearing;
+    float hostPlace, hostRadius, hostAge;
 };
 
 struct SurfacePiece {
@@ -60,10 +70,35 @@ struct PieceGrid {
 struct FrameUniforms {
     float4x4 clipFromEye;
     float4 eyeCell, eyeOffset;
-    float4 light, clay, background;
-    float ambient, focalPixels, tolerance, minimumRadius;
+    float4 light, rim;
+    float4 right, up, forward;
+    float focalPixels, tolerance, minimumRadius, focusDistance;
     int tick;
-    float tickFraction, exposure, padding;
+    float tickFraction, timeStep, blur;
+    float2 corner;
+};
+
+struct ShadowUniforms {
+    float4x4 clipFromEye[2];
+    float2 texel, uvPerUnit, size, search;
+    float lamp;
+};
+
+struct LookUniforms {
+    float4 pearl, ivory, champagne, amber, bronze;
+    float4 key, rim, ambientLow, ambientHigh, scatter;
+    float4 ember, emberCore, deep, haze;
+    float strandCount, strandRadius, strandGrowth, swayStrands;
+    float swayLength, gather, poreCount, poreLength;
+    float poreGirth, poreAge, relief, streakPixels;
+    float strandContrast, gapOpenness, poreOpenness, matureAge;
+    float aging, sheen, shineWidth, wrap;
+    float scatterDepth, innerWarmth, glow, glowReach;
+    float glowThrough, birthGlow, birthGlowTime, healingGlow;
+    float pulseGlow, pulseLength, emberGlow, emberShare;
+    float hazeStart, hazeDensity, hazeLimit, shafts;
+    float exposure, bloom, bloomThreshold, vignette;
+    float grain, hairLength, hairDensity, hairLight;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.
@@ -163,6 +198,14 @@ float3 bearing(Limbs limbs, Limb which, float u, float3 tangent) {
     float3 normal = mix(unpackNormal(limbs.shapes[slot].normal), unpackNormal(limbs.shapes[slot + 1].normal),
                         x - float(cell));
     return normalize(normal - dot(normal, tangent) * tangent);
+}
+
+/// Seconds since the tip passed the place `u`.
+float ageAt(Limbs limbs, Limb which, float u) {
+    float x = clamp(u, 0.0f, float(which.record.nodeCount - 1));
+    uint cell = uint(x), slot = which.record.firstNode + 1 + cell;
+    float2 ages = float2(ticksSince(limbs.frame, limbs.shapes[slot].birthTick), ticksSince(limbs.frame, limbs.shapes[slot + 1].birthTick));
+    return max(mix(ages.x, ages.y, x - float(cell)), 0.0f) * limbs.frame.timeStep;
 }
 
 // MARK: The skin of a limb

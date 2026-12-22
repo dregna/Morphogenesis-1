@@ -99,6 +99,9 @@ struct LimbRecord: Equatable {
     var pulsePhase: Float = 0
     var pulseVelocity: Float = 0
 
+    /// Of the chance in its skin. Follows from its ID.
+    var seed: UInt32 = 0
+
     static let noLimb = UInt32.max
 }
 
@@ -111,6 +114,19 @@ struct CollarColumn {
     var topAcross: PackedVector, rimAcross: PackedVector
     /// As in `LimbRoot`, at the moment.
     var width: Float
+    /// The place of the rim along the host.
+    var rimPlace: Float
+}
+
+/// A vertex of a collar, and where on the skin of the host it would be.
+struct CollarPlace {
+    var place: PackedVector
+    /// The way down to it from the upper ring.
+    var fallen: Float
+    /// Cosine and sine of the angle about the host, arc length along it, its radius there, and the
+    /// age of the tissue in seconds.
+    var hostBearingX: Float, hostBearingY: Float
+    var hostPlace: Float, hostRadius: Float, hostAge: Float
 }
 
 struct PackedVector {
@@ -140,26 +156,58 @@ struct PieceGrid {
     var rows: UInt32
 }
 
-/// What is the same for a whole frame. All distances in the shaders are relative to the eye.
+/// What is the same for a whole view. All distances in the shaders are relative to the eye.
 struct FrameUniforms {
     var clipFromEye = matrix_identity_float4x4
     /// The point of the grid of `NodeStore.originGrid` next to the eye, and the eye relative to it.
     var eyeCell = SIMD4<Float>.zero
     var eyeOffset = SIMD4<Float>.zero
-    /// Direction toward the light.
+    /// Directions toward the key light and toward where the rims are lit from.
     var light = SIMD4<Float>.zero
-    var clay = SIMD4<Float>.zero
-    var background = SIMD4<Float>.zero
-    var ambient: Float = 0
+    var rim = SIMD4<Float>.zero
+    var right = SIMD4<Float>.zero
+    var up = SIMD4<Float>.zero
+    var forward = SIMD4<Float>.zero
     /// Pixels per unit at distance 1.
     var focalPixels: Float = 0
     /// Largest distance in pixels between a limb's outline and its polygon.
     var tolerance: Float = 0
     /// In pixels. Finer limbs are drawn this stout and fade instead.
     var minimumRadius: Float = 0
+    var focusDistance: Float = 1
     /// Simulation time: a tick, and the fraction of the step that follows.
     var tick: Int32 = 0
     var tickFraction: Float = 0
-    var exposure: Float = 1
-    var padding: Float = 0
+    /// Seconds in a tick.
+    var timeStep: Float = 0
+    /// Radius in pixels of the disk that a point infinitely far away becomes.
+    var blur: Float = 0
+    /// The upper left pixel of the tile that is drawn, in the whole picture.
+    var corner = SIMD2<Float>.zero
+}
+
+/// The two maps of what the key light sees: a fine one of what is in focus, and a wide one.
+struct ShadowUniforms {
+    var clipFromEye = (matrix_identity_float4x4, matrix_identity_float4x4)
+    /// Size of a texel in the world, and of a unit of the world on the map, at the place in focus.
+    var texel = SIMD2<Float>.zero
+    var uvPerUnit = SIMD2<Float>.zero
+    /// Texels.
+    var size = SIMD2<Float>.zero
+    /// The distance from what casts them at which shadows stop widening, and how wide they become per distance.
+    var search = SIMD2<Float>.zero
+    var lamp: Float = 0
+}
+
+struct OcclusionUniforms {
+    var middle = SIMD2<Float>.zero
+    var perPixel: Float = 0
+    var reach: Float = 0
+    var strength: Float = 0
+    var taps: Int32 = 0
+}
+
+struct LensUniforms {
+    var widest: Float = 0
+    var taps: Int32 = 0
 }

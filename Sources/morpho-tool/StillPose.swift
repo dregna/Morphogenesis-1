@@ -19,6 +19,9 @@ enum StillPose {
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
+    /// Diameter of the lens as a share of the distance in focus. The same share gives the same blur at every scale.
+    private static let lens = 0.03
+
     static let names = "whole | limb[:N] | branch[:N] | micro[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
@@ -88,7 +91,7 @@ enum StillPose {
 
     private static func pose(from eye: SIMD3<Double>, to target: SIMD3<Double>, degrees: Double = 35) -> CameraPose {
         CameraPose(position: eye, forward: simd_normalize(target - eye), up: SIMD3(0, 1, 0), fovY: degrees * .pi / 180,
-                   focusDistance: simd_distance(eye, target), aperture: 0)
+                   focusDistance: simd_distance(eye, target), aperture: lens * simd_distance(eye, target))
     }
 
     private static func surrounding(_ points: [SIMD3<Double>], from direction: SIMD3<Double>, aspect: Double) -> CameraPose {

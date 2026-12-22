@@ -9,6 +9,10 @@ final class SkinReader {
     struct Vertex {
         var x: Float, y: Float, z: Float
         var normalX: Float, normalY: Float, normalZ: Float
+        /// Of the limb's own skin, and of the host's: cosine and sine about it, arc length, radius.
+        var skin: (Float, Float, Float, Float)
+        var hostSkin: (Float, Float, Float, Float)
+        var hostShare: Float
         var place: SIMD3<Float> { SIMD3(x, y, z) }
         var normal: SIMD3<Float> { SIMD3(normalX, normalY, normalZ) }
     }
@@ -24,7 +28,7 @@ final class SkinReader {
 
     static let kernel = """
 
-        struct ReadVertex { packed_float3 place, normal; };
+        struct ReadVertex { packed_float3 place, normal; packed_float4 skin, hostSkin; float hostShare; };
 
         kernel void readSkin(uint3 id [[thread_position_in_grid]],
                              constant FrameUniforms &frame [[buffer(0)]],
@@ -35,12 +39,15 @@ final class SkinReader {
                              const device SurfacePiece *pieces [[buffer(5)]],
                              constant PieceGrid &grid [[buffer(6)]],
                              const device CollarColumn *columns [[buffer(7)]],
-                             const device packed_float3 *places [[buffer(8)]],
+                             const device CollarPlace *places [[buffer(8)]],
                              device ReadVertex *result [[buffer(9)]]) {
             Limbs limbs = { records, shapes, girths, origins, frame };
             Collar collar = { columns + (id.z << grid.level), places + ((id.z * grid.rows) << grid.level) };
             SurfacePoint point = surfacePoint(limbs, pieces[id.z], collar, id.y, id.x, grid);
-            result[((id.z * (grid.rows + 1) + id.y) << grid.level) + id.x] = { point.place, point.normal };
+            result[((id.z * (grid.rows + 1) + id.y) << grid.level) + id.x] = {
+                point.place, point.normal, float4(point.skin.bearing, point.skin.along, point.skin.radius),
+                float4(point.hostSkin.bearing, point.hostSkin.along, point.hostSkin.radius), point.hostShare
+            };
         }
         """
 
@@ -64,7 +71,7 @@ final class SkinReader {
         renderer.store.staging.flush(into: commands)
         let input = device.makeBuffer(bytes: pieces.map(\.piece), length: pieces.count * MemoryLayout<SurfacePiece>.stride)!
         let curves = device.makeBuffer(length: pieces.count * columns * MemoryLayout<CollarColumn>.stride, options: .storageModePrivate)!
-        let spots = device.makeBuffer(length: pieces.count * columns * rows * MemoryLayout<PackedVector>.stride, options: .storageModePrivate)!
+        let spots = device.makeBuffer(length: pieces.count * columns * rows * MemoryLayout<CollarPlace>.stride, options: .storageModePrivate)!
         let output = device.makeBuffer(length: pieces.count * size * MemoryLayout<Vertex>.stride, options: .storageModeShared)!
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)

@@ -31,17 +31,12 @@ public struct FrameTarget {
     /// must never do so, for the renderer takes the frame for dropped. A frame that may be dropped
     /// must not be enqueued: the queue would wait for it for ever.
     public let commands: MTLCommandBuffer
-    /// In `Renderer.outputFormat`, of any size that is the profile's or a tile of it.
+    /// In `Renderer.outputFormat`. The picture has its size.
     public let texture: MTLTexture
-    /// Which part of the whole picture the texture shows: its upper left corner, in pixels.
-    public var x = 0
-    public var y = 0
 
-    public init(commands: MTLCommandBuffer, texture: MTLTexture, x: Int = 0, y: Int = 0) {
+    public init(commands: MTLCommandBuffer, texture: MTLTexture) {
         self.commands = commands
         self.texture = texture
-        self.x = x
-        self.y = y
     }
 }
 
@@ -62,6 +57,9 @@ public struct RenderStats: Equatable {
     public var stagingBytes = 0
     /// Seconds that the GPU spent on the latest frame that is complete.
     public var gpuTime = 0.0
+    /// The same by passes, if `Renderer.timesPasses`. Passes then wait for each other, so together
+    /// they may take longer than a frame does otherwise.
+    public var passTimes: [PassTime] = []
 }
 
 /// Draws the organism as `SceneDelta`s describe it. It never sees the living one.
@@ -73,12 +71,14 @@ public final class Renderer {
     static let colorFormat = MTLPixelFormat.rgba16Float
     static let depthFormat = MTLPixelFormat.depth32Float
     static let samples = 4
-    private static let framesInFlight = 3
+    static let framesInFlight = 3
 
     public let device: MTLDevice
     public let queue: MTLCommandQueue
     public var profile = RenderProfile.interactive
     public var look = LookConfig()
+    /// For measuring only, see `RenderStats.passTimes`.
+    public var timesPasses = false
     /// Of the scene as last applied. Nil if there is none, or if it is lost: then only a delta that
     /// replaces everything will do. Ask before each frame.
     public var revision: Int? { isLost ? nil : applied }
@@ -91,21 +91,29 @@ public final class Renderer {
     private var timeStep = 0.1
 
     let store: NodeStore
-    private var culling = Culling()
-    /// One for each frame in flight.
-    private var pieceBuffers: [MTLBuffer]
+    /// What the picture shows. The shadows have their own.
+    private let picture: LimbView
+    private let shadows: ShadowPass
+    private let occlusion: OcclusionPass
+    private let post: PostChain
+    private let library: MTLLibrary
     private let indexBuffers: [MTLBuffer]
-    private let surfacePipeline: MTLRenderPipelineState
+    private let depthPipeline: MTLRenderPipelineState
     /// For limbs finer than a pixel, which cover only some of its samples.
-    private let finePipeline: MTLRenderPipelineState
-    private let screenPipeline: MTLRenderPipelineState
+    private let fineDepthPipeline: MTLRenderPipelineState
+    private let airPipeline: MTLRenderPipelineState
+    private var surfacePipelines: [SurfaceParts: MTLRenderPipelineState] = [:]
     private let columnPipeline: MTLComputePipelineState
     private let placePipeline: MTLComputePipelineState
-    private let depthState: MTLDepthStencilState
-    /// Written by the GPU at the start of every frame, and only used within it.
-    private var columns: GPUBuffer<CollarColumn>
-    private var places: GPUBuffer<PackedVector>
+    /// The first finds what is in front, the second draws just that, and the third all that is empty.
+    private let depthStates: (find: MTLDepthStencilState, same: MTLDepthStencilState)
     private var targets: Targets?
+    private lazy var timer = PassTimer(device: device)
+
+    /// What a profile's surfaces are drawn with.
+    private struct SurfaceParts: Hashable {
+        var hasShadows: Bool, hasOcclusion: Bool, shadowTaps: Int
+    }
 
     /// The latest frame, which the caller has to commit, and what to do if that does not happen.
     private var latestFrame: (commands: MTLCommandBuffer, hasUploads: Bool, finish: Once)?
@@ -120,55 +128,82 @@ public final class Renderer {
     private let available = DispatchSemaphore(value: framesInFlight)
     private var latest = RenderStats()
     private let gpuTime = Locked(0.0)
+    private let passTimes = Locked<[PassTime]>([])
 
     public init(device: MTLDevice) throws {
         self.device = device
         guard let queue = device.makeCommandQueue() else { throw RenderError.failed("the GPU gives no command queue") }
         self.queue = queue
         store = try NodeStore(device: device)
-        pieceBuffers = try (0..<Self.framesInFlight).map { _ in try Self.pieceBuffer(device, count: 1 << 14) }
-        indexBuffers = try Culling.grids.map { try Self.indexBuffer(device, grid: $0) }
-
-        columns = try GPUBuffer(device: device, capacity: 1 << 14, label: "columns of collars")
-        places = try GPUBuffer(device: device, capacity: 1 << 17, label: "places of collars")
-
-        let library = try ShaderLibrary.make(device: device)
+        picture = try LimbView(device: device, framesInFlight: Self.framesInFlight, hasCollars: true)
+        indexBuffers = try LimbView.indexBuffers(device)
+        library = try ShaderLibrary.make(device: device)
+        shadows = try ShadowPass(device: device, library: library, framesInFlight: Self.framesInFlight)
+        occlusion = try OcclusionPass(device: device, library: library)
+        post = try PostChain(device: device, library: library)
         columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
         placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
-        func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, configure: (MTLRenderPipelineDescriptor) -> Void) throws
-            -> MTLRenderPipelineState {
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.label = vertex
-            descriptor.vertexFunction = library.makeFunction(name: vertex)
-            descriptor.fragmentFunction = library.makeFunction(name: fragment)
-            descriptor.colorAttachments[0].pixelFormat = format
-            configure(descriptor)
-            return try device.makeRenderPipelineState(descriptor: descriptor)
-        }
-        func surface(isFine: Bool) throws -> MTLRenderPipelineState {
-            try pipeline("surfaceVertex", "surfaceFragment", Self.colorFormat) {
-                $0.depthAttachmentPixelFormat = Self.depthFormat
-                $0.rasterSampleCount = Self.samples
-                $0.isAlphaToCoverageEnabled = isFine
-            }
-        }
-        surfacePipeline = try surface(isFine: false)
-        finePipeline = try surface(isFine: true)
-        screenPipeline = try pipeline("screenVertex", "screenFragment", Self.outputFormat) { _ in }
+        depthPipeline = try Self.limbPipeline(device, library, nil)
+        fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"))
+        airPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "airFragment"), vertex: "airVertex", hasColor: true)
         // The far end is at 0, where floats are finest.
+        depthStates = (Self.depthState(device, .greater, writes: true), Self.depthState(device, .equal, writes: false))
+    }
+
+    static func depthState(_ device: MTLDevice, _ comparison: MTLCompareFunction, writes: Bool) -> MTLDepthStencilState {
         let depth = MTLDepthStencilDescriptor()
-        depth.depthCompareFunction = .greater
-        depth.isDepthWriteEnabled = true
-        depthState = device.makeDepthStencilState(descriptor: depth)!
+        depth.depthCompareFunction = comparison
+        depth.isDepthWriteEnabled = writes
+        return device.makeDepthStencilState(descriptor: depth)!
+    }
+
+    private static func limbPipeline(_ device: MTLDevice, _ library: MTLLibrary, _ fragment: MTLFunction?, vertex: String = "surfaceVertex",
+                                     hasColor: Bool = false) throws -> MTLRenderPipelineState {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.label = fragment?.name ?? vertex
+        descriptor.vertexFunction = library.makeFunction(name: vertex)
+        descriptor.fragmentFunction = fragment
+        if hasColor { descriptor.colorAttachments[0].pixelFormat = colorFormat }
+        descriptor.depthAttachmentPixelFormat = depthFormat
+        descriptor.rasterSampleCount = samples
+        return try device.makeRenderPipelineState(descriptor: descriptor)
+    }
+
+    /// A pass over a whole texture.
+    static func screenPipeline(_ device: MTLDevice, _ library: MTLLibrary, _ fragment: MTLFunction, _ format: MTLPixelFormat,
+                               adds: Bool = false) throws -> MTLRenderPipelineState {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.label = fragment.name
+        descriptor.vertexFunction = library.makeFunction(name: "screenVertex")
+        descriptor.fragmentFunction = fragment
+        descriptor.colorAttachments[0].pixelFormat = format
+        if adds {
+            descriptor.colorAttachments[0].isBlendingEnabled = true
+            descriptor.colorAttachments[0].destinationRGBBlendFactor = .one
+        }
+        return try device.makeRenderPipelineState(descriptor: descriptor)
+    }
+
+    private func surfacePipeline(_ parts: SurfaceParts) throws -> MTLRenderPipelineState {
+        if let known = surfacePipelines[parts] { return known }
+        let constants = MTLFunctionConstantValues()
+        var (hasShadows, hasOcclusion, taps) = (parts.hasShadows, parts.hasOcclusion, Int32(parts.shadowTaps))
+        constants.setConstantValue(&hasShadows, type: .bool, index: 0)
+        constants.setConstantValue(&hasOcclusion, type: .bool, index: 1)
+        constants.setConstantValue(&taps, type: .int, index: 2)
+        let made = try Self.limbPipeline(device, library, library.makeFunction(name: "surfaceFragment", constantValues: constants), hasColor: true)
+        surfacePipelines[parts] = made
+        return made
     }
 
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
-        stats.geometryBytes = store.bufferBytes + columns.buffer.length + places.buffer.length + (pieceBuffers + indexBuffers).reduce(0) { $0 + $1.length }
-        stats.targetBytes = targets?.bytes ?? 0
+        stats.geometryBytes = store.bufferBytes + picture.bytes + shadows.geometryBytes + indexBuffers.reduce(0) { $0 + $1.length }
+        stats.targetBytes = (targets?.bytes ?? 0) + shadows.bytes + occlusion.bytes + post.bytes
         stats.stagingBytes = store.staging.allocatedBytes
         stats.gpuTime = gpuTime.value
+        stats.passTimes = passTimes.value
         return stats
     }
 
@@ -222,19 +257,50 @@ public final class Renderer {
     /// Adds a frame to the target's command buffer. `simTime` is the moment to show, in simulated
     /// seconds: between the last two deltas everything moves smoothly from the one to the other.
     /// If it throws, nothing was added and nothing is lost.
-    public func encode(pose: CameraPose, simTime: Double, into target: FrameTarget) throws {
+    ///
+    /// A picture larger than `largestTile` is drawn in parts, which takes less memory but more time.
+    public func encode(pose: CameraPose, simTime: Double, into target: FrameTarget, largestTile: Int = .max) throws {
         settleLatestFrame()
         if isLost { throw RenderError.lostScene }
-        let targets = try self.targets(width: target.texture.width, height: target.texture.height)
-        let (uniforms, frustum) = view(pose, simTime: simTime, x: target.x, y: target.y, width: target.texture.width,
-                                       height: target.texture.height)
+        let width = target.texture.width, height = target.texture.height, space = ViewSpace(pose, width: width, height: height)
+        let tiles = Tile.covering(width: width, height: height, largest: largestTile)
+        let targets = try self.targets(width: width, height: height, tiles: tiles)
+        let hasShadows = profile.shadowSize > 0 && profile.shadowTaps > 0, hasOcclusion = profile.occlusionTaps > 0
+        let surface = try surfacePipeline(SurfaceParts(hasShadows: hasShadows, hasOcclusion: hasOcclusion, shadowTaps: hasShadows ? profile.shadowTaps : 0))
+        let parts = PostChain.Parts(hasLens: profile.lensTaps > 0 && pose.aperture > 0, hasBloom: profile.hasBloom)
+        try post.prepare(width: width, height: height, parts: parts)
+        if hasOcclusion { try occlusion.prepare(width: width, height: height) }
+        if hasShadows { try shadows.prepareMaps(size: profile.shadowSize) }
+
+        let uniforms = self.uniforms(space, tile: space.whole, simTime: simTime)
+        var lamp = ShadowUniforms()
+        if hasShadows {
+            lamp = shadows.aim(for: space, light: space.direction(look.light.direction), lamp: look.light.lampSize, bounds: bounds()) {
+                var uniforms = self.uniforms($0, tile: $0.whole, simTime: simTime)
+                (uniforms.tolerance, uniforms.minimumRadius) = (0.75, 0.5)
+                return uniforms
+            }
+        }
         let start = DispatchTime.now().uptimeNanoseconds
-        culling.choose(from: store.limbs, frustum: frustum, frame: uniforms, profile: profile)
+        let limbs = store.limbs, detail = Culling.Detail(largestTurn: profile.largestTurn), frustum = space.frustum(space.whole)
+        DispatchQueue.concurrentPerform(iterations: hasShadows ? 1 + shadows.choices : 1) { index in
+            if index == 0 {
+                picture.choose(from: limbs, frustum: frustum, frame: uniforms, detail: detail)
+            } else {
+                shadows.choose(index - 1, from: limbs)
+            }
+        }
         latest.cullTime = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
 
         // From here on `slot` is this frame's, but until one of those in flight is complete its memory is not.
         let slot = frame % Self.framesInFlight
-        try prepareBatches(slot: slot)
+        if let error = injected.preparation { throw error }
+        try picture.prepare(slot: slot)
+        if hasShadows { try shadows.prepare(slot: slot) }
+        latest.triangles = picture.culling.triangleCount
+        latest.pieces = picture.culling.pieceCount
+        latest.drawCalls = picture.batches.count
+        latest.visibleLimbs = picture.culling.visibleLimbs
 
         // Nothing throws after this.
         available.wait()
@@ -247,72 +313,51 @@ public final class Renderer {
             available.signal()
             returnStaging()
         }
-        commands.addCompletedHandler { [gpuTime, scene, lostScene, failure = injected.execution] commands in
+        let timer = timesPasses ? self.timer : nil
+        timer?.reset()
+        commands.addCompletedHandler { [gpuTime, passTimes, scene, lostScene, failure = injected.execution] commands in
             if commands.error ?? failure != nil {
                 lostScene.update { $0 = max($0, scene) }
             } else {
                 gpuTime.value = commands.gpuEndTime - commands.gpuStartTime
+                passTimes.value = timer?.result() ?? []
             }
             finish()
         }
         latestFrame = (commands, hasUploads, finish)
-        fillPieces(slot: slot)
-        shapeCollars(uniforms, slot: slot, into: commands)
-        drawLimbs(uniforms, slot: slot, targets: targets, into: commands)
-        drawScreen(uniforms, from: targets.color, to: target.texture, into: commands)
-    }
-
-    /// A draw call: which pieces, and where their collars' columns are if they have any.
-    private struct Batch {
-        let index: Int
-        let grid: Culling.Grid
-        let count: Int
-        /// Into the buffer of pieces, in bytes.
-        let pieces: Int
-        let collars: Collars?
-    }
-
-    /// Into the buffers of collars, in bytes.
-    private struct Collars {
-        let columns: Int, places: Int
-    }
-
-    private var batches: [Batch] = []
-
-    /// Decides on the draw calls and makes room for all they need.
-    private func prepareBatches(slot: Int) throws {
-        if let error = injected.preparation { throw error }
-        let needed = culling.pieceCount
-        if pieceBuffers[slot].length < needed * MemoryLayout<SurfacePiece>.stride {
-            pieceBuffers[slot] = try Self.pieceBuffer(device, count: needed * 3 / 2)
+        picture.fill(slot: slot)
+        if picture.hasCollarsToShape {
+            let encoder = commands.makeComputeCommandEncoder()!
+            encoder.label = "collars"
+            timer?.start("collars", encoder)
+            picture.shapeCollars(uniforms, slot: slot, limbs: limbBuffers, columnPipeline: columnPipeline, placePipeline: placePipeline, with: encoder)
+            timer?.stop(encoder)
+            encoder.endEncoding()
         }
-        batches = []
-        var first = 0, columnCount = 0, placeCount = 0
-        for (index, grid) in Culling.grids.enumerated() where !culling.pieces[index].isEmpty {
-            let count = culling.pieces[index].count, offset = first * MemoryLayout<SurfacePiece>.stride
-            first += count
-            let isCollar = index >= Culling.levels.count
-            batches.append(Batch(index: index, grid: grid, count: count, pieces: offset,
-                                 collars: isCollar ? Collars(columns: columnCount * MemoryLayout<CollarColumn>.stride,
-                                                             places: placeCount * MemoryLayout<PackedVector>.stride) : nil))
-            guard isCollar else { continue }
-            columnCount += count << grid.level
-            placeCount += count * grid.rows << grid.level
+        if hasShadows {
+            shadows.fill(slot: slot)
+            shadows.draw(slot: slot, limbs: limbBuffers, indices: indexBuffers, into: commands, timer: timer)
         }
-        try columns.reserve(columnCount)
-        try places.reserve(placeCount)
-        latest.triangles = culling.triangleCount
-        latest.pieces = needed
-        latest.drawCalls = batches.count
-        latest.visibleLimbs = culling.visibleLimbs
-    }
 
-    private func fillPieces(slot: Int) {
-        for batch in batches {
-            culling.pieces[batch.index].withUnsafeBytes {
-                pieceBuffers[slot].contents().advanced(by: batch.pieces).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
-            }
+        // First only what is in front, so that each pixel is given its material once, and so that
+        // it is known how closely limbs crowd.
+        let frames = tiles.map { self.uniforms(space, tile: $0, simTime: simTime) }
+        for (tile, frame) in zip(tiles, frames) {
+            drawDepth(frame, tile: tile, slot: slot, targets: targets, into: commands, timer: timer)
+            if tiles.count > 1 { targets.keep(tile, color: false, into: commands) }
         }
+        if hasOcclusion {
+            occlusion.encode(depth: targets.depth, space: space, light: look.light, taps: profile.occlusionTaps, into: commands, timer: timer)
+        }
+        let lookUniforms = LookUniforms(look)
+        for (tile, frame) in zip(tiles, frames) {
+            if tiles.count > 1 { drawDepth(frame, tile: tile, slot: slot, targets: targets, into: commands, timer: timer) }
+            drawSurface(frame, space: space, tile: tile, slot: slot, pipeline: surface, look: lookUniforms, lamp: lamp, targets: targets,
+                        into: commands, timer: timer)
+            if tiles.count > 1 { targets.keep(tile, color: true, into: commands) }
+        }
+        post.encode(color: targets.color, depth: targets.depth, to: target.texture, frame: uniforms, look: lookUniforms, widestBlur: look.film.widestBlur,
+                    taps: profile.lensTaps, parts: parts, into: commands, timer: timer)
     }
 
     /// Everything about the limbs, for shaders that call for `Limbs`.
@@ -320,188 +365,161 @@ public final class Renderer {
         [store.records.buffer, store.shapes.buffer, store.girths.buffer, store.origins.buffer]
     }
 
-    private func shapeCollars(_ uniforms: FrameUniforms, slot: Int, into commands: MTLCommandBuffer) {
-        guard batches.contains(where: { $0.collars != nil }) else { return }
-        var uniforms = uniforms
-        let encoder = commands.makeComputeCommandEncoder()!
-        encoder.label = "collars"
-        encoder.setBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-        for (index, buffer) in limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
-        for batch in batches {
-            guard let collars = batch.collars else { continue }
-            var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))
-            encoder.setBuffer(pieceBuffers[slot], offset: batch.pieces, index: 5)
-            encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
-            encoder.setBuffer(columns.buffer, offset: collars.columns, index: 7)
-            encoder.setBuffer(places.buffer, offset: collars.places, index: 8)
-            encoder.setComputePipelineState(columnPipeline)
-            encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.count, depth: 1),
-                                    threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            encoder.setComputePipelineState(placePipeline)
-            encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.grid.rows, depth: batch.count),
-                                    threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    /// A sphere around all limbs.
+    private func bounds() -> (center: SIMD3<Double>, radius: Double) {
+        var low = SIMD3<Float>(repeating: .infinity), high = -low
+        for limb in store.limbs {
+            let whole = limb.bounds.whole, size = whole.reach + whole.girth
+            (low, high) = (simd_min(low, whole.center - size), simd_max(high, whole.center + size))
         }
-        encoder.endEncoding()
+        guard low.x <= high.x else { return (.zero, 1) }
+        return (SIMD3<Double>(low + high) / 2, max(Double(simd_length(high - low)) / 2, 1e-3))
     }
 
-    private func drawLimbs(_ uniforms: FrameUniforms, slot: Int, targets: Targets, into commands: MTLCommandBuffer) {
-        var uniforms = uniforms
+    private func drawDepth(_ uniforms: FrameUniforms, tile: Tile, slot: Int, targets: Targets, into commands: MTLCommandBuffer, timer: PassTimer?) {
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = targets.colorSamples
-        pass.colorAttachments[0].resolveTexture = targets.color
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .multisampleResolve
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(look.background.x), green: Double(look.background.y),
-                                                            blue: Double(look.background.z), alpha: 1)
         pass.depthAttachment.texture = targets.depthSamples
-        pass.depthAttachment.resolveTexture = targets.depth
+        pass.depthAttachment.resolveTexture = targets.depthTile
         pass.depthAttachment.loadAction = .clear
-        pass.depthAttachment.storeAction = .multisampleResolve
+        pass.depthAttachment.storeAction = .storeAndMultisampleResolve
         pass.depthAttachment.clearDepth = 0
         let encoder = commands.makeRenderCommandEncoder(descriptor: pass)!
-        encoder.label = "limbs"
-        encoder.setDepthStencilState(depthState)
-        encoder.setFrontFacing(.counterClockwise)
-        encoder.setCullMode(.back)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-        for (index, buffer) in limbBuffers.enumerated() { encoder.setVertexBuffer(buffer, offset: 0, index: index + 1) }
-        encoder.setVertexBuffer(columns.buffer, offset: 0, index: 7)
-        encoder.setVertexBuffer(places.buffer, offset: 0, index: 8)
-        for batch in batches {
-            var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))
-            encoder.setRenderPipelineState(batch.grid.level <= 3 ? finePipeline : surfacePipeline)
-            encoder.setVertexBuffer(pieceBuffers[slot], offset: batch.pieces, index: 5)
-            encoder.setVertexBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
-            if let collars = batch.collars {
-                encoder.setVertexBufferOffset(collars.columns, index: 7)
-                encoder.setVertexBufferOffset(collars.places, index: 8)
-            }
-            encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * batch.grid.rows << batch.grid.level,
-                                          indexType: .uint16, indexBuffer: indexBuffers[batch.index],
-                                          indexBufferOffset: 0, instanceCount: batch.count)
-        }
-        encoder.endEncoding()
-    }
-
-    private func drawScreen(_ uniforms: FrameUniforms, from picture: MTLTexture, to target: MTLTexture,
-                            into commands: MTLCommandBuffer) {
+        encoder.label = "depth"
+        timer?.start("depth", encoder)
+        encoder.setViewport(tile.viewport)
+        encoder.setDepthStencilState(depthStates.find)
         var uniforms = uniforms
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        let encoder = commands.makeRenderCommandEncoder(descriptor: pass)!
-        encoder.label = "screen"
-        encoder.setRenderPipelineState(screenPipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-        encoder.setFragmentTexture(picture, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) {
+            $0.level <= 3 ? fineDepthPipeline : depthPipeline
+        }
+        timer?.stop(encoder)
         encoder.endEncoding()
     }
 
-    /// What the shaders and the culling know about a view of the part of the picture that starts at `x`, `y`.
-    func view(_ pose: CameraPose, simTime: Double, x: Int, y: Int, width: Int, height: Int)
-        -> (FrameUniforms, Frustum) {
-        let forward = SIMD3<Float>(simd_normalize(pose.forward))
-        var right = simd_cross(forward, SIMD3<Float>(pose.up))
-        if simd_length(right) < 1e-6 { right = simd_cross(forward, abs(forward.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0)) }
-        right = simd_normalize(right)
-        let up = simd_cross(right, forward)
+    private func drawSurface(_ uniforms: FrameUniforms, space: ViewSpace, tile: Tile, slot: Int, pipeline: MTLRenderPipelineState, look: LookUniforms,
+                             lamp: ShadowUniforms, targets: Targets, into commands: MTLCommandBuffer, timer: PassTimer?) {
+        var uniforms = uniforms, look = look, lamp = lamp
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = targets.colorSamples
+        pass.colorAttachments[0].resolveTexture = targets.colorTile
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = targets.depthSamples
+        pass.depthAttachment.loadAction = .load
+        pass.depthAttachment.storeAction = .dontCare
+        let encoder = commands.makeRenderCommandEncoder(descriptor: pass)!
+        encoder.label = "surface"
+        timer?.start("surface", encoder)
+        encoder.setViewport(tile.viewport)
+        encoder.setDepthStencilState(depthStates.same)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        encoder.setFragmentBuffer(store.records.buffer, offset: 0, index: 1)
+        encoder.setFragmentBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 2)
+        encoder.setFragmentBytes(&lamp, length: MemoryLayout<ShadowUniforms>.stride, index: 3)
+        for (index, map) in shadows.maps.enumerated() { encoder.setFragmentTexture(map, index: index) }
+        encoder.setFragmentTexture(occlusion.result, index: 2)
+        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline }
 
-        // Tangents of the angles from the middle of the whole picture to the edges of this tile.
-        let focal = Float(profile.height) / (2 * Float(tan(pose.fovY / 2)))
-        let left = (Float(x) - Float(profile.width) / 2) / focal
-        let top = (Float(profile.height) / 2 - Float(y)) / focal
-        let low = SIMD2(left, top - Float(height) / focal)
-        let high = SIMD2(left + Float(width) / focal, top)
-        let size = high - low, middle = (high + low) / 2
-        // No far plane: depth is the near distance over the distance.
-        let clipFromView = simd_float4x4(rows: [
-            SIMD4(2 / size.x, 0, -2 * middle.x / size.x, 0), SIMD4(0, 2 / size.y, -2 * middle.y / size.y, 0),
-            SIMD4(0, 0, 0, Frustum.near), SIMD4(0, 0, 1, 0),
-        ])
-        let viewFromEye = simd_float4x4(rows: [SIMD4(right, 0), SIMD4(up, 0), SIMD4(forward, 0), SIMD4(0, 0, 0, 1)])
+        // The air, wherever there is nothing else.
+        let (low, high) = space.window(tile)
+        var window = SIMD4(lowHalf: (low + high) / 2, highHalf: (high - low) / 2)
+        encoder.setRenderPipelineState(airPipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        encoder.setVertexBytes(&window, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        timer?.stop(encoder)
+        encoder.endEncoding()
+    }
 
+    /// What the shaders and the culling know about a view of the scene in the size of the profile, or a part of it.
+    func view(_ pose: CameraPose, simTime: Double, x: Int, y: Int, width: Int, height: Int) -> (FrameUniforms, Frustum) {
+        let space = ViewSpace(pose, width: profile.width, height: profile.height), tile = Tile(x: x, y: y, width: width, height: height)
+        return (uniforms(space, tile: tile, simTime: simTime), space.frustum(tile))
+    }
+
+    private func uniforms(_ space: ViewSpace, tile: Tile, simTime: Double) -> FrameUniforms {
         var uniforms = FrameUniforms()
-        uniforms.clipFromEye = clipFromView * viewFromEye
-        uniforms.eyeCell = NodeStore.origin(near: pose.position)
+        let position = space.pose.position
+        uniforms.clipFromEye = space.clipFromEye(tile)
+        uniforms.eyeCell = NodeStore.origin(near: position)
         let cell = SIMD3(Double(uniforms.eyeCell.x), Double(uniforms.eyeCell.y), Double(uniforms.eyeCell.z))
-        uniforms.eyeOffset = SIMD4(SIMD3<Float>(pose.position - cell), 0)
-        let light = simd_normalize(look.light)
-        uniforms.light = SIMD4(light.x * right + light.y * up - light.z * forward, 0)
-        uniforms.clay = SIMD4(look.clay, 1)
-        uniforms.background = SIMD4(look.background, 1)
-        uniforms.ambient = look.ambient
-        uniforms.exposure = look.exposure
-        uniforms.focalPixels = focal
+        uniforms.eyeOffset = SIMD4(SIMD3<Float>(position - cell), 0)
+        uniforms.light = SIMD4(space.direction(look.light.direction), 0)
+        uniforms.rim = SIMD4(space.direction(look.light.rimDirection), 0)
+        (uniforms.right, uniforms.up, uniforms.forward) = (SIMD4(space.right, 0), SIMD4(space.up, 0), SIMD4(space.forward, 0))
+        uniforms.corner = SIMD2(Float(tile.x), Float(tile.y))
+        uniforms.focalPixels = space.focal
         uniforms.tolerance = profile.tolerance
         uniforms.minimumRadius = profile.minimumRadius
+        uniforms.focusDistance = Float(max(space.pose.focusDistance, 1e-6))
+        uniforms.blur = 0.5 * Float(space.pose.aperture) * space.focal / uniforms.focusDistance
         let ticks = simTime / timeStep, tick = (ticks + 1e-6).rounded(.down)
         uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))
-        return (uniforms, Frustum(eye: pose.position, right: right, up: up, forward: forward, low: low, high: high))
+        uniforms.timeStep = Float(timeStep)
+        return uniforms
     }
 
     // MARK: Memory
 
     /// What the limbs are drawn into. Made once for each size.
     private struct Targets {
+        /// Of the size of the largest tile.
         let colorSamples: MTLTexture, depthSamples: MTLTexture
-        /// One value per pixel: linear colour, and the near distance over the distance.
+        /// One value per pixel: linear colour, and the near distance over the distance. First of a
+        /// tile, then of the whole picture. They are the same if that is one tile.
+        let colorTile: MTLTexture, depthTile: MTLTexture
         let color: MTLTexture, depth: MTLTexture
-        var bytes: Int { [colorSamples, depthSamples, color, depth].reduce(0) { $0 + $1.allocatedSize } }
+
+        var bytes: Int {
+            let all = [colorSamples, depthSamples, color, depth] + (colorTile === color ? [] : [colorTile, depthTile])
+            return all.reduce(0) { $0 + $1.allocatedSize }
+        }
+
+        /// Puts a tile in its place.
+        func keep(_ tile: Tile, color isColor: Bool, into commands: MTLCommandBuffer) {
+            let blit = commands.makeBlitCommandEncoder()!
+            let from: MTLTexture = isColor ? colorTile : depthTile, to: MTLTexture = isColor ? color : depth
+            blit.copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                      sourceSize: MTLSize(width: tile.width, height: tile.height, depth: 1), to: to,
+                      destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: tile.x, y: tile.y, z: 0))
+            blit.endEncoding()
+        }
     }
 
-    private func targets(width: Int, height: Int) throws -> Targets {
-        if let targets, targets.color.width == width, targets.color.height == height { return targets }
-        self.targets = nil
-        func texture(_ format: MTLPixelFormat, samples: Int, _ label: String) throws -> MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-            descriptor.storageMode = .private
-            descriptor.usage = samples > 1 ? .renderTarget : [.renderTarget, .shaderRead]
-            descriptor.sampleCount = samples
-            descriptor.textureType = samples > 1 ? .type2DMultisample : .type2D
-            guard let texture = device.makeTexture(descriptor: descriptor) else {
-                throw RenderError.outOfMemory("a picture of \(width) × \(height)")
-            }
-            texture.label = label
-            return texture
+    static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, width: Int, height: Int, samples: Int = 1, usage: MTLTextureUsage,
+                        _ label: String) throws -> MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        descriptor.storageMode = .private
+        descriptor.usage = usage
+        descriptor.sampleCount = samples
+        descriptor.textureType = samples > 1 ? .type2DMultisample : .type2D
+        guard let texture = device.makeTexture(descriptor: descriptor) else {
+            throw RenderError.outOfMemory("a picture of \(width) × \(height)")
         }
-        let made = Targets(colorSamples: try texture(Self.colorFormat, samples: Self.samples, "colour samples"),
-                           depthSamples: try texture(Self.depthFormat, samples: Self.samples, "depth samples"),
-                           color: try texture(Self.colorFormat, samples: 1, "colour"),
-                           depth: try texture(Self.depthFormat, samples: 1, "depth"))
+        texture.label = label
+        return texture
+    }
+
+    private func targets(width: Int, height: Int, tiles: [Tile]) throws -> Targets {
+        let tileWidth = tiles.map(\.width).max()!, tileHeight = tiles.map(\.height).max()!
+        if let targets, targets.color.width == width, targets.color.height == height, targets.colorSamples.width == tileWidth,
+           targets.colorSamples.height == tileHeight { return targets }
+        self.targets = nil
+        func make(_ format: MTLPixelFormat, _ width: Int, _ height: Int, _ label: String) throws -> MTLTexture {
+            try Self.texture(device, format, width: width, height: height, usage: [.renderTarget, .shaderRead], label)
+        }
+        func samples(_ format: MTLPixelFormat, _ label: String) throws -> MTLTexture {
+            try Self.texture(device, format, width: tileWidth, height: tileHeight, samples: Self.samples, usage: .renderTarget, label)
+        }
+        let color = try make(Self.colorFormat, width, height, "colour"), depth = try make(Self.depthFormat, width, height, "depth")
+        let made = Targets(colorSamples: try samples(Self.colorFormat, "colour samples"), depthSamples: try samples(Self.depthFormat, "depth samples"),
+                           colorTile: tiles.count == 1 ? color : try make(Self.colorFormat, tileWidth, tileHeight, "tile"),
+                           depthTile: tiles.count == 1 ? depth : try make(Self.depthFormat, tileWidth, tileHeight, "depth of tile"),
+                           color: color, depth: depth)
         targets = made
         return made
-    }
-
-    private static func pieceBuffer(_ device: MTLDevice, count: Int) throws -> MTLBuffer {
-        guard let buffer = device.makeBuffer(length: count * MemoryLayout<SurfacePiece>.stride,
-                                             options: [.storageModeShared, .cpuCacheModeWriteCombined]) else {
-            throw RenderError.outOfMemory("pieces")
-        }
-        buffer.label = "pieces"
-        return buffer
-    }
-
-    /// Two triangles for every cell. Columns close to a ring, rows do not.
-    private static func indexBuffer(_ device: MTLDevice, grid: Culling.Grid) throws -> MTLBuffer {
-        let columns = 1 << grid.level
-        var indices: [UInt16] = []
-        for row in 0..<grid.rows {
-            for column in 0..<columns {
-                let next = (column + 1) % columns
-                let a = row * columns + column, b = row * columns + next
-                let c = a + columns, d = b + columns
-                indices += [a, b, c, b, d, c].map { UInt16($0) }
-            }
-        }
-        guard let buffer = device.makeBuffer(bytes: indices, length: 2 * indices.count, options: .storageModeManaged) else {
-            throw RenderError.outOfMemory("grids")
-        }
-        buffer.label = "grid \(columns) × \(grid.rows)"
-        return buffer
     }
 }
 

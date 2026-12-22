@@ -268,6 +268,7 @@ final class LimbForm {
         record.damage = Float(branch.damage)
         record.porosity = Float(branch.porosity)
         record.decay = Float(branch.decay)
+        record.seed = UInt32(truncatingIfNeeded: (UInt64(truncatingIfNeeded: id) &+ 1) &* 0x9E37_79B9_7F4A_7C15 >> 32)
         record.pulsePhase = Float(branch.pulsePhase)
         record.pulseVelocity = Float(branch.pulseVelocity)
         return record

@@ -103,7 +103,7 @@ extension RenderTests {
         let pose = CameraPose(position: SIMD3(0, 0, 60), forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), fovY: 0.8, focusDistance: 60, aperture: 0)
         let (frame, frustum) = renderer.view(pose, simTime: organism.time, x: 0, y: 0, width: 1920, height: 1080)
         var culling = Culling()
-        culling.choose(from: renderer.store.limbs, frustum: frustum, frame: frame, profile: .interactive)
+        culling.choose(from: renderer.store.limbs, frustum: frustum, frame: frame, detail: Culling.Detail(largestTurn: 0.25))
         var open: Set<UInt32> = [], closed: Set<UInt32> = []
         for (grid, pieces) in zip(Culling.grids, culling.pieces) {
             for piece in pieces where piece.from == 0 {

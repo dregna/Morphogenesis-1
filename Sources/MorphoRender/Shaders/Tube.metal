@@ -3,19 +3,31 @@
 
 SurfacePoint tubePoint(Limbs limbs, Limb limb, float u, uint column, uint level) {
     RingCorner corner = ringCorner(limbs, limb, u, column, level);
-    return { corner.here.place + corner.radius * corner.out, skinNormal(corner.here, corner.out, corner.radius),
-             corner.coverage };
+    SurfacePoint point = {};
+    point.place = corner.here.place + corner.radius * corner.out;
+    point.normal = skinNormal(corner.here, corner.out, corner.radius);
+    point.forth = normalize(corner.here.first);
+    point.coverage = corner.coverage;
+    point.skin = { float2(cos(corner.angle), sin(corner.angle)), max(u, 0.0f) * limb.record.spacing, corner.radius };
+    point.age = ageAt(limbs, limb, u);
+    return point;
 }
 
 SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint column, PieceGrid grid) {
     bool looksBack = piece.to < piece.from;
     if (looksBack) column = ((1u << grid.level) - column) % (1u << grid.level);
-    if (row == 0) return tubePoint(limbs, limb, piece.from, column, grid.level);
+    SurfacePoint point = tubePoint(limbs, limb, piece.from, column, grid.level);
+    if (row == 0) return point;
     RingCorner corner = ringCorner(limbs, limb, piece.from, column, grid.level);
     Dome dome = domeAt(corner.here, corner.radius, looksBack);
     float angle = mix(dome.slope, M_PI_2_F, float(row) / float(grid.rows));
-    float3 normal = cos(angle) * corner.out + sin(angle) * dome.axis;
-    return { dome.center + dome.radius * normal, normal, corner.coverage };
+    point.normal = cos(angle) * corner.out + sin(angle) * dome.axis;
+    point.place = dome.center + dome.radius * point.normal;
+    point.forth = (looksBack ? -1 : 1) * (cos(angle) * dome.axis - sin(angle) * corner.out);
+    // Not quite 0 at the end, where all strands meet.
+    point.skin.radius = max(dome.radius * cos(angle), 0.05f * corner.radius);
+    point.skin.along += (looksBack ? -1 : 1) * dome.radius * (angle - dome.slope);
+    return point;
 }
 
 /// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only.
@@ -24,17 +36,21 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
     Limb limb = limbAt(limbs, piece.limb);
     float along = float(row) / float(grid.rows);
     if (piece.kind == pieceCap) return capPoint(limbs, limb, piece, row, column, grid);
-    if (piece.kind == pieceCollar && row < grid.rows) return collarPoint(collar, row, column, grid, limbs.frame);
+    if (piece.kind == pieceCollar && row < grid.rows) return collarPoint(limbs, limb, piece.to, collar, row, column, grid);
     // Neither end is a computed place, which must be the same for both neighbours.
     return tubePoint(limbs, limb, row == grid.rows ? piece.to : mix(piece.from, piece.to, along), column, grid.level);
 }
 
 struct SurfaceVertex {
     float4 position [[position, invariant]];
-    float3 normal;
     /// Relative to the eye.
     float3 place;
-    float coverage;
+    float3 normal, forth;
+    float coverage, age;
+    /// `SkinPlace`: bearing, along, radius.
+    float4 skin, hostSkin;
+    float hostAge, hostShare;
+    uint limb [[flat]];
 };
 
 vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance [[instance_id]],
@@ -46,7 +62,7 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    const device SurfacePiece *pieces [[buffer(5)]],
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
-                                   const device packed_float3 *places [[buffer(8)]]) {
+                                   const device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
@@ -55,16 +71,145 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     SurfaceVertex out;
     out.position = frame.clipFromEye * float4(point.place, 1);
     out.normal = point.normal;
+    out.forth = point.forth;
     out.place = point.place;
     out.coverage = point.coverage;
+    out.age = point.age;
+    out.skin = float4(point.skin.bearing, point.skin.along, point.skin.radius);
+    out.hostSkin = float4(point.hostSkin.bearing, point.hostSkin.along, point.hostSkin.radius);
+    out.hostAge = point.hostAge;
+    out.hostShare = point.hostShare;
+    out.limb = piece.limb;
     return out;
 }
 
-fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]]) {
-    float3 normal = normalize(in.normal);
-    float light = saturate(dot(normal, frame.light.xyz));
-    // Seen edge on, clay catches a little of the surroundings.
-    float edge = pow(1 - saturate(-dot(normal, normalize(in.place))), 3.0f);
-    float3 color = frame.clay.rgb * (light + frame.ambient * (1 + edge));
-    return float4(color, in.coverage);
+/// Limbs finer than a pixel cover only some of its samples: always the same ones, so that both
+/// passes agree.
+uint samplesCovered(float coverage, float2 pixel) {
+    uint count = uint(saturate(coverage) * 4 + 0.99f * pixelFraction(pixel));
+    return count >= 4 ? 0xf : (1u << count) - 1;
+}
+
+struct FineMask {
+    uint samples [[sample_mask]];
+};
+
+/// For the pass that draws only depth.
+fragment FineMask fineDepthFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]]) {
+    return { samplesCovered(in.coverage, in.position.xy + frame.corner) };
+}
+
+/// What `surfaceFragment` can do without.
+constant bool hasShadows [[function_constant(0)]];
+constant bool hasOcclusion [[function_constant(1)]];
+constant int shadowTaps [[function_constant(2)]];
+
+/// The share of light from all around that other limbs leave, from the picture of half the size.
+/// Of its four nearest values only those count that belong to the same surface.
+float occlusionAt(float2 pixel, float distance, texture2d<float> occlusion) {
+    float2 spot = 0.5f * pixel - 0.5f, cell = floor(spot), t = spot - cell;
+    float sum = 0, total = 1e-4f;
+    uint2 last = uint2(occlusion.get_width(), occlusion.get_height()) - 1;
+    for (int i = 0; i < 4; i++) {
+        float2 corner = float2(i & 1, i >> 1);
+        float2 value = occlusion.read(min(uint2(max(cell + corner, 0.0f)), last)).xy;
+        float2 share = mix(1 - t, t, corner);
+        float weight = (share.x * share.y + 0.02f) * exp2(-60 * abs(value.y / distance - 1));
+        sum += weight * value.x;
+        total += weight;
+    }
+    return total > 2e-4f ? sum / total : 1;
+}
+
+/// Where a limb ends, as an arc length.
+float tipOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
+    return mix(limb.lengthBefore, limb.length, progress(frame, limb.lengthTick, limb.lengthTicks));
+}
+
+/// The direction on a surface in which a value grows fastest, by how it and the place change from
+/// pixel to pixel; `otherwise` if it does not.
+float3 gradientOf(float byX, float byY, float3 dx, float3 dy, float3 normal, float3 otherwise) {
+    float3 gradient = byX * cross(dy, normal) + byY * cross(normal, dx);
+    // The sign of the triangle: how the picture lies on the surface.
+    gradient *= dot(cross(dx, dy), normal) < 0 ? -1 : 1;
+    gradient -= dot(gradient, normal) * normal;
+    float size = length_squared(gradient);
+    return size > 1e-30f ? gradient / sqrt(size) : otherwise;
+}
+
+/// How wide the pores of a limb stand open: the stouter and the older the wider.
+float poreAperture(const device LimbRecord &limb, float radius, float age, constant LookUniforms &look) {
+    float stout = smoothstep(0.0f, 1.0f, 0.5f + 0.25f * log2(max(radius, 1e-6f) / look.poreGirth));
+    float old = 1 - exp(-age / look.poreAge);
+    return saturate(stout * old * (0.55f + 0.6f * limb.porosity) + 0.25f * limb.damage * stout);
+}
+
+fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
+                                const device LimbRecord *records [[buffer(1)]],
+                                constant LookUniforms &look [[buffer(2)]],
+                                constant ShadowUniforms &shadows [[buffer(3)]],
+                                depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
+                                texture2d<float> occlusion [[texture(2)]]) {
+    float3 smooth = normalize(in.normal), view = -normalize(in.place);
+    float3 forth = normalize(in.forth - dot(in.forth, smooth) * smooth), across = cross(forth, smooth);
+    SkinPlace skin = { in.skin.xy, in.skin.z, in.skin.w };
+    SkinPlace hostSkin = { in.hostSkin.xy, in.hostSkin.z, in.hostSkin.w };
+    SkinReach reach = skinReach(skin), hostReach = skinReach(hostSkin);
+
+    const device LimbRecord &limb = records[in.limb];
+    float outward = max(dot(view, smooth), 0.3f);
+    Tissue tissue;
+    float3 rise = 0;
+    Weave own, other;
+    if (in.hostShare < 1) {
+        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, look), limb.seed, look);
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, in.age, frame, look);
+        rise = own.slope * across;
+    }
+    if (in.hostShare > 0 && limb.host != noLimb) {
+        const device LimbRecord &host = records[limb.host];
+        // Directions on the host: the way in which its pattern advances from pixel to pixel.
+        float3 dx = dfdx(in.place), dy = dfdy(in.place);
+        float ax = dfdx(hostSkin.along), ay = dfdy(hostSkin.along);
+        float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
+        other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
+                      poreAperture(host, hostSkin.radius, in.hostAge, look), host.seed, look);
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, in.hostAge, frame, look);
+        float3 hostRise = other.slope * hostAcross;
+        if (in.hostShare < 1) {
+            // Strand by strand: the higher one is seen.
+            float share = 3.2f * (in.hostShare - 0.5f) + other.height - own.height;
+            share = smoothstep(-0.12f, 0.12f, share);
+            tissue = mix(tissue, below, share);
+            rise = mix(rise, hostRise, share);
+        } else {
+            tissue = below;
+            rise = hostRise;
+        }
+    }
+    float3 normal = normalize(smooth - look.relief * rise);
+
+    float2 pixel = in.position.xy + frame.corner;
+    KeyLight key = { 1, 1e6f };
+    if (hasShadows) key = keyLight(in.place, smooth, pixel, frame, shadows, fineShadow, wideShadow, shadowTaps);
+    float ambient = hasOcclusion ? occlusionAt(pixel, dot(in.place, frame.forward.xyz), occlusion) : 1;
+    float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
+    return float4(throughAir(color, in.place, frame, look), 1);
+}
+
+/// The background, behind all limbs.
+struct AirVertex {
+    float4 position [[position]];
+    float3 ray;
+};
+
+vertex AirVertex airVertex(uint index [[vertex_id]], constant FrameUniforms &frame [[buffer(0)]], constant float4 &window [[buffer(1)]]) {
+    float2 corner = float2(index == 1 ? 3 : -1, index == 2 ? 3 : -1);
+    // The window holds the tangents at the middle of the picture and from there to its edges.
+    float2 tangents = window.xy + corner * window.zw;
+    return { float4(corner, 0, 1), frame.forward.xyz + tangents.x * frame.right.xyz + tangents.y * frame.up.xyz };
+}
+
+fragment float4 airFragment(AirVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]]) {
+    return float4(airColor(normalize(in.ray), frame, look), 1);
 }

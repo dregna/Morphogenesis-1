@@ -34,6 +34,17 @@ struct Culling {
         let rows: Int
     }
 
+    /// How closely the drawn limbs have to follow the true ones. The tolerance itself is in `FrameUniforms`.
+    struct Detail {
+        var largestTurn: Float
+        var hasCollars = true
+        /// Limbs of a smaller radius in pixels are left out.
+        var finest: Float = 0
+
+        /// Shadows of threads are not worth their vertices.
+        static let shadows = Detail(largestTurn: 0.5, hasCollars: false, finest: 0.35)
+    }
+
     static let tubeRows = 8
     /// Corners of a ring: 4 to 128, as powers of two.
     static let levels = 2...7
@@ -51,12 +62,12 @@ struct Culling {
     var triangleCount: Int { zip(pieces, Self.grids).reduce(0) { $0 + $1.0.count * 2 * $1.1.rows << $1.1.level } }
 
     mutating func choose(from limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms,
-                         profile: RenderProfile) {
+                         detail: Detail) {
         for index in pieces.indices { pieces[index].removeAll(keepingCapacity: true) }
         visibleLimbs = 0
         for index in limbs.indices {
             let before = pieceCount
-            choose(limbs[index], frustum: frustum, frame: frame, profile: profile)
+            choose(limbs[index], frustum: frustum, frame: frame, detail: detail)
             if pieceCount > before { visibleLimbs += 1 }
         }
     }
@@ -80,13 +91,14 @@ struct Culling {
         return SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.collar, from: 0, to: min(root.end, tip))
     }
 
-    private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, profile: RenderProfile) {
+    private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, detail: Detail) {
         let whole = limb.bounds.whole, record = limb.record
         guard whole.girth > 0 else { return }
         let tip = limb.tip(at: frame), index = UInt32(limb.index)
-        let collar = Self.collar(of: limb, frame: frame)
+        let collar = detail.hasCollars ? Self.collar(of: limb, frame: frame) : nil
         let showsCollar = collar != nil && frustum.shows(limb.collar.center, limb.collar.reach)
         guard showsCollar || frustum.shows(whole.center, whole.reach + 1.2 * whole.girth) else { return }
+        guard detail.finest == 0 || whole.girth * magnification(whole.center, whole.reach, frustum, frame) > detail.finest else { return }
 
         if let collar, showsCollar {
             let pixels = limb.collar.girth * magnification(limb.collar.center, limb.collar.reach, frustum, frame)
@@ -109,8 +121,8 @@ struct Culling {
             guard from < to, frustum.shows(stretch.center, stretch.reach + 1.2 * stretch.girth) else { return true }
             let scale = magnification(stretch.center, stretch.reach + stretch.girth, frustum, frame)
             let pixels = stretch.girth * scale
-            var row = (8 * profile.tolerance / max(stretch.bend * scale, 1e-9)).squareRoot()
-            if pixels > 2 { row = min(row, profile.largestTurn / max(stretch.bend, 1e-9)) }
+            var row = (8 * frame.tolerance / max(stretch.bend * scale, 1e-9)).squareRoot()
+            if pixels > 2 { row = min(row, detail.largestTurn / max(stretch.bend, 1e-9)) }
             let length = (to - from) * record.spacing
             if length > row * Float(Self.tubeRows) {
                 guard isLeaf else { return false }

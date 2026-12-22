@@ -4,7 +4,7 @@ import Metal
 /// The shaders, compiled from their sources when they are needed: there is no offline compiler.
 enum ShaderLibrary {
     /// In the order in which they build on each other.
-    static let files = ["Common", "Ring", "Collar", "Tube", "Post"]
+    static let files = ["Common", "Noise", "Skin", "Shadow", "Material", "Ring", "Collar", "Tube", "Occlusion", "Post"]
 
     struct CompileError: Error, CustomStringConvertible {
         let description: String
@@ -14,6 +14,7 @@ enum ShaderLibrary {
     static func source() throws -> String {
         var source = """
             #define nodesPerPage \(NodeStore.nodesPerPage)u
+            #define nearDistance \(Frustum.near)f
             #define longestFoot \(Rooting.longestFoot)f
 
             """

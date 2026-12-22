@@ -47,8 +47,8 @@ extension RenderTests {
                 return pixels(try Offscreen.render(renderer, pose: view, simTime: organism.time))
             }
             #expect(pictures[0] == pictures[1])
-            let background = pictures[0].prefix(3), count = profile.width * profile.height
-            let covered = (0..<count).filter { pictures[0][(4 * $0)..<(4 * $0 + 3)] != background }.count
+            // Ivory is far brighter than the air ever is.
+            let count = profile.width * profile.height, covered = (0..<count).filter { pictures[0][4 * $0 + 2] > 60 }.count
             #expect(covered > count / 100 && covered < count / 2, "\(covered) of \(count) pixels")
             #expect(renderers[0].stats.drawCalls <= Culling.grids.count + 1)
         }

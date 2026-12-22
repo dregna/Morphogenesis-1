@@ -54,7 +54,7 @@ import simd
     /// The same biology at a smaller size, for tests of long times.
     private static let small: SimConfig = {
         var config = SimConfig.standard
-        config.yolk = 300
+        config.yolk = 170
         config.environmentSupply = 2.5
         config.maxLiving = 700
         config.maxActiveTips = 200
@@ -83,14 +83,13 @@ import simd
         let organism = Organism(seed: 5, config: Self.small)
         organism.advance(ticks: 9000)
         // Everything but the founder gives way.
-        for branch in organism.branches where branch.generation == 1 { branch.isCollapsing = true }
         if organism.root.isGrowing { organism.settle(organism.root) }
-        var fewest = Int.max
-        for _ in 0..<60 {
-            organism.advance(ticks: 100)
-            fewest = min(fewest, organism.stats.living)
+        for _ in 0..<2000 where organism.stats.living > 1 {
+            // Whatever has sprouted meanwhile goes the same way.
+            for branch in organism.branches where branch.generation == 1 && branch.isLiving { branch.isCollapsing = true }
+            organism.advance(ticks: 16)
         }
-        #expect(fewest < 100, "\(fewest)")
+        #expect(organism.stats.living == 1 && organism.root.isLiving)
         organism.advance(ticks: 20_000)
         #expect(organism.stats.living > 100)
         #expect(organism.stats.active > 0)

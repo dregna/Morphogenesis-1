@@ -33,7 +33,47 @@ struct Trajectory: Equatable {
     /// A golden spiral wound inward: the radius of curvature shrinks to `endRadius`.
     private struct Closing: Equatable {
         var start, end, endRadius, inheritedCurvature, direction: Double
+        /// Length over which it takes over from the last section.
+        var blend: Double
+
+        func bend(at s: Double, ds: Double) -> SIMD2<Double> {
+            // κ = 1/(b·(distance to the pole)).
+            let toPole = max(end - s - ds / 2, 0) + endRadius / Golden.spiralB
+            let x = blend > 0 ? min(max((s - start) / blend, 0), 1) : 1
+            let own = 1 / (Golden.spiralB * toPole)
+            let bend = inheritedCurvature + (own - inheritedCurvature) * x * x * (3 - 2 * x)
+            return bend * SIMD2(cos(direction), sin(direction))
+        }
+
+        /// The turns from start to end, summed over the very cells that will be grown.
+        func turns(from tip: ClosingTip) -> Double {
+            var angle = (min(Double(tip.nextNode) * tip.spacing, end) - start) * simd_length(tip.bend)
+            var steering = tip.steering, node = tip.nextNode
+            while case let s = Double(node) * tip.spacing, s < end {
+                steering *= Trajectory.steeringFade
+                angle += simd_length(bend(at: s, ds: tip.spacing) + steering) * min(tip.spacing, end - s)
+                node += 1
+            }
+            return angle / (2 * .pi)
+        }
     }
+
+    /// Where and how a branch stands when it begins to close.
+    struct ClosingTip {
+        var length: Double
+        /// The limb's present radius.
+        var radius: Double
+        /// The bend of the cell that the tip is in, and the node at which that cell ends.
+        var bend: SIMD2<Double>
+        var nextNode: Int
+        var spacing: Double
+        var steering: SIMD2<Double>
+    }
+
+    /// Guidance fades by this factor per cell once a branch closes.
+    static let steeringFade = 0.8
+    /// A closing spiral winds once to twice. Plans keep a little inside of that.
+    private static let closingTurns = 1.02...1.95
 
     init(scale: Double, sense: Double, config: SimConfig, random: inout RandomStream) {
         self.scale = scale
@@ -48,33 +88,51 @@ struct Trajectory: Equatable {
     /// Radius of curvature in the heart of the smallest fiddlehead, at scale 1.
     private static let tightestHeart = 0.15
 
-    /// Plans the closing section from arc length `s` on: one to two turns, extended so
-    /// that it ends well past the last of the `milestones` within it. `radius` is the
-    /// limb's present radius. Returns the length at which the branch ends.
-    mutating func close(at s: Double, radius: Double, milestones: (Int) -> Double, config: SimConfig) -> Double {
+    /// Plans the closing section from the `tip` on: one to two turns, extended so that it
+    /// ends well past the last of the `milestones` within it. Returns the length at which
+    /// the branch ends.
+    mutating func close(at tip: ClosingTip, milestones: (Int) -> Double, config: SimConfig) -> Double {
+        let s = tip.length
         // Wide enough for the limb's own thickness, present and to come.
         var heart = max(config.closingRadius * scale,
-                        min(0.5 * config.expectedRadius(scale: scale), 0.8 * radius))
+                        min(0.5 * config.expectedRadius(scale: scale), 0.8 * tip.radius))
         let turn = pow(Golden.phi, 4)
         let present = curvature(at: s, config: config)
+        let direction = direction(at: s, config: config)
+        func spiral(to end: Double, heart: Double) -> Closing {
+            // It takes over early enough to leave most of the way to itself.
+            Closing(start: s, end: end, endRadius: heart, inheritedCurvature: present, direction: direction,
+                    blend: min(config.sectionBlend * scale, (end - s) / 4))
+        }
+        func turns(to end: Double, heart: Double) -> Double { spiral(to: end, heart: heart).turns(from: tip) }
+
         let opening = min(max(1 / present, turn * heart), 2.5 * turn * heart)
         var end = s + (opening - heart) / Golden.spiralB
-        let margin = 2 * scale + heart
+        /// The gentler start takes some of the turn away, which more length makes up for.
+        func completeTurn() {
+            let step = max(tip.spacing, (end - s) / 50)
+            while turns(to: end, heart: heart) < Self.closingTurns.lowerBound { end += step }
+        }
+        completeTurn()
         // Where a tighter curl fits in before the next milestone, the branch settles for
         // that, so that a failing limb does not have to bear yet another child.
-        let room = milestones(0) - 0.25 * scale - s
-        let tight = Self.tightestHeart * scale
-        if end > s + room, heart <= config.closingRadius * scale, room >= (turn - 1) * tight / Golden.spiralB {
-            heart = min(heart, room * Golden.spiralB / (turn - 1))
-            end = s + (turn - 1) * heart / Golden.spiralB
+        let last = milestones(0) - 0.25 * scale
+        let tightest = Self.tightestHeart * scale
+        if end > last, last > s, heart <= config.closingRadius * scale,
+           turns(to: last, heart: tightest) >= Self.closingTurns.lowerBound {
+            end = last
+            while turns(to: end, heart: heart) < Self.closingTurns.lowerBound { heart = max(0.97 * heart, tightest) }
         }
+        let margin = 2 * scale + heart
         var index = 0
         while milestones(index) <= end {
             end = max(end, milestones(index) + margin)
             index += 1
+            completeTurn()
         }
-        closing = Closing(start: s, end: end, endRadius: heart, inheritedCurvature: present,
-                          direction: direction(at: s, config: config))
+        // A long way to go makes for a wide curl, not for more turns.
+        while turns(to: end, heart: heart) > Self.closingTurns.upperBound { heart *= 1.03 }
+        closing = spiral(to: end, heart: heart)
         return end
     }
 
@@ -84,13 +142,7 @@ struct Trajectory: Equatable {
     mutating func nextBend(at s: Double, ds: Double, steering: SIMD2<Double>,
                            config: SimConfig, random: inout RandomStream) -> SIMD2<Double> {
         if let closing {
-            // κ = 1/(b·(distance to the pole)), taking over from the last section.
-            let toPole = max(closing.end - s - ds / 2, 0) + closing.endRadius / Golden.spiralB
-            let x = min(1, (s - closing.start) / (config.sectionBlend * scale))
-            let own = 1 / (Golden.spiralB * toPole)
-            let bend = closing.inheritedCurvature
-                + (own - closing.inheritedCurvature) * max(0, x * x * (3 - 2 * x))
-            return bend * SIMD2(cos(closing.direction), sin(closing.direction)) + steering
+            return closing.bend(at: s, ds: ds) + steering
         }
         if startRadius + Golden.spiralB * (s - sectionStart) / scale >= endRadius {
             inheritedCurvature = curvature(at: s, config: config)
@@ -132,7 +184,8 @@ struct Trajectory: Equatable {
     func digest(into digest: inout StateDigest) {
         for value in [sense, firstDirection, scale, sectionStart, sectionDirection,
                       roll, torsion, endRadius, startRadius, closing?.start ?? -1, closing?.end ?? -1,
-                      closing?.endRadius ?? -1, closing?.inheritedCurvature ?? -1, closing?.direction ?? -1] {
+                      closing?.endRadius ?? -1, closing?.inheritedCurvature ?? -1, closing?.direction ?? -1,
+                      closing?.blend ?? -1] {
             digest.add(value)
         }
         digest.add(inheritedCurvature ?? -1)

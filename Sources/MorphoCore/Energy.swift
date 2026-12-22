@@ -16,8 +16,8 @@ struct Metabolism {
     }
 }
 
-/// A branch's accounts for the current turn of the economy. Only `settledLength` and
-/// `livingChildren` matter to the next.
+/// A branch's accounts for the current turn of the economy. Only `settledLength`,
+/// `invested` and `livingChildren` matter to the next.
 struct Ledger {
     /// Energy per second that the branch would collect in the richest surroundings, and
     /// the energy that it did collect.
@@ -35,15 +35,18 @@ struct Ledger {
     var decayLimit = 1.0
     /// Length already paid for.
     var settledLength = 0.0
+    /// Energy that has gone into the tissue so far.
+    var invested = 0.0
 
     mutating func open() {
-        self = Ledger(settledLength: settledLength)
+        self = Ledger(settledLength: settledLength, invested: invested)
     }
 
-    /// Only these two carry over from one turn to the next.
+    /// Only these carry over from one turn to the next.
     func digest(into digest: inout StateDigest) {
         digest.add(settledLength)
         digest.add(livingChildren)
+        digest.add(invested)
     }
 }
 
@@ -148,15 +151,16 @@ extension Organism {
         let duration = Double(config.economyInterval) * config.timeStep
         for branch in branches {
             branch.ledger.open()
+            // The yolk meets what the store cannot, and fills the store up again.
+            let before = branch.energy
             let cost = pay(branch, for: duration)
+            let shortfall = cost - (before - branch.energy)
             let comfort = Branch.comfort * branch.capacity(config)
-            economy.yolk -= cost + max(0, comfort - branch.energy)
+            economy.yolk -= shortfall + max(0, comfort - branch.energy)
             branch.energy = max(branch.energy, comfort)
             branch.ledger.throughput = cost
         }
         economy.yolk = max(0, economy.yolk)
-        economy.pressure.living = Double(branches.count) / Double(config.maxLiving)
-        economy.pressure.tips = economy.pressure.living
     }
 
     /// Lets every living branch claim energy where it touches open space, and shares out
@@ -233,6 +237,8 @@ extension Organism {
             repair = healed * branch.scale
         }
         let cost = growth + maintenance + repair
+        // On the yolk every cost is met; later only as far as the store reaches.
+        branch.ledger.invested += economy.yolk > 0 ? growth : growth * min(1, branch.energy / max(cost, .leastNormalMagnitude))
         branch.energy = max(0, branch.energy - cost)
         branch.ledger.work = growth + repair
         return cost
@@ -247,6 +253,7 @@ extension Organism {
                     exchange(branch, other)
                 } else {
                     branch.fusedTo = nil
+                    markChanged([branch])
                 }
             }
             // A part of all income serves the whole, however poor the branch itself is.

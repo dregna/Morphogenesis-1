@@ -88,7 +88,7 @@ public struct SimConfig: Codable, Equatable {
     public var economyInterval: Int = 16
     /// Energy laid down in the seed. While it lasts it meets every need, so the young
     /// organism grows by the law alone; after that it lives on what it collects.
-    public var yolk: Double = 450
+    public var yolk: Double = 250
     /// Energy a branch can store, at scale 1. All energies are proportional to scale.
     public var energyCapacity: Double = 2
     /// Energy per second a growing tip collects in the richest surroundings, at scale 1.
@@ -213,6 +213,16 @@ public struct SimConfig: Codable, Equatable {
         try read(.maxRetained, into: &maxRetained)
         try read(.matureRadius, into: &matureRadius)
         try read(.closingRadius, into: &closingRadius)
+    }
+
+    func digest(into digest: inout StateDigest) {
+        // By way of its coded form, so that no field can be forgotten.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf",
+                                                                      nan: "nan")
+        // Numbers and truth values can then always be coded.
+        for byte in try! encoder.encode(self) { digest.add(Int(byte)) }
     }
 
     public static func load(from url: URL) throws -> SimConfig {

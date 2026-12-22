@@ -205,6 +205,7 @@ struct Birth: Equatable {
     func childrenStartExactlyOnTheirParents(law: SimConfig, spacing: Double) {
         var config = law
         config.latticeSpacing = spacing
+        config.yolk = 2200  // no shortage; births are interpolated between nodes at a steady speed
         let organism = grown(config, to: 45)
         for child in organism.branches.dropFirst() {
             let parent = organism.branch(id: child.parent!)!

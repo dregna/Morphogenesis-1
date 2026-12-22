@@ -285,7 +285,7 @@ public final class Branch {
         let known = tissueHandles.count
         while case let s = Double(line.count) * spacing, s <= length {
             // Guidance fades from a closing spiral.
-            if closingLength != nil { steering *= 0.8 }
+            if closingLength != nil { steering *= Trajectory.steeringFade }
             line.append(birth: anchorTime + (s - anchorLength) / velocity,
                         bend: trajectory.nextBend(at: s, ds: spacing, steering: steering,
                                                   config: config, random: &random))
@@ -371,7 +371,8 @@ public final class Branch {
         guard closingLength == nil else { return }
         let clock = self.clock
         closingLength = trajectory.close(
-            at: length, radius: radius,
+            at: .init(length: length, radius: radius, bend: line.lastBend, nextNode: line.count, spacing: spacing,
+                      steering: steering),
             milestones: { clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + $0) },
             config: config.expressed(by: genome))
         scheduleNextBirth()
@@ -392,11 +393,13 @@ public final class Branch {
         nextBirthTime = max((nextBirthExact * grid).rounded() / grid, anchorTime)
     }
 
-    func digest(into digest: inout StateDigest) {
+    /// `tissue` holds the balls of this branch.
+    func digest(into digest: inout StateDigest, tissue: SpatialHash) {
         for value in [id, parent ?? -1, childOrdinal, generation, lineage, attachNode,
                       clock.eventCount, Int(state.rawValue), children.count, mutations.count] {
             digest.add(value)
         }
+        for mutation in mutations { mutation.digest(into: &digest) }
         children.forEach { digest.add($0) }
         for value in [attachS, pathDistanceAtBase, bornAt, scale, length, previousLength, velocity,
                       energy, clock.unit, clock.previousThreshold, clock.nextThreshold, anchorTime,
@@ -413,8 +416,12 @@ public final class Branch {
         }
         for scar in scars {
             digest.add(scar.s)
+            digest.add(scar.direction)
             digest.add(scar.radius)
+            digest.add(scar.time)
         }
+        // As other tips sense it, which lags behind the surface.
+        for handle in tissueHandles { digest.add(tissue.radius(of: handle)) }
         ledger.digest(into: &digest)
         genome.digest(into: &digest)
         taper.digest(into: &digest)

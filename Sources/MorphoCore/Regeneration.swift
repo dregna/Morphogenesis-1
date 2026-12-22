@@ -58,6 +58,7 @@ extension Organism {
             branch.state = .mature
             events.record(.awakening, time: time, branch: branch)
         }
+        markChanged([branch])
         events.record(.regeneration, time: time, branch: child)
         events.record(.lineage, time: time, branch: child)
     }

@@ -46,5 +46,13 @@ public struct EventLog {
 
     func digest(into digest: inout StateDigest) {
         counts.forEach { digest.add($0) }
+        for event in recent {
+            // The kind and the counts give the ID.
+            digest.add(event.kind.rawValue)
+            digest.add(event.time)
+            digest.add(event.branch)
+            digest.add(event.position)
+            digest.add(event.magnitude)
+        }
     }
 }

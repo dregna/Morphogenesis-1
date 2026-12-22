@@ -67,6 +67,12 @@ public struct Mutation: Codable, Equatable {
     public let trait: Trait
     public let from: Double
     public let to: Double
+
+    func digest(into digest: inout StateDigest) {
+        digest.add(trait.rawValue)
+        digest.add(from)
+        digest.add(to)
+    }
 }
 
 public struct Genome: Codable, Equatable {

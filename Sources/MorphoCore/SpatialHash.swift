@@ -76,6 +76,8 @@ struct SpatialHash {
         if from != to { link(handle, level: to) }
     }
 
+    func radius(of handle: Handle) -> Double { Double(slots[Int(handle)].entry.radius) }
+
     /// The entries whose surface is at most `reach` from `point` (or that contain it),
     /// ascending by branch and node.
     func query(_ point: SIMD3<Double>, reach: Double) -> [Entry] {

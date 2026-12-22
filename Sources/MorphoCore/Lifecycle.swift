@@ -79,7 +79,10 @@ extension Organism {
             living += 1
             if branch.fusedTo != nil { fused += 1 }
         }
+        var changed: [Branch] = []
         for branch in branches where branch.isLiving {
+            let before = (branch.state, branch.fusedTo, branch.isEngulfed)
+            defer { if before != (branch.state, branch.fusedTo, branch.isEngulfed) { changed.append(branch) } }
             if branch.mother?.isCollapsing == true { branch.isCollapsing = true }
             // A falling limb tears loose from what its twigs had joined. Otherwise they
             // would live on by that, and the limb could never finish dying.
@@ -92,6 +95,7 @@ extension Organism {
                 pace(branch)
             }
         }
+        if !changed.isEmpty { markChanged(changed) }
     }
 
     private func adjustAttributes(of branch: Branch, for duration: Double, onYolk: Bool) {
@@ -168,13 +172,13 @@ extension Organism {
         }
     }
 
-    private func die(_ branch: Branch) {
+    func die(_ branch: Branch) {
         branch.diedAt = time
         branch.state = .dead
         branch.isCollapsing = false
         branch.fusedTo = nil
-        // What it had left returns to its surroundings.
-        economy.environment.take(-branch.energy - branch.scale, at: branch.sample(at: branch.length).position)
+        // What it had left and what its tissue took return to its surroundings.
+        economy.environment.take(-branch.energy - branch.ledger.invested, at: branch.sample(at: branch.length).position)
         branch.energy = 0
         branch.vigor = 0
         branch.glow = 0
@@ -191,11 +195,14 @@ extension Organism {
     /// Dead tissue stands for a while and then withdraws, children before parents.
     func decay(for duration: Double) {
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
-        var retired: [Branch] = []
+        var retired: [Branch] = [], changed: [Branch] = []
         for branch in branches.reversed() {
             guard let diedAt = branch.diedAt else { continue }
             if time - diedAt > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry {
-                branch.state = .decaying
+                if branch.state != .decaying {
+                    branch.state = .decaying
+                    changed.append(branch)
+                }
                 let progress = duration / (config.decayTime * branch.scale) * hurry
                 branch.decay = max(branch.decay, min(branch.decay + progress, branch.ledger.decayLimit))
                 branch.porosity = max(branch.porosity, branch.decay)
@@ -210,18 +217,24 @@ extension Organism {
             }
             branch.ledger.decayLimit = 1
         }
-        guard !retired.isEmpty else { return }
-        for branch in retired { branch.mother?.bearScar(of: branch) }
-        retire(retired)
+        if !retired.isEmpty {
+            for branch in retired {
+                branch.mother?.bearScar(of: branch)
+                if let mother = branch.mother { changed.append(mother) }
+            }
+            retire(retired)
+        }
+        if !changed.isEmpty { markChanged(changed) }
     }
 
-    /// Tells observers of the changes that they could notice.
+    /// Tells observers of gradual changes once they could notice them. Single events, such
+    /// as a change of state, are reported in the step in which they happen.
     func report() {
         var changed: [Branch] = []
         for branch in branches {
             let now = SIMD8<Float>(Float(branch.glow), Float(branch.vigor), Float(branch.damage),
                                    Float(branch.porosity), Float(5 * branch.decay), Float(branch.pulseVelocity / 2),
-                                   Float(branch.state.rawValue), 0)
+                                   0, 0)
             guard simd_reduce_max(simd_abs(now - branch.reported)) > 0.05 else { continue }
             branch.reported = now
             changed.append(branch)

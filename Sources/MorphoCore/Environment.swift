@@ -112,6 +112,9 @@ struct Environment {
     }
 
     func digest(into digest: inout StateDigest) {
-        for value in deficits + demand where value > 0 { digest.add(Double(value)) }
+        for (index, value) in (deficits + demand).enumerated() where value != 0 {
+            digest.add(index)
+            digest.add(Double(value))
+        }
     }
 }

@@ -10,7 +10,7 @@ private typealias GeneticTrait = MorphoCore.Trait
     /// some 220 s, and a tenth of the work.
     private static let small: SimConfig = {
         var config = SimConfig.standard
-        config.yolk = 300
+        config.yolk = 170
         config.environmentSupply = 4
         config.maxLiving = 1200
         config.maxActiveTips = 300
@@ -129,13 +129,48 @@ private typealias GeneticTrait = MorphoCore.Trait
             2 * asin(min(1, simd_distance(a.frame.tangent, b.frame.tangent) / 2))
         }
         let total = turns.reduce(0, +) / (2 * .pi)
-        #expect(total > 0.85 && total < 2.1, "\(total) turns")
+        #expect(total >= 1 && total <= 2, "\(total) turns")
         let last = turns.suffix(turns.count / 3)
         #expect(zip(last, last.dropFirst()).allSatisfy { $1 > $0 })
         #expect(turns.last! > 2 * turns[0])
         // It stays closed.
         organism.advance(ticks: 500)
         #expect(root.length == end)
+    }
+
+    /// How often the tangent goes round between `start` and the tip.
+    private func turns(of branch: Branch, from start: Double) -> Double {
+        var s = start, angle = 0.0
+        while s < branch.length {
+            // Cell by cell, since within each the bend is constant.
+            let next = min(((s / branch.spacing + 1e-9).rounded(.down) + 1) * branch.spacing, branch.length)
+            angle += 2 * asin(min(1, simd_distance(branch.sample(at: s).frame.tangent,
+                                                   branch.sample(at: next).frame.tangent) / 2))
+            s = next
+        }
+        return angle / (2 * .pi)
+    }
+
+    @Test(arguments: [1, 2] as [UInt64])
+    func everyClosingSpiralWindsOnceToTwice(seed: UInt64) {
+        let organism = Organism(seed: seed, config: Self.small)
+        var starts: [BranchID: Double] = [:], found: [Double] = [], large = 0
+        for _ in 0..<15_000 {
+            organism.step()
+            // A branch decides to close at the end of a step and closes from there.
+            for branch in organism.branches where branch.closingLength != nil {
+                if branch.isGrowing {
+                    if starts[branch.id] == nil { starts[branch.id] = branch.length }
+                } else if let start = starts.removeValue(forKey: branch.id), branch.length == branch.closingLength {
+                    found.append(turns(of: branch, from: start))
+                    if branch.scale > 0.45 { large += 1 }
+                }
+            }
+        }
+        #expect(found.count > 1000 && large > 10)
+        // The plan follows the lattice exactly, so rounding is all there is to allow for.
+        let outside = found.filter { $0 < 1 - 1e-9 || $0 > 2 + 1e-9 }
+        #expect(outside.count == 0, "\(outside.count) of \(found.count), \(found.min()!) to \(found.max()!)")
     }
 
     @Test func closedLimbsEndWellPastTheirLastChild() {
@@ -193,6 +228,22 @@ private typealias GeneticTrait = MorphoCore.Trait
 
     // MARK: Economy
 
+    @Test func theYolkPaysEveryCostOnce() {
+        let organism = Organism(seed: 1, config: .standard)
+        func stores() -> Double { organism.branches.reduce(0) { $0 + $1.energy } }
+        let provided = organism.economy.yolk + stores()
+        var spent = 0.0, turns = 0
+        while true {
+            organism.advance(ticks: 16)
+            guard organism.economy.yolk > 0 else { break }
+            // On the yolk, throughput is what a branch has just used.
+            spent += organism.branches.reduce(0) { $0 + $1.ledger.throughput }
+            turns += 1
+            #expect(abs(organism.economy.yolk + stores() + spent - provided) < 1e-6)
+        }
+        #expect(turns > 100 && spent > 50)
+    }
+
     @Test func energyStaysWithinBounds() {
         let organism = Organism(seed: 4, config: Self.small)
         var largest = 0.0, violations = 0
@@ -242,6 +293,28 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(open < 1.01 * config.latticeSpacing / (config.sectionStartRadius * (1 - config.formVariation)))
         // The smallest fiddleheads have a heart of radius 0.15, and guidance adds a little.
         #expect(closing > open && closing < config.latticeSpacing * (1 / 0.15 + config.steeringCurvature))
+    }
+
+    @Test func theDeadReturnWhatTheirTissueTook() {
+        let organism = Self.grown(seconds: 700), config = organism.config
+        let limit = config.growthCost / config.growthVelocity
+        let twigs = organism.branches.filter { $0.isLiving && $0.children.isEmpty && $0.length > 0 }
+        #expect(twigs.count > 100)
+        for twig in twigs {
+            // Growth costs half as much while closing, and up to 8 × 0.8 times more under
+            // pressure of tips, which stays below 1.5.
+            #expect(twig.ledger.invested <= limit * twig.ledger.settledLength * 7.4 + 1e-9)
+        }
+        // From an empty place, all of it can be seen to return.
+        let twig = twigs.min { $0.ledger.invested < $1.ledger.invested }!
+        let tip = twig.sample(at: twig.length).position
+        organism.economy.environment.take(1000, at: tip)
+        let before = organism.economy.environment.deficits.reduce(0) { $0 + Double($1) }
+        let due = twig.energy + twig.ledger.invested
+        #expect(twig.ledger.invested < twig.scale / 2)
+        organism.die(twig)
+        let after = organism.economy.environment.deficits.reduce(0) { $0 + Double($1) }
+        #expect(abs((before - after) * config.environmentCapacity - due) < 1e-3)
     }
 
     @Test func engulfedTipsStarve() {

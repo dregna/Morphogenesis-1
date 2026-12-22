@@ -260,18 +260,22 @@ public final class Organism {
         return best
     }
 
-    /// A hash of all biological state by exact bit patterns.
+    /// A hash of all state that bears on the future or records the past, by exact bit
+    /// patterns. Left out is what only serves observers: revisions and what was last
+    /// reported.
     public func stateDigest() -> UInt64 {
         var digest = StateDigest()
-        digest.add(config.seed)
+        config.digest(into: &digest)
         digest.add(tick)
         digest.add(time)
         digest.add(nextID)
         digest.add(branches.count)
-        branches.forEach { $0.digest(into: &digest) }
+        branches.forEach { $0.digest(into: &digest, tissue: tissue) }
+        // Those that the next step has to visit, some of which may have just stopped.
+        growing.forEach { digest.add($0.id) }
         economy.digest(into: &digest)
         events.digest(into: &digest)
-        digest.add(archive.total)
+        archive.digest(into: &digest)
         return digest.value
     }
 }

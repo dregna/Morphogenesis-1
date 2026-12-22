@@ -20,8 +20,8 @@ public struct BioEvent: Codable, Equatable {
     public let time: Double
     public let branch: BranchID
     public let position: SIMD3<Double>
-    /// How much it matters: the scale of the branch concerned, or for a mutation the
-    /// largest relative change.
+    /// How much it matters: the scale of the branch concerned, for a mutation the
+    /// largest relative change, and for a membrane its `size`.
     public let magnitude: Double
     /// For events of kind `membrane`; `branch` is then its `branchB`.
     public let membrane: MembraneChange?

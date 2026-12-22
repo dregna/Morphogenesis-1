@@ -72,10 +72,10 @@ extension Organism {
         let fade = config.membraneFade * (isHeld ? 2 : 1) * slowness
         let risen = supply < 1 ? membrane.vitality * left
             : membrane.vitality + duration / (Self.membraneRise * slowness)
-        let vitality = min(max(prospect, membrane.vitality - duration / fade), risen)
+        var vitality = min(max(prospect, membrane.vitality - duration / fade), risen)
         // Without food the tissue shrinks, which pulls it taut.
         var width = membrane.restWidth
-        if membrane.span > width {
+        if isHeld, membrane.span > width {
             width += (membrane.span - width) * (1 - exp(-duration * nourishment / (config.membraneRelaxation * slowness)))
         }
         width *= 1 - (1 - nourishment) * duration / (150 * bulk)
@@ -87,28 +87,25 @@ extension Organism {
 
         // Tissue is laid down only if it can be paid for, and what is broken down gives
         // back a part of it.
-        let wanted = membrane.substance(length: reach, width: width, vitality: vitality, config: config)
-        if wanted <= membrane.energy {
-            release(membrane.energy - wanted, to: a, b, at: membrane)
-        } else if pay(wanted - membrane.energy, from: a, b, inFull: true) <= 0 {
-            // Then its size stays as it is for this turn, and so does its vitality, as far as
-            // there is tissue for it.
-            let whole = membrane.substance(length: membrane.rangeA.length, width: membrane.restWidth, vitality: 1,
-                                           config: config)
-            if whole > 0 { membrane.vitality = min(membrane.vitality, membrane.energy / whole) }
-            adjust(&membrane, age: age, for: duration)
-            return
+        var wanted = membrane.substance(length: reach, width: width, vitality: vitality, config: config)
+        if wanted > membrane.energy, pay(wanted - membrane.energy, from: a, b, inFull: true) <= 0 {
+            // Then nothing is added in this turn, and it lives as far as there is tissue for it.
+            (reach, width) = (membrane.rangeA.length, min(width, membrane.restWidth))
+            let whole = membrane.substance(length: reach, width: width, vitality: 1, config: config)
+            vitality = min(vitality, membrane.vitality, whole > 0 ? membrane.energy / whole : 1)
+            wanted = min(membrane.energy, whole * vitality)
         }
+        release(membrane.energy - wanted, to: a, b, at: membrane)
         membrane.energy = wanted
         if reach > membrane.rangeA.length {
             membrane.rangeA.end = membrane.rangeA.start + reach
             membrane.rangeB.end = membrane.rangeB.start + reach
             membrane.span = span
         }
-        hang(&membrane, a, b)
         membrane.restWidth = width
         membrane.vitality = vitality
         adjust(&membrane, age: age, for: duration)
+        hang(&membrane, a, b)
     }
 
     /// Overstretched tissue tears, and heals at a price once the tension has eased.
@@ -163,7 +160,6 @@ extension Organism {
         // It thickens with age, and is drawn thin where it is stretched.
         let body = (0.4 + 0.6 * min(1, 2 * age)) / (1 + 0.3 * membrane.tension)
         membrane.thickness = config.membraneThickness * membrane.size * body * membrane.vitality
-        for handle in membrane.handles { veil.setRadius(membrane.ballRadius, of: handle) }
     }
 
     // MARK: Accounts
@@ -202,14 +198,17 @@ extension Organism {
 
     // MARK: Presence
 
-    /// Puts balls into `veil` as far as the membrane reaches: one in the middle between its
-    /// sides at every `ballSpacing`. They move outward as it gains in size.
+    /// Brings its balls in `veil` up to date: one in the middle between its sides at every
+    /// `ballSpacing`, as far as it reaches. They move outward as it gains in size. At the end
+    /// of every turn they depend on nothing but the ranges, the size and the vitality, so
+    /// that this can also put them back after loading.
     func hang(_ membrane: inout Membrane, _ a: Branch, _ b: Branch) {
         if membrane.hungAt != membrane.size {
             membrane.handles.forEach { veil.remove($0) }
             membrane.handles = []
             membrane.hungAt = membrane.size
         }
+        for handle in membrane.handles { veil.setRadius(membrane.ballRadius, of: handle) }
         while case let count = membrane.handles.count, count < Membrane.ballLimit,
               case let s = Double(count + 1) * Membrane.ballSpacing * membrane.size, s <= membrane.rangeA.length {
             let middle = membraneGap(a, membrane.rangeA.start + s, b, membrane.rangeB.start + s).middle
@@ -242,9 +241,10 @@ extension Organism {
 }
 
 extension Membrane {
-    /// Distance between balls, at size 1, and how many there are at most.
+    /// Distance between balls, at size 1, and how many there are at most: enough for the
+    /// longest that `SimConfig.membraneLength` allows by default.
     static let ballSpacing = 1.5
-    static let ballLimit = 4
+    static let ballLimit = 8
     /// Young and failing membranes are hardly in the way.
     var ballRadius: Double { 0.4 * size * vitality }
 
@@ -258,11 +258,17 @@ extension Membrane {
         return (a.metabolism.membraneElasticity + b.metabolism.membraneElasticity) / 2
     }
 
-    /// What is reported once it has changed enough, each in proportion to its range.
+    /// What is reported once it has changed enough. The last two are in units of length.
     fileprivate var attributes: SIMD8<Float> {
-        SIMD8(Float(tension), Float(20 * thickness / size), Float(perforation), Float(ruffle),
-              Float(vitality), Float(tear), 0, 0)
+        SIMD8(Float(tension), Float(perforation), Float(ruffle), Float(vitality), Float(tear), 0,
+              Float(size), Float(thickness))
     }
 
-    fileprivate var hasNews: Bool { simd_reduce_max(simd_abs(attributes - reported)) > 0.05 }
+    /// Shares by 0.05; lengths by 3 % of what was last reported, and thickness by no less
+    /// than 2 % of what the sheet could have.
+    fileprivate var hasNews: Bool {
+        let now = attributes, change = simd_abs(now - reported)
+        return simd_reduce_max(change.lowHalf) > 0.05 || max(change[4], change[5]) > 0.05
+            || change[6] > 0.03 * reported[6] || change[7] > max(0.03 * reported[7], 0.001 * now[6])
+    }
 }

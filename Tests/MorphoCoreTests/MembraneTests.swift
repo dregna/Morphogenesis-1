@@ -33,7 +33,7 @@ import simd
         }
         var known: [Int: Membrane] = [:], reported: [Int: Membrane] = [:]
         var seen: [String: Int] = [:]
-        var largestID = 0
+        var largestID = 0, wasLoose: Set<Int> = []
         let turn = Double(config.economyInterval) * config.timeStep
 
         for _ in 0..<20_000 {
@@ -95,9 +95,23 @@ import simd
                 if changed.contains(m.id) { reported[m.id] = m }
                 let last = reported[m.id]!
                 for (now, then) in [(m.tension, last.tension), (m.perforation, last.perforation), (m.ruffle, last.ruffle),
-                                    (m.vitality, last.vitality), (m.tear, last.tear),
-                                    (20 * m.thickness / m.size, 20 * last.thickness / last.size)] {
+                                    (m.vitality, last.vitality), (m.tear, last.tear)] {
                     check(abs(now - then) <= 0.05 + 1e-6, "gradual change is reported past its threshold")
+                }
+
+                check(m.rangeA.length < Double(m.handles.count + 1) * Membrane.ballSpacing * m.size + 1e-9,
+                      "obstacles all along it")
+                // In units of length. The thickness of a sheet that hardly has any is no matter.
+                check(m.size - last.size <= 0.03 * last.size + 1e-6, "growth in size is reported")
+                check(abs(m.thickness - last.thickness) <= max(0.03 * last.thickness, 0.001 * m.size) + 1e-6,
+                      "change in thickness is reported")
+                if !(a.bearsMembranes && b.bearsMembranes) {
+                    let fade = config.membraneFade * m.bulk.squareRoot()
+                    // Each is tended on every fourth of these steps.
+                    if m.age > before.age, wasLoose.contains(m.id) {
+                        check(m.vitality <= before.vitality - turn / fade + 1e-9, "it fades without delay")
+                    }
+                    if m.age > before.age { wasLoose.insert(m.id) }
                 }
 
                 // The biggest gap anywhere along it. A dead limb's own withdrawal does not count.
@@ -452,6 +466,39 @@ import simd
         #expect(thinnest < 0.7 && openest > 0.35, "\(thinnest), \(openest)")
     }
 
+    /// What a save leaves out must follow from what it holds, in a famine above all.
+    @Test(arguments: [1, 2, 3] as [UInt64])
+    func theVeilFollowsFromTheMembranes(seed: UInt64) {
+        func balls(_ organism: Organism) -> [SpatialHash.Entry] {
+            organism.veil.query(.zero, reach: 1000)
+        }
+        func life(rebuilding: Bool) -> (digest: UInt64, hungry: Int) {
+            let organism = Organism(seed: seed, config: Self.small)
+            var hungry = 0
+            for _ in 0..<6 {
+                organism.advance(ticks: 700)
+                guard rebuilding else { continue }
+                // Those whose branches could not pay, lately.
+                hungry += organism.membranes.filter { $0.nourishment < 0.9 && !$0.handles.isEmpty }.count
+                let before = balls(organism)
+                organism.veil = SpatialHash()
+                for index in organism.membranes.indices {
+                    var membrane = organism.membranes[index]
+                    (membrane.handles, membrane.hungAt) = ([], 0)
+                    organism.hang(&membrane, organism.branch(id: membrane.branchA)!, organism.branch(id: membrane.branchB)!)
+                    organism.membranes[index] = membrane
+                }
+                let isSame = balls(organism) == before
+                #expect(isSame)
+            }
+            organism.advance(ticks: 2000)
+            return (organism.stateDigest(), hungry)
+        }
+        let rebuilt = life(rebuilding: true)
+        #expect(rebuilt.hungry > 5, "\(rebuilt.hungry)")
+        #expect(rebuilt.digest == life(rebuilding: false).digest)
+    }
+
     // MARK: Loss
 
     @Test func membranesFadeOnceABranchLetsGo() throws {
@@ -626,7 +673,7 @@ import simd
         #expect(membranes.count > 5)
         for var membrane in membranes {
             let copy = try JSONDecoder().decode(Membrane.self, from: JSONEncoder().encode(membrane))
-            // Both follow from the rest.
+            // Observers' notes, and what `hang` puts back.
             membrane.handles = []
             membrane.hungAt = 0
             membrane.reported = .zero

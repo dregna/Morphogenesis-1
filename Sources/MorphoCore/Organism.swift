@@ -237,8 +237,9 @@ public final class Organism {
     ///
     /// Reported in the step in which they happen: formation, and any change of the ranges.
     /// Reported once they have moved by more than 0.05 since the last report: `tension`,
-    /// `perforation`, `ruffle`, `vitality` and `tear`; and `thickness`, by more than 0.0025
-    /// × `scale`. `age` and `energy` change all the time and are never reported.
+    /// `perforation`, `ruffle`, `vitality` and `tear`. Lengths once they have moved by
+    /// more than 3 % of what was reported: `size`, and `thickness`, by no less than 0.001 ×
+    /// `size`. `age` and `energy` change all the time and are never reported.
     public func changedMembranes(since revision: Int) -> [Int] {
         membranes.lazy.filter { $0.revision > revision }.map(\.id)
     }

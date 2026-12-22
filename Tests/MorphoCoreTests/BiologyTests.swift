@@ -448,7 +448,10 @@ private typealias GeneticTrait = MorphoCore.Trait
     }
 
     @Test func limbsCollapseFromTheTipsInward() throws {
-        let organism = Self.grown(seconds: 1000)
+        // Without membranes, which have no part in this law, but shift the few fusions about.
+        var config = Self.small
+        config.maxMembranes = 0
+        let organism = Self.grown(seconds: 1000, config)
         let limb = organism.branches.filter { $0.generation == 1 && $0.isAtRest && $0.ledger.livingChildren > 3 }.first!
         let carried = organism.branches.filter { $0.mother === limb && $0.isLiving }
         limb.isCollapsing = true

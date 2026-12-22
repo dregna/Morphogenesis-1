@@ -67,9 +67,9 @@ public struct Membrane: Codable, Equatable {
     var nourishment = 1.0
     /// Whether its latest tear has been recorded and not yet healed.
     var isTorn = false
-    /// Balls in `Organism.veil`. They follow from the ranges and `vitality`.
+    /// Balls in `Organism.veil`. They follow from the ranges, `size` and `vitality`, see `hang`.
     var handles: [SpatialHash.Handle] = []
-    /// The size for which those were placed.
+    /// The size for which those were placed: `size` itself, except within a turn.
     var hungAt = 0.0
     /// The attributes as last reported to observers.
     var reported = SIMD8<Float>.zero

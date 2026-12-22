@@ -281,8 +281,12 @@ struct Birth: Equatable {
 
         organism.setVelocity(0, of: root)
         let length = root.length
+        #expect(root.previousLength < length)  // still that of the latest step
+        organism.step()
+        #expect(root.previousLength == length)
         organism.advance(ticks: 1000)
         #expect(root.length == length)
+        #expect(root.previousLength == length)
         #expect(root.children.count == 1)
     }
 
@@ -316,14 +320,38 @@ struct Birth: Equatable {
         #expect(organism.changedBranches(since: 0) == [0, 1])
         #expect(organism.changedBranches(since: organism.revision).isEmpty)
 
-        let seen = organism.revision
-        organism.setVelocity(0, of: organism.branch(id: 1)!)
+        // A change of velocity shows at once, and only if there is one.
+        let branch = organism.branch(id: 1)!
+        var seen = organism.revision
+        organism.setVelocity(branch.velocity, of: branch)
+        #expect(organism.changedBranches(since: seen).isEmpty)
+        organism.setVelocity(0, of: branch)
+        #expect(organism.changedBranches(since: seen) == [1])
+
+        // The next step still changes its previous length; after that it is at rest.
+        seen = organism.revision
+        organism.step()
+        #expect(organism.changedBranches(since: seen) == [0, 1])
+        seen = organism.revision
         organism.advance(ticks: 10)
         #expect(organism.changedBranches(since: seen) == [0, 2])
-        organism.setVelocity(0.2, of: organism.branch(id: 1)!)
-        let later = organism.revision
+
+        seen = organism.revision
+        organism.setVelocity(0.2, of: branch)
+        #expect(organism.changedBranches(since: seen) == [1])
+        seen = organism.revision
         organism.step()
-        #expect(organism.changedBranches(since: later) == [0, 1, 2])
+        #expect(organism.changedBranches(since: seen) == [0, 1, 2])
+    }
+
+    @Test func stoppingAndRestartingBetweenStepsLosesNoGrowth() {
+        let organism = grown(.referenceLaw, to: 4), untouched = grown(.referenceLaw, to: 4)
+        organism.setVelocity(0, of: organism.root)
+        organism.setVelocity(0.2, of: organism.root)
+        for each in [organism, untouched] { each.advance(ticks: 100) }
+        #expect(abs(organism.root.length - untouched.root.length) < 1e-9)
+        #expect(abs(organism.root.previousLength - untouched.root.previousLength) < 1e-9)
+        #expect(organism.branches.count == untouched.branches.count)
     }
 
     @Test func missingBranchesAreNil() {

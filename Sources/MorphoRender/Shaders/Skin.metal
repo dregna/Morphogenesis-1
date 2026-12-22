@@ -115,7 +115,9 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
     for (int k = -1; k <= 1; k++) {
         float j = cell + float(k);
         uint own = wrapped(int(j), count), pair = own / 2;
-        float4 parent = fractions(scatter(seed + uint(level.strands), pair)), child = fractions(scatter(seed + uint(count), own));
+        // Of one that has not begun to split, or has done so, only half matters.
+        float4 parent = t < 1 ? fractions(scatter(seed + uint(level.strands), pair)) : float4(0);
+        float4 child = t > 0 ? fractions(scatter(seed + uint(count), own)) : float4(0);
         // Each has its own way of winding, of diving under its neighbours, and its own girth.
         float2 wind = sin(v / (19 + 17 * float2(parent.x, child.x)) + 40 * float2(parent.y, child.y));
         float2 dive = sin(v / (10 + 9 * float2(parent.z, child.z)) + 40 * float2(parent.w, child.w));
@@ -154,7 +156,7 @@ Pores poresAt(float turn, float along, float length, float count, float aperture
         float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
         if (abs(x) >= 1) continue;
         // Few are wide, many are narrow slits.
-        float wide = aperture * (0.10f + 0.31f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
+        float wide = aperture * (0.12f + 0.31f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
         wide *= mix(1 - x * x, sqrt(1 - x * x), saturate(1.4f * aperture - 0.3f));
         float y = place - column - 0.5f - aside, side = y < 0 ? -1 : 1, d = abs(y);
         float edge = 0.5f - side * aside;

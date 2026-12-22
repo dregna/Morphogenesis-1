@@ -29,7 +29,7 @@ public struct LookConfig: Codable, Equatable {
         /// Pores around a limb, whatever its girth.
         public var poreCount: Float = 16
         /// Length of a pore relative to its spacing around a limb of middling girth.
-        public var poreLength: Float = 2.4
+        public var poreLength: Float = 1.9
         /// Radius at which pores are half as open as on the stoutest limbs.
         public var poreGirth: Float = 0.8
         /// Seconds in which pores open.
@@ -54,15 +54,17 @@ public struct LookConfig: Codable, Equatable {
         public var bronze = LookConfig.color(0x81502E)
         /// Seconds in which tissue matures, and how far it goes from ivory toward champagne.
         public var matureAge: Float = 500
-        public var aging: Float = 0.12
+        public var aging: Float = 0
         /// Difference in shade from strand to strand.
         public var strandContrast: Float = 0.14
         /// How much light from around reaches down between strands, and into pores.
         public var gapOpenness: Float = 0.3
-        public var poreOpenness: Float = 0.45
+        public var poreOpenness: Float = 0.7
         /// Strength of the soft highlight, and how narrow it is.
         public var sheen: Float = 0.05
         public var shineWidth: Float = 14
+        /// How strongly the finest fibres shine toward the outline.
+        public var velvet: Float = 1.2
         /// Limbs about as stout as this and finer are closed, and light shines through them.
         public var fineRadius: Float = 0.10
         /// How deep light gets into tissue, in units of the world, and what colour it takes on.
@@ -85,8 +87,8 @@ public struct LookConfig: Codable, Equatable {
         public var rimDirection = SIMD3<Float>(0.5, 0.5, -0.7)
         public var rim = SIMD3<Float>(0.35, 0.95, 1.15)
         /// From the surroundings, from below and from above.
-        public var ambientLow = SIMD3<Float>(0.05, 0.085, 0.095)
-        public var ambientHigh = SIMD3<Float>(0.18, 0.25, 0.265)
+        public var ambientLow = SIMD3<Float>(0.07, 0.125, 0.145)
+        public var ambientHigh = SIMD3<Float>(0.24, 0.35, 0.39)
         /// How dark places become that limbs close in, and how far away these may be, as a share of
         /// the height of the picture.
         public var occlusion: Float = 1.0
@@ -116,8 +118,8 @@ public struct LookConfig: Codable, Equatable {
         public var pulse: Float = 1.3
         public var pulseLength: Float = 34
         /// Embers in old tissue, and the share of pores that have one.
-        public var embers: Float = 6
-        public var emberShare: Float = 0.05
+        public var embers: Float = 9
+        public var emberShare: Float = 0.035
         /// Warmth of all gaps and pores, from light that came in elsewhere.
         public var innerWarmth: Float = 0.16
 
@@ -143,8 +145,8 @@ public struct LookConfig: Codable, Equatable {
     public struct Film: Codable, Equatable {
         public var exposure: Float = 1
         /// Glow around bright light, and how bright that has to be.
-        public var bloom: Float = 0.5
-        public var bloomThreshold: Float = 1.0
+        public var bloom: Float = 0.6
+        public var bloomThreshold: Float = 1.6
         /// Darkening of the corners.
         public var vignette: Float = 0.35
         /// Noise in steps of the display.
@@ -192,7 +194,7 @@ struct LookUniforms {
     var hazeStart, hazeDensity, hazeLimit, shafts: Float
     var exposure, bloom, bloomThreshold, vignette: Float
     var grain, hairLength, hairDensity, hairLight: Float
-    var tipGlow, fineRadius: Float
+    var tipGlow, fineRadius, velvet: Float
 
     init(_ look: LookConfig) {
         func color(_ value: SIMD3<Float>) -> SIMD4<Float> { SIMD4(value, 1) }
@@ -219,7 +221,7 @@ struct LookUniforms {
         (hazeLimit, shafts) = (look.atmosphere.hazeLimit, look.atmosphere.shafts)
         (exposure, bloom, bloomThreshold) = (look.film.exposure, look.film.bloom, look.film.bloomThreshold)
         (vignette, grain) = (look.film.vignette, look.film.grain)
-        (tipGlow, fineRadius) = (glow.tip, max(tissue.fineRadius, 1e-6))
+        (tipGlow, fineRadius, velvet) = (glow.tip, max(tissue.fineRadius, 1e-6), tissue.velvet)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
     }
 }

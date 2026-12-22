@@ -116,7 +116,7 @@ struct LookUniforms {
     float hazeStart, hazeDensity, hazeLimit, shafts;
     float exposure, bloom, bloomThreshold, vignette;
     float grain, hairLength, hairDensity, hairLight;
-    float tipGlow, fineRadius;
+    float tipGlow, fineRadius, velvet;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.

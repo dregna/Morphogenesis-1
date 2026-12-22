@@ -74,7 +74,7 @@ struct GPUTypesTests {
                 ("hazeStart", \.hazeStart), ("hazeDensity", \.hazeDensity), ("hazeLimit", \.hazeLimit), ("shafts", \.shafts),
                 ("exposure", \.exposure), ("bloom", \.bloom), ("bloomThreshold", \.bloomThreshold), ("vignette", \.vignette), ("grain", \.grain),
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
-                ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius),
+                ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet),
             ]),
         ]
     }

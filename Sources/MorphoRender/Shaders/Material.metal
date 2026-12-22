@@ -68,6 +68,10 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
     float edge = 1 - saturate(dot(smooth, view)), rim = edge * edge * edge * edge;
     color += look.rim.rgb * rim * saturate(0.35f + 0.65f * dot(smooth, frame.rim.xyz)) * ambient * (0.4f + 0.6f * tissue.openness);
 
+    // Fine fibres stand on the skin and catch light all along the outline.
+    float down = edge * edge * saturate(0.5f + 0.5f * dot(smooth, light));
+    color += look.velvet * down * tissue.albedo * (0.5f * key.share * look.key.rgb + look.ambientHigh.rgb * ambient) * (0.4f + 0.6f * tissue.openness);
+
     float3 between = normalize(light + view);
     float shine = pow(saturate(dot(normal, between)), look.shineWidth);
     color += tissue.sheen * shine * key.share * tissue.openness * look.key.rgb;
@@ -111,7 +115,7 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying);
     float3 strand = mix(mix(look.champagne.rgb, look.gold.rgb, 0.12f), outer, crest) * (1 + look.strandContrast * weave.tone);
     float down = saturate(-0.6f * weave.height);
-    float3 inner = mix(mix(look.gold.rgb, look.amber.rgb, saturate(2.5f * down)), look.bronze.rgb, saturate(1.6f * down - 0.6f));
+    float3 inner = mix(mix(look.gold.rgb, look.amber.rgb, saturate(2.5f * down)), look.bronze.rgb, saturate(1.6f * down - 0.8f));
     // Fine limbs are closed: what lies between their strands is only a little deeper.
     inner = mix(inner, look.champagne.rgb * 0.7f, fine);
 

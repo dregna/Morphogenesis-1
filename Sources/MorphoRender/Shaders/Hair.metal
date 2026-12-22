@@ -35,6 +35,9 @@ vertex HairVertex hairVertex(uint vertexIndex [[vertex_id]], uint instance [[ins
     out.reach = look.hairLength * mix(level.width.x, level.width.y, level.split);
     out.place = point.place + out.reach * point.normal;
     out.position = frame.clipFromEye * float4(out.place, 1);
+    // What faces the eye or looks away from it has no hairs. Behind all there is it costs nothing.
+    float facing = -dot(point.normal, normalize(out.place));
+    if (facing > 0.92f || facing < -0.4f) out.position.z = -out.position.w;
     out.normal = point.normal;
     out.forth = point.forth;
     out.skin = float4(point.skin.bearing, point.skin.along, point.skin.radius);
@@ -55,7 +58,7 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     // How far along the limb it gets on the way from the shell to there.
     float along = in.skin.z - (radius + in.reach) * facing * dot(view, forth) / max(length(view - dot(view, forth) * forth), 0.2f);
     float alongPixel = length(float2(dfdx(in.skin.z), dfdy(in.skin.z)));
-    if (height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
+    if (facing < 0 || height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
 
     WeaveLevel level = weaveLevel(radius, look);
     float width = level.width.x, cell = 5 * width, spot = along / cell, first = floor(spot), light = 0;

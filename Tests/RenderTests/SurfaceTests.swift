@@ -11,11 +11,17 @@ let nearPose = CameraPose(position: .zero, forward: SIMD3(0, 0, -1), up: SIMD3(0
 
 extension RenderTests {
     /// The surface that the GPU makes of whole organisms, collar by collar. Lengths are in units of
-    /// a collar's girth. MORPHO_SAVES may name a folder with saves of other organisms to look at too.
+    /// a collar's girth.
+    ///
+    /// Organisms of an age that takes long to grow are looked at too if MORPHO_SAVES names a folder
+    /// with their saves. A change to `Rooting` or to the collars' shaders has to pass this as well,
+    /// with at least two seeds at 200, 900, 2500 and 6000 s, made by `morpho-tool grow --seed N --duration SECONDS --save FILE`:
+    ///
+    ///     MORPHO_SAVES=<folder> scripts/test.sh --filter collarsAreSound
     @Test(.enabled(if: hasGPU, noGPU)) func collarsAreSound() throws {
         let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice()))
-        for seed in [1, 4] as [UInt64] {
-            try check(grown(seed: seed, to: 350), with: reader)
+        for (seed, age) in [(1, 350), (4, 900)] as [(UInt64, Double)] {
+            try check(grown(seed: seed, to: age), with: reader)
         }
         if let folder = ProcessInfo.processInfo.environment["MORPHO_SAVES"] {
             for name in try FileManager.default.contentsOfDirectory(atPath: folder).sorted() where name.hasSuffix(".morpho") {
@@ -36,8 +42,13 @@ extension RenderTests {
         #expect(Double(all.filter { $0.reach > 2.5 }.count) <= 0.002 * count, name)
         // The rim lies on the host.
         #expect(Double(all.filter { $0.gap > 0.03 }.count) <= 0.001 * count, name)
-        // Creases there are only where limbs crowd or bend back.
-        #expect(Double(all.filter { $0.turn < 0 }.count) <= 0.045 * count, name)
+        // Folds there are only where limbs crowd or bend back, and most of them are out of sight.
+        // The stoutest are what one sees, so they are counted by themselves.
+        let stoutest = all.sorted { $0.girth > $1.girth }
+        for (share, folds, inSight) in [(stoutest[...], 0.027 * count, 0.012 * count), (stoutest.prefix(200), 16, 7), (stoutest.prefix(50), 4, 2)] {
+            #expect(Double(share.filter { $0.turn < 0 }.count) <= folds, name)
+            #expect(Double(share.filter(\.isFolded).count) <= inSight, name)
+        }
         #expect(all.map(\.turn).sorted()[all.count / 2] > 0.8, name)
     }
 

@@ -96,15 +96,13 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     way *= min(1.0f, longestFoot * radius / corner);
     corner = min(corner, longestFoot * radius);
     float3 outward = normalize(way);
-    float far = corner + width;
-    // The rim does not meet itself on the other side of the host.
-    Station ground = station(limbs, host, middle.u);
-    float across = length(outward - dot(outward, normalize(ground.first)) * normalize(ground.first));
-    far = min(far, 2.4f * ground.radius / max(across, 1e-3f));
+    // Further away the ways to the rim would draw together and cross: around the host on its other
+    // side, and along it where it bends.
+    float far = min(corner + width, 1.5f * station(limbs, host, middle.u).radius);
     corner = min(corner, 0.7f * far);
 
-    // There over the host's skin, always straight on. Ways that start in one point do not cross, so
-    // whatever limb and host are like the rim is not folded.
+    // There over the host's skin, always straight on. Ways that start in one point do not cross
+    // so near to it, and so the rim is not folded.
     Foot foot = middle, rim = middle;
     const int strides = 6;
     for (int i = 1; i <= strides; i++) {

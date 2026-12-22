@@ -74,8 +74,9 @@ struct Rooting: Equatable {
             let late = min(max((Double(node - exit) * spacing - usual) / (longest - usual), 0), 1)
             let modest = width * (1 - 0.8 * late), wanted = girth + Self.rise * modest
             region = max(region, simd_distance(place, base) + 2 * (girth + width))
-            // The curves of a collar cannot follow a limb that turns back.
-            guard simd_dot(limb.direction(at: node, over: stride), direction) > Self.straightness else {
+            // The curves of a collar cannot follow a limb that turns back, nor one that ends in a shoulder.
+            guard simd_dot(limb.direction(at: node, over: stride), direction) > Self.straightness,
+                  girth > 0.6 * limb.roundedGirth(at: exit) else {
                 isStraight = false
                 break
             }

@@ -7,12 +7,15 @@ import simd
 /// units of its girth: the radius of the limb plus the width of the flare.
 struct CollarCheck {
     let id: BranchID
+    let girth: Float
     /// The largest distance of a vertex from the limb's axis.
     var reach: Float = 0
     /// The longest edge of a triangle.
     var edge: Float = 0
     /// The least cosine between the normals of neighbouring vertices.
     var turn: Float = 1
+    /// Whether there is a fold, where neighbouring normals point apart, that neither limb nor host hides.
+    var isFolded = false
     /// How far the rim is above the skin of the host, at most. Where a host overlaps itself in a
     /// bend, a rim on its skin may lie inside it, where it is out of sight.
     var gap: Float = 0
@@ -34,6 +37,7 @@ struct CollarCheck {
         let limb = builder.forms[skin.limb.id]!, host = builder.forms[limb.rooting.host!]!
         let root = limb.rooting.shape, girth = Float(limb.roundedGirth(at: Int(root.exit))) + root.width
         id = limb.id
+        self.girth = girth
         func places(_ form: LimbForm, _ from: Float, _ to: Float) -> [(place: SIMD3<Float>, radius: Float)] {
             let nodes = max(Int(from), 0)...min(max(Int(to.rounded(.up)), Int(from) + 1), form.count)
             return nodes.map { (SIMD3<Float>(form.positions[$0 + 1]), form.girths[$0 + 1].now) }
@@ -49,7 +53,10 @@ struct CollarCheck {
         }
         let axis = places(limb, 0, min(root.end, skin.piece.to))
         let span = Float(3 * (Double(Rooting.longestFoot + 1) * limb.roundedGirth(at: 0) + Double(root.width)) / host.spacing)
-        let ground = places(host, root.seat - span, root.seat + span)
+        let ground = places(host, root.seat - span, root.seat + span), tube = places(limb, 0, Float(limb.count))
+        func isHidden(_ p: SIMD3<Float>) -> Bool {
+            min(distance(p, ground, isAxis: false), distance(p, tube, isAxis: false)) < -0.01 * girth
+        }
         for row in 0...skin.rows {
             for column in 0..<skin.columns {
                 let a = skin[row, column]
@@ -58,7 +65,9 @@ struct CollarCheck {
                 if row == 1 { gap = max(gap, distance(a.place, ground, isAxis: false) / girth) }
                 for b in [skin[row, column + 1]] + (row < skin.rows ? [skin[row + 1, column], skin[row + 1, column + 1]] : []) {
                     edge = max(edge, simd_distance(a.place, b.place) / girth)
-                    turn = min(turn, simd_dot(a.normal, b.normal))
+                    let cosine = simd_dot(a.normal, b.normal)
+                    turn = min(turn, cosine)
+                    if cosine < 0, !isFolded { isFolded = !isHidden(a.place) && !isHidden(b.place) }
                 }
             }
         }

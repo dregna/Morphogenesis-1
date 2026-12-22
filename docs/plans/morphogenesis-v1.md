@@ -106,6 +106,29 @@
 
 - [ ] TDD, commit.
 
+## Task 4B: Fans
+
+**Why:** SPEC §09 calls membranes "a critical visual requirement based on the attached reference image". In ref-3 and ref-4 the picture is dominated by broad flaring sheets that are rooted along one limb or limb end and have a free, ruffled, scalloped margin. A membrane between two branches cannot make them (measured in Task 4). This task adds them as a third form of membranous tissue. Simulation only: Task 8 draws them.
+
+**Files:** `Sources/MorphoCore/Fan.swift` (split into Formation/Life if it grows past about 300 lines); tests `FanTests`. Extract what fans share with `MembraneLife`/`MembraneFormation` rather than copying it; two-branch membranes must behave exactly as before when fans are switched off.
+
+**Interfaces produced:** `struct Fan: Codable, Equatable, Identifiable` with a persistent never reused `id`, `branch: BranchID`, `root: Membrane.ArcRange` on that branch, a small fixed number of ribs, each with its reach (world units) and everything needed to compute its direction, plus `size, tension, thickness, perforation, ruffle, age, vitality, tear, energy, seed, revision`; `func point(along u: Double, out v: Double, on branch: Branch) -> SIMD3<Double>` giving the resting mid-surface, v = 0 on the branch centreline, v = 1 on the free margin; `Organism.fans` in ID order; `Organism.changedFans(since:)`; `Stats.fans`; events in the existing log with persistent identifiers.
+
+**Behaviour**
+1. **Root.** On one limb, along its outer stretch, its end, or the wide part of its closing spiral, on the outer (convex) side of the bend. A limb end can so open out into a sheet, as in the references.
+2. **Form.** Follows from the laws already there: ribs leave the limb along its local frame, turned progressively from near the tangent to outward, with golden-spiral curvature, so that the sheet flares like a shell or a ginkgo leaf. Successive ribs differ by local conditions; no fixed template, no mirrored copies. Ribs never cross.
+3. **Growth.** From nothing at the root outward, at finite pace, unevenly (differential growth). The margin grows faster than the root; the surplus length is what `ruffle` measures. A rib slows and stops at obstacles, so a fan fills available space instead of passing through limbs.
+4. **Scale.** By limb thickness, at several scales: a great fan reaches 3 to 8 radii of its limb. Fans on limbs of generation 0 to 3 must be broad enough to read in the whole-body silhouette. Aim, on average after 1,000 s: 5 to 15 great fans on seeds 1 to 4, with large openings left and limbs still readable. Aims are measured and reported, never forced.
+5. **Selectivity and inheritance.** Formation weighs the eight factors of SPEC §09 as far as they apply to one limb (state how "proximity" and "shared ancestry" are read here) and the inherited membrane tendency. Bounded count in config. `membraneDensity` = 0 prevents fans too; a config value of its own switches off fans alone.
+6. **Life.** Thickens, perforates with age and hunger, tears, heals, decays, may regrow in a different form. Fades when its limb dies or withdraws, never vanishes at once. Every attribute changes gradually.
+7. **Economy.** Growth and upkeep are paid by the limb, in the same accounts or accounts of the same kind; energy conservation is tested. Recursive growth stays dominant (SPEC §05, §35): report living branches, tips and fibonacci milestones with and without fans.
+8. **Space.** Fans are obstacles for later growth, through the existing `veil`. Balls are a pure function of saved, digested state, bounded in number per fan.
+9. **Determinism.** Fixed order, seeded, no dependence on observers; everything that influences later life is Codable and in the digest.
+
+**Tests:** root points lie on the branch; ribs do not cross and the sheet does not fold through itself; growth, attributes and loss are gradual; obstacles stop ribs; conservation; bounded count and selectivity; full life cycle over several seeds; rebuilding the obstacle balls mid-life changes nothing afterwards; determinism; Codable round trip; two-branch membranes unchanged with fans off (digest compared with the base commit); pooled over at least four seeds, great limbs bear great fans.
+
+- [ ] TDD, commit.
+
 ## Task 5: Persistence
 
 **Files:** `Sources/MorphoCore/{SaveFile,SaveStore}.swift`; tests `PersistenceTests`.

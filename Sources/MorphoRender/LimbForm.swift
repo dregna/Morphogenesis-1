@@ -35,6 +35,13 @@ final class LimbForm {
     private var rootBefore = LimbRoot()
     private var rootTick = 0, rootTicks = 0
 
+    // How it lives, from `lifeTick` on.
+    private var lifeBefore = LimbLife(), life = LimbLife()
+    private var lifeTick: Int?
+    /// At `lifeTick`, without the lag.
+    private var pulsePhase = 0.0, pulseVelocity = 0.0, pulseLag = 0.0
+    private static let lifeEase = 30
+
     // What the latest update has changed.
     private(set) var firstNewShape = 0
     private(set) var hasNewGirths = false
@@ -243,7 +250,26 @@ final class LimbForm {
         return best
     }
 
-    func record(of branch: Branch, tick: Int) -> LimbRecord {
+    /// The organism takes stock every few seconds, and tells of small changes later or not at all. So
+    /// that nothing leaps, a limb goes over to its present state from the one in which it is shown.
+    private func updateLife(from branch: Branch, start: Int, economyTime: Double) {
+        let now = LimbLife(glow: Float(branch.glow), vigor: Float(branch.vigor), damage: Float(branch.damage), porosity: Float(branch.porosity),
+                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0)
+        let phase = branch.pulsePhase + branch.pulseVelocity * (Double(start) * timeStep - economyTime)
+        if let lifeTick {
+            let share = min(Double(start - lifeTick) / Double(Self.lifeEase), 1)
+            lifeBefore = lifeBefore.mixed(with: life, Float(share))
+            let shown = pulsePhase + pulseVelocity * Double(start - lifeTick) * timeStep + pulseLag * (1 - share)
+            pulseLag = (shown - phase).remainder(dividingBy: 2 * .pi)
+        } else {
+            lifeBefore = now
+        }
+        (life, lifeTick) = (now, start)
+        (pulsePhase, pulseVelocity) = (phase.remainder(dividingBy: 2 * .pi), branch.pulseVelocity)
+    }
+
+    func record(of branch: Branch, tick: Int, economyTime: Double) -> LimbRecord {
+        updateLife(from: branch, start: tick - lengthTicks, economyTime: economyTime)
         var record = LimbRecord()
         record.nodeCount = UInt32(count)
         record.spacing = Float(spacing)
@@ -263,14 +289,10 @@ final class LimbForm {
         record.scale = Float(branch.scale)
         record.state = UInt32(branch.state.rawValue)
         record.generation = UInt32(branch.generation)
-        record.glow = Float(branch.glow)
-        record.vigor = Float(branch.vigor)
-        record.damage = Float(branch.damage)
-        record.porosity = Float(branch.porosity)
-        record.decay = Float(branch.decay)
+        (record.lifeTick, record.lifeTicks) = (SceneClock.tick(tick - lengthTicks), Float(Self.lifeEase))
+        (record.lifeBefore, record.life) = (lifeBefore, life)
         record.seed = UInt32(truncatingIfNeeded: (UInt64(truncatingIfNeeded: id) &+ 1) &* 0x9E37_79B9_7F4A_7C15 >> 32)
-        record.pulsePhase = Float(branch.pulsePhase)
-        record.pulseVelocity = Float(branch.pulseVelocity)
+        (record.pulsePhase, record.pulseVelocity, record.pulseLag) = (Float(pulsePhase), Float(pulseVelocity), Float(pulseLag))
         return record
     }
 }

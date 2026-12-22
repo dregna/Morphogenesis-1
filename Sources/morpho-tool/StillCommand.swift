@@ -4,6 +4,7 @@ import Metal
 import MorphoCamera
 import MorphoCore
 import MorphoRender
+import simd
 import UniformTypeIdentifiers
 
 /// `still`: pictures of one organism, and what they cost.
@@ -17,11 +18,16 @@ struct StillCommand {
     private var repeats = 0
     private var look = LookConfig()
     private var timesPasses = false
+    /// For films: how many frames, and what changes from one to the next.
+    private var frames = 1, turn = 0.0, step = 0
 
     static let usage = """
         morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
                           [--size WxH] [--time FRAMES] [--passes yes|no]
-                          [--look FILE.json] [--without shadows|occlusion|lens|bloom|hairs] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
+                          [--look FILE.json] [--without shadows|occlusion|lens|bloom|hairs]
+                          [--frames N] [--turn DEGREES] [--step TICKS] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
+        With --frames, each picture is a film: its files are numbered, and from frame to frame the eye turns about
+        what it looks at, and the organism lives on by some ticks.
         """
 
     init(arguments: [String]) throws {
@@ -52,6 +58,15 @@ struct StillCommand {
             case "--passes":
                 guard value == "yes" || value == "no" else { throw fail() }
                 timesPasses = value == "yes"
+            case "--frames":
+                guard let number = Int(value), number > 0 else { throw fail() }
+                frames = number
+            case "--turn":
+                guard let number = Double(value), number.isFinite else { throw fail() }
+                turn = number * .pi / 180
+            case "--step":
+                guard let number = Int(value), number >= 0 else { throw fail() }
+                step = number
             case "--look":
                 look = try JSONDecoder().decode(LookConfig.self, from: Data(contentsOf: URL(fileURLWithPath: value)))
             case "--without":
@@ -88,8 +103,8 @@ struct StillCommand {
         renderer.profile = profile
         renderer.look = look
         renderer.timesPasses = timesPasses
-        let start = Date()
-        let delta = SceneBuilder().delta(from: organism)
+        let start = Date(), builder = SceneBuilder()
+        let delta = builder.delta(from: organism)
         let built = Date()
         try renderer.apply(delta)
         print(String(format: "seed %d at %.0f s: %d limbs, %d nodes; scene built in %.0f ms, applied in %.0f ms",
@@ -99,6 +114,10 @@ struct StillCommand {
         for (pose, name, out) in pictures {
             let view = pose.pose(in: organism, aspect: Double(profile.width) / Double(profile.height))
             let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+            if frames > 1 {
+                try film(of: organism, from: view, with: renderer, builder: builder, to: out)
+                continue
+            }
             try Self.write(image, to: out)
             var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
             for index in 0..<repeats {
@@ -119,6 +138,23 @@ struct StillCommand {
             }
             let eye = view.position, target = view.position + view.forward * view.focusDistance
             print(String(format: "  %.5f,%.5f,%.5f,%.5f,%.5f,%.5f", eye.x, eye.y, eye.z, target.x, target.y, target.z))
+        }
+    }
+
+    private func film(of organism: Organism, from start: CameraPose, with renderer: Renderer, builder: SceneBuilder, to out: URL) throws {
+        let target = start.position + start.focusDistance * simd_normalize(start.forward)
+        for index in 0..<frames {
+            if index > 0, step > 0 {
+                organism.advance(ticks: step)
+                try renderer.apply(builder.delta(from: organism))
+            }
+            let rotation = simd_quatd(angle: Double(index) * turn, axis: start.up)
+            var pose = start
+            pose.position = target + rotation.act(start.position - target)
+            pose.forward = rotation.act(start.forward)
+            let image = try Offscreen.render(renderer, pose: pose, simTime: organism.time)
+            let name = out.deletingPathExtension().lastPathComponent + String(format: "-%03d.png", index)
+            try Self.write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
         }
     }
 

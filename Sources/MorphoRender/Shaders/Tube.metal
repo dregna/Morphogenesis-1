@@ -138,10 +138,11 @@ float3 gradientOf(float byX, float byY, float3 dx, float3 dy, float3 normal, flo
 }
 
 /// How wide the pores of a limb stand open: the stouter and the older the wider.
-float poreAperture(const device LimbRecord &limb, float radius, float age, constant LookUniforms &look) {
+float poreAperture(const device LimbRecord &limb, float radius, float age, constant FrameUniforms &frame, constant LookUniforms &look) {
+    LimbLife life = lifeOf(limb, frame);
     float stout = smoothstep(0.0f, 1.0f, 0.5f + 0.25f * log2(max(radius, 1e-6f) / look.poreGirth));
     float old = 1 - exp(-age / look.poreAge);
-    return saturate(stout * old * (0.55f + 0.6f * limb.porosity) + 0.25f * limb.damage * stout);
+    return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout);
 }
 
 fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
@@ -162,7 +163,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     float3 rise = 0;
     Weave own, other;
     if (in.hostShare < 1) {
-        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, look), limb.seed, look);
+        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, frame, look), limb.seed, look);
         tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, frame, look);
         rise = own.slope * across;
     }
@@ -173,7 +174,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float ax = dfdx(hostSkin.along), ay = dfdy(hostSkin.along);
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
-                      poreAperture(host, hostSkin.radius, in.hostAge, look), host.seed, look);
+                      poreAperture(host, hostSkin.radius, in.hostAge, frame, look), host.seed, look);
         Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, frame, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {

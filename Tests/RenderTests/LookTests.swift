@@ -1,0 +1,191 @@
+import Foundation
+import Metal
+import MorphoCamera
+import Testing
+import simd
+@testable import MorphoCore
+@testable import MorphoRender
+
+/// Material, light and air.
+extension RenderTests {
+    @Test func looksSurviveBeingSaved() throws {
+        var look = LookConfig()
+        let same = try JSONDecoder().decode(LookConfig.self, from: JSONEncoder().encode(look))
+        #expect(same == look)
+        look.skin.strandCount = 31
+        look.tissue.ivory = LookConfig.color(0x102030)
+        look.light.direction = SIMD3(1, 2, 3)
+        look.glow.pulse = 0.25
+        look.atmosphere.haze = SIMD3(0.5, 0.25, 0.125)
+        look.film.vignette = 0
+        look.hairs.length = 9
+        let decoded = try JSONDecoder().decode(LookConfig.self, from: JSONEncoder().encode(look))
+        #expect(decoded == look)
+        #expect(decoded != LookConfig())
+    }
+
+    /// By default it is ivory in dark teal, and amber inside.
+    @Test func defaultColorsAreThoseOfTheOrganism() {
+        let look = LookConfig()
+        #expect(look.tissue.ivory == LookConfig.color(0xF2E6CA))
+        #expect(look.tissue.amber == LookConfig.color(0xD98725))
+        #expect(look.tissue.bronze == LookConfig.color(0x81502E))
+        #expect(LookConfig.color(0xFF0000) == SIMD3(1, 0, 0))
+        #expect(look.atmosphere.deep.max() < 0.03)
+        #expect(look.atmosphere.haze.x < look.atmosphere.haze.y && look.glow.ember.z < look.glow.ember.x)
+    }
+
+    @Test(.enabled(if: hasGPU, noGPU)) func everyProfileAndSwitchMakesAPicture() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 1, to: 60)
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let base = organism.branches[0].sample(at: 0).position
+        let view = CameraPose(position: base + SIMD3(0, 0, 30), forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), fovY: 0.8,
+                              focusDistance: 30, aperture: 0.5)
+        let switches: [(String, (inout RenderProfile) -> Void)] = [
+            ("nothing", { _ in }), ("shadows", { $0.shadowSize = 0 }), ("occlusion", { $0.occlusionTaps = 0 }),
+            ("lens", { $0.lensTaps = 0 }), ("bloom", { $0.hasBloom = false }), ("hairs", { $0.hasHairs = false }),
+            ("anything", { ($0.shadowSize, $0.occlusionTaps, $0.lensTaps, $0.hasBloom, $0.hasHairs) = (0, 0, 0, false, false) }),
+        ]
+        for kind in RenderProfile.Kind.allCases {
+            for (name, change) in switches {
+                var profile = RenderProfile.named(kind)
+                (profile.width, profile.height) = (160, 90)
+                change(&profile)
+                renderer.profile = profile
+                let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+                let bytes = [UInt8](image.dataProvider!.data! as Data)
+                let bright = stride(from: 2, to: bytes.count, by: 4).filter { bytes[$0] > 60 }.count
+                #expect(bright > 100, "\(kind) without \(name)")
+            }
+        }
+    }
+
+    // MARK: The weave
+
+    /// Heights of the weave at places on limbs, as the shaders work them out from close by.
+    private func heights(_ places: [SIMD4<Float>], aperture: Float) throws -> [Float] {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let library = try ShaderLibrary.make(device: device, appending: """
+
+            kernel void readWeave(uint id [[thread_position_in_grid]], const device float4 *places [[buffer(0)]],
+                                  constant LookUniforms &look [[buffer(1)]], constant float &aperture [[buffer(2)]],
+                                  device float *result [[buffer(3)]]) {
+                float4 p = places[id];
+                Weave skin = weave({ p.xy, p.z, p.w }, { 1e-6f, 1e-6f }, float2(0), aperture, 12345, look);
+                result[id] = skin.height;
+            }
+            """)
+        let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "readWeave")!)
+        var look = LookUniforms(LookConfig()), aperture = aperture
+        let output = device.makeBuffer(length: 4 * places.count, options: .storageModeShared)!
+        let commands = device.makeCommandQueue()!.makeCommandBuffer()!, encoder = commands.makeComputeCommandEncoder()!
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBuffer(device.makeBuffer(bytes: places, length: 16 * places.count), offset: 0, index: 0)
+        encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 1)
+        encoder.setBytes(&aperture, length: 4, index: 2)
+        encoder.setBuffer(output, offset: 0, index: 3)
+        encoder.dispatchThreads(MTLSize(width: places.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+        encoder.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: Float.self, capacity: places.count), count: places.count))
+    }
+
+    private func place(_ angle: Float, _ along: Float, _ radius: Float) -> SIMD4<Float> { SIMD4(cos(angle), sin(angle), along, radius) }
+
+    /// Steps across the line where the angle begins anew are no greater than such steps elsewhere.
+    @Test(.enabled(if: hasGPU, noGPU)) func skinHasNoSeam() throws {
+        let step: Float = 1e-4, radii: [Float] = [0.05, 0.3, 0.7, 1.4, 3, 6, 11]
+        for aperture in [Float(0), 0.9] {
+            for radius in radii {
+                func steps(at angle: Float) throws -> Float {
+                    let pairs = (0..<2000).flatMap { index -> [SIMD4<Float>] in
+                        let along = Float(index) * 0.037 * radius
+                        return [place(angle - step, along, radius), place(angle + step, along, radius)]
+                    }
+                    let found = try heights(pairs, aperture: aperture)
+                    let isSound = found.allSatisfy { $0.isFinite }
+                    #expect(isSound)
+                    return stride(from: 0, to: found.count, by: 2).reduce(0) { $0 + abs(found[$1] - found[$1 + 1]) } / 2000
+                }
+                let seam = try steps(at: .pi), elsewhere = try steps(at: 1)
+                #expect(seam < 2 * elsewhere + 0.01, "radius \(radius): \(seam), elsewhere \(elsewhere)")
+            }
+        }
+    }
+
+    /// As a limb thickens tenfold, in small steps, its strands part little by little: nothing leaps.
+    @Test(.enabled(if: hasGPU, noGPU)) func strandsPartGradually() throws {
+        let rounds = 20000, spots = 60
+        let places = (0..<spots).flatMap { spot -> [SIMD4<Float>] in
+            let angle = Float(spot) * 2.399963, along = 40 + Float(spot) * 0.31
+            return (0..<rounds).map { place(angle, along, 0.4 * pow(10, Float($0) / Float(rounds))) }
+        }
+        for aperture in [Float(0), 0.9] {
+            let found = try heights(places, aperture: aperture)
+            var greatest: Float = 0, sum: Float = 0
+            for spot in 0..<spots {
+                for round in 1..<rounds {
+                    let step = abs(found[spot * rounds + round] - found[spot * rounds + round - 1])
+                    greatest = max(greatest, step)
+                    sum += step
+                }
+            }
+            // Heights range over about 3. Even the edge of a strand takes many steps to pass over a place.
+            #expect(greatest < 0.25, "\(greatest)")
+            #expect(sum / Float(spots * rounds) < 0.002, "\(sum / Float(spots * rounds))")
+        }
+    }
+
+    /// Where the pattern lies on a limb does not change when the limb grows longer and thicker.
+    @Test(.enabled(if: hasGPU, noGPU)) func skinStaysInPlaceAsLimbsGrow() throws {
+        let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 1, to: 60), builder = SceneBuilder()
+        try reader.renderer.apply(builder.delta(from: organism))
+        let trunk = organism.branches[0], length = trunk.length, radius = trunk.radius
+        func skin() throws -> SkinReader.Skin {
+            let limb = try #require(reader.renderer.store.limbs.first { $0.id == trunk.id })
+            let frame = reader.renderer.view(nearPose, simTime: organism.time, x: 0, y: 0, width: 1920, height: 1080).0
+            let piece = SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.tube, from: 4, to: 12)
+            return try reader.read([(limb, piece)], level: 5, rows: 8, frame: frame)[0]
+        }
+        let before = try skin()
+        organism.advance(ticks: 1200)
+        try reader.renderer.apply(builder.delta(from: organism))
+        let after = try skin()
+        let grownTrunk = try #require(organism.branch(id: trunk.id))
+        #expect(grownTrunk.length > length && grownTrunk.radius > radius)
+        for (a, b) in zip(before.vertices, after.vertices) {
+            #expect(abs(a.skin.0 - b.skin.0) < 1e-4 && abs(a.skin.1 - b.skin.1) < 1e-4 && abs(a.skin.2 - b.skin.2) < 1e-3)
+        }
+    }
+
+    // MARK: Living light
+
+    /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.
+    @Test func livingLightDoesNotLeap() throws {
+        let organism = grown(seed: 1, to: 200), builder = SceneBuilder(), step = organism.config.timeStep
+        var known: [BranchID: LimbRecord] = [:]
+        for limb in builder.delta(from: organism).limbs { known[limb.id] = limb.record }
+        func shown(_ record: LimbRecord, at tick: Int32) -> (glow: Float, phase: Double) {
+            let ticks = Float(tick - record.lifeTick), share = min(ticks / record.lifeTicks, 1)
+            return (record.lifeBefore.mixed(with: record.life, share).glow,
+                    Double(record.pulsePhase) + Double(ticks) * step * Double(record.pulseVelocity) + Double(record.pulseLag * (1 - share)))
+        }
+        var changes = 0
+        for _ in 0..<40 {
+            organism.advance(ticks: 5)
+            for limb in builder.delta(from: organism).limbs {
+                if let old = known[limb.id] {
+                    let a = shown(old, at: limb.record.lifeTick), b = shown(limb.record, at: limb.record.lifeTick)
+                    #expect(abs(a.glow - b.glow) < 1e-3)
+                    #expect(abs((a.phase - b.phase).remainder(dividingBy: 2 * .pi)) < 1e-3)
+                    if old.life != limb.record.life { changes += 1 }
+                }
+                known[limb.id] = limb.record
+            }
+        }
+        #expect(changes > 100)
+    }
+}

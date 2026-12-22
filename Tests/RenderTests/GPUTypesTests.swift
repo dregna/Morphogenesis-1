@@ -21,14 +21,19 @@ struct GPUTypesTests {
             Layout(NodeShape.self, [("place", \.x), ("normal", \.normal), ("birthTick", \.birthTick)]),
             Layout(NodeGirth.self, [("before", \.before), ("now", \.now)]),
             Layout(LimbRoot.self, [("exit", \.exit), ("end", \.end), ("seat", \.seat), ("width", \.width)]),
+            Layout(LimbLife.self, [
+                ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
+                ("growing", \.growing),
+            ]),
             Layout(LimbRecord.self, [
                 ("firstNode", \.firstNode), ("nodeCount", \.nodeCount), ("host", \.host), ("spacing", \.spacing),
                 ("lengthBefore", \.lengthBefore), ("length", \.length), ("lengthTick", \.lengthTick), ("lengthTicks", \.lengthTicks),
                 ("girthTick", \.girthTick), ("girthTicks", \.girthTicks), ("rootTick", \.rootTick), ("rootTicks", \.rootTicks),
                 ("rootBefore", \.rootBefore), ("root", \.root), ("endScale", \.endScale), ("endLength", \.endLength),
                 ("bornTick", \.bornTick), ("pathDistance", \.pathDistance), ("scale", \.scale), ("state", \.state),
-                ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
-                ("generation", \.generation), ("pulsePhase", \.pulsePhase), ("pulseVelocity", \.pulseVelocity),
+                ("generation", \.generation), ("lifeTick", \.lifeTick), ("lifeTicks", \.lifeTicks),
+                ("lifeBefore", \.lifeBefore), ("life", \.life),
+                ("pulsePhase", \.pulsePhase), ("pulseVelocity", \.pulseVelocity), ("pulseLag", \.pulseLag),
                 ("seed", \.seed),
             ]),
             Layout(CollarColumn.self, [

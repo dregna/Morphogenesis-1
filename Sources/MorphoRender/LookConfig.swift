@@ -27,9 +27,9 @@ public struct LookConfig: Codable, Equatable {
         /// How much strands gather into bundles: 0 not at all, near 1 as far as they can.
         public var gather: Float = 0.42
         /// Pores around a limb, whatever its girth.
-        public var poreCount: Float = 12
+        public var poreCount: Float = 16
         /// Length of a pore relative to its spacing around a limb of middling girth.
-        public var poreLength: Float = 3.4
+        public var poreLength: Float = 2.4
         /// Radius at which pores are half as open as on the stoutest limbs.
         public var poreGirth: Float = 0.8
         /// Seconds in which pores open.
@@ -59,7 +59,7 @@ public struct LookConfig: Codable, Equatable {
         public var strandContrast: Float = 0.14
         /// How much light from around reaches down between strands, and into pores.
         public var gapOpenness: Float = 0.3
-        public var poreOpenness: Float = 0.35
+        public var poreOpenness: Float = 0.45
         /// Strength of the soft highlight, and how narrow it is.
         public var sheen: Float = 0.05
         public var shineWidth: Float = 14
@@ -76,7 +76,7 @@ public struct LookConfig: Codable, Equatable {
     public struct Light: Codable, Equatable {
         /// Toward the warm key light, and its colour and strength.
         public var direction = SIMD3<Float>(-0.62, 0.74, 0.22)
-        public var key = SIMD3<Float>(2.6, 2.3, 2.25)
+        public var key = SIMD3<Float>(2.6, 2.36, 2.42)
         /// How far light reaches around into the shade.
         public var wrap: Float = 0.3
         /// How wide shadows become per distance from what casts them.
@@ -100,26 +100,26 @@ public struct LookConfig: Codable, Equatable {
         /// Strength of all of it.
         public var strength: Float = 1
         /// Its colour, and that of its brightest places.
-        public var ember = SIMD3<Float>(1.0, 0.36, 0.05)
-        public var core = SIMD3<Float>(1.0, 0.48, 0.10)
+        public var ember = SIMD3<Float>(1.0, 0.31, 0.03)
+        public var core = SIMD3<Float>(1.0, 0.43, 0.07)
         /// At growing tips, and how far it reaches from there, at scale 1.
-        public var tip: Float = 3
+        public var tip: Float = 6
         public var reach: Float = 3
         /// How strongly it comes through strands, compared with the gaps between them.
         public var through: Float = 0.03
         /// Where a limb has just emerged, and the seconds in which that fades.
-        public var birth: Float = 1.6
+        public var birth: Float = 3
         public var birthTime: Float = 60
         /// Where wounds heal.
         public var healing: Float = 0.8
         /// Pulses of energy, and the distance from one to the next at scale 1.
-        public var pulse: Float = 1.6
+        public var pulse: Float = 1.3
         public var pulseLength: Float = 34
         /// Embers in old tissue, and the share of pores that have one.
         public var embers: Float = 6
         public var emberShare: Float = 0.05
         /// Warmth of all gaps and pores, from light that came in elsewhere.
-        public var innerWarmth: Float = 0.3
+        public var innerWarmth: Float = 0.16
 
         public init() {}
     }

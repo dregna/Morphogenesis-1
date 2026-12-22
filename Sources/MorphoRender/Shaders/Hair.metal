@@ -81,6 +81,6 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     // They are too fine to be seen out of focus.
     float blur = abs(frame.blur * (1 - dot(in.place, frame.forward.xyz) / frame.focusDistance));
     light = min(light, 1.0f) * (1 - smoothstep(0.35f, 0.7f, perPixel)) * (1 - smoothstep(1.0f, 2.5f, blur));
-    float3 color = look.hairLight * (look.rim.rgb * 0.25f + 0.35f * look.key.rgb * look.ivory.rgb * saturate(0.4f + dot(normalize(edge), frame.light.xyz)));
+    float3 color = look.hairLight * (look.rim.rgb * 0.3f + 0.16f * look.key.rgb * look.ivory.rgb * saturate(0.4f + dot(normalize(edge), frame.light.xyz)));
     return float4(sound(throughAir(color, in.place, frame, look)), 1) * light;
 }

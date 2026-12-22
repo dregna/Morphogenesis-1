@@ -52,6 +52,23 @@ struct LimbRoot: Equatable {
 }
 
 /// Everything about one limb.
+/// How a limb lives. The organism works this out in steps, some seconds apart.
+struct LimbLife: Equatable {
+    var glow: Float = 0
+    var vigor: Float = 0
+    var damage: Float = 0
+    var porosity: Float = 0
+    var decay: Float = 0
+    /// 1 while its tip grows, or else 0.
+    var growing: Float = 0
+
+    func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
+        func mix(_ value: KeyPath<LimbLife, Float>) -> Float { self[keyPath: value] + (other[keyPath: value] - self[keyPath: value]) * share }
+        return LimbLife(glow: mix(\.glow), vigor: mix(\.vigor), damage: mix(\.damage), porosity: mix(\.porosity), decay: mix(\.decay),
+                        growing: mix(\.growing))
+    }
+}
+
 struct LimbRecord: Equatable {
     /// Slot of the node before the first one. The limb's nodes follow it, then the node ahead of
     /// the tip, then one more.
@@ -87,17 +104,19 @@ struct LimbRecord: Equatable {
 
     var scale: Float = 0
     var state: UInt32 = 0
-    var glow: Float = 0
-    var vigor: Float = 0
-
-    var damage: Float = 0
-    var porosity: Float = 0
-    var decay: Float = 0
     var generation: UInt32 = 0
+    /// When `lifeBefore` begins to give way to `life`, and how many ticks that takes.
+    var lifeTick: Int32 = 0
+    var lifeTicks: Float = 0
 
-    /// Of its energy pulses in radians, at the time `lengthTick`.
+    var lifeBefore = LimbLife()
+    var life = LimbLife()
+
+    /// Of its energy pulses in radians, at the time `lifeTick`, and what is added at that time so
+    /// that they go on from where they were. That fades like `lifeBefore`.
     var pulsePhase: Float = 0
     var pulseVelocity: Float = 0
+    var pulseLag: Float = 0
 
     /// Of the chance in its skin. Follows from its ID.
     var seed: UInt32 = 0

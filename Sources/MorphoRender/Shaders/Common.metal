@@ -35,6 +35,10 @@ struct LimbRoot {
     float exit, end, seat, width;
 };
 
+struct LimbLife {
+    float glow, vigor, damage, porosity, decay, growing;
+};
+
 struct LimbRecord {
     uint firstNode, nodeCount, host;
     float spacing;
@@ -50,11 +54,11 @@ struct LimbRecord {
     int bornTick;
     float pathDistance;
     float scale;
-    uint state;
-    float glow, vigor;
-    float damage, porosity, decay;
-    uint generation;
-    float pulsePhase, pulseVelocity;
+    uint state, generation;
+    int lifeTick;
+    float lifeTicks;
+    LimbLife lifeBefore, life;
+    float pulsePhase, pulseVelocity, pulseLag;
     uint seed;
 };
 
@@ -133,6 +137,20 @@ float ticksSince(constant FrameUniforms &frame, int tick) {
 /// How much of a change is over that began at `tick`.
 float progress(constant FrameUniforms &frame, int tick, float ticks) {
     return ticks > 0 ? saturate(ticksSince(frame, tick) / ticks) : 1;
+}
+
+/// How a limb lives at the moment of the frame.
+LimbLife lifeOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
+    LimbLife a = limb.lifeBefore, b = limb.life;
+    float t = progress(frame, limb.lifeTick, limb.lifeTicks);
+    return { mix(a.glow, b.glow, t), mix(a.vigor, b.vigor, t), mix(a.damage, b.damage, t), mix(a.porosity, b.porosity, t),
+             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t) };
+}
+
+/// Where the energy pulses of a limb are in their course at the moment of the frame, in radians.
+float pulseOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
+    return limb.pulsePhase + ticksSince(frame, limb.lifeTick) * frame.timeStep * limb.pulseVelocity
+        + limb.pulseLag * (1 - progress(frame, limb.lifeTick, limb.lifeTicks));
 }
 
 /// A limb at the moment of the frame.

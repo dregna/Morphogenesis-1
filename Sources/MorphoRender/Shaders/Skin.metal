@@ -119,7 +119,7 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
         // Each has its own way of winding, of diving under its neighbours, and its own girth.
         float2 wind = sin(v / (19 + 17 * float2(parent.x, child.x)) + 40 * float2(parent.y, child.y));
         float2 dive = sin(v / (10 + 9 * float2(parent.z, child.z)) + 40 * float2(parent.w, child.w));
-        float2 girth = float2(parent.w, child.y);
+        float2 girth = float2(parent.w, child.w);
         girth = stout * (0.55f + 0.6f * girth * girth);
         float middle = mix(j - float(own & 1) + 1 + 0.9f * wind.x, j + 0.5f + 0.45f * wind.y, t);
         float wide = mix(girth.x, 0.5f * girth.y, t);
@@ -219,7 +219,8 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             for (int i = 0; i < 2; i++) {
                 float share = i == 0 ? 1 - level.split : level.split;
                 if (share <= 0) continue;
-                Sway part = layerSway(angle, along, level.width[i], i == 0 ? level.strands : strands, layer, scatter(seed, uint(i)), look);
+                float around = i == 0 ? level.strands : strands;
+                Sway part = layerSway(angle, along, level.width[i], around, layer, scatter(seed, uint(around)), look);
                 sway.turn += share * part.turn;
                 sway.gathered += share * part.gathered;
             }
@@ -251,8 +252,8 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             streak += (i == 0 ? 1 - t : t) * (2 * valueNoise(float2((turn + sway.turn) * float(lanes), v), lanes, seed + uint(lower) + uint(i)) - 1);
         }
         float far = 1 - result.relief;
-        result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -1.0f, hollow), result.height, result.relief);
-        result.inside = mix(mix(0.1f, 0.8f, hollow), result.inside, result.relief);
+        result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
+        result.inside = mix(mix(0.12f, 0.5f, hollow), result.inside, result.relief);
         result.round = mix(0.6f, result.round, result.relief);
         result.tone += far * streak;
     }

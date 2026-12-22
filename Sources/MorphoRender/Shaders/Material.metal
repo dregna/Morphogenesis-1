@@ -127,14 +127,14 @@ float crestAt(float path, int beat, float beatPart, constant LookUniforms &look)
     // They hasten in some stretches of the body and linger in others, but never turn.
     float way = path / look.crestSpacing, phase = beatPart - way - 0.1f * sin(0.057f * path) - 0.04f * sin(0.131f * path + 2);
     float whole = floor(phase), behind = (phase - whole) * look.crestSpacing;
-    float chance = fractions(scatter(uint(beat) + uint(int(whole)), 31)).x, strength = 0.1f + 0.9f * chance * chance * chance * chance;
+    float chance = fractions(scatter(uint(beat) + uint(int(whole)), 31)).x, strength = 0.12f + 0.88f * chance * chance * chance;
     // A soft head, and a tail that dies away before the next one comes.
     return strength * 1.4f * smoothstep(0.0f, 0.8f * look.crestLength, behind) * exp(-behind / look.crestLength)
         * smoothstep(0.0f, 0.2f, 1 - phase + whole);
 }
 
 /// How strongly a limb glows inside at a place along it. It follows from what the limb does: it is
-/// brightest at a tip that works, where a young limb has broken through, and where wounds heal, and
+/// brightest at a tip that works and where a young limb has broken through, and
 /// crests of energy run through what is awake.
 float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float along, Flow flow, constant FrameUniforms &frame, constant LookUniforms &look) {
     float reach = look.glowReach * limb.scale;
@@ -143,9 +143,8 @@ float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float
     float atTip = look.tipGlow * life.growing * exp(-max(tip - along, 0.0f) / reach) * (0.3f + 0.7f * awake);
     float young = exp(-ticksSince(frame, limb.bornTick) * frame.timeStep / look.birthGlowTime);
     float atBase = exp(-along / reach) * young * look.birthGlow;
-    float healing = look.healingGlow * life.damage * life.vigor;
     float crest = crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power;
-    return look.glow * (0.8f * atTip * (1 + 0.5f * crest) + atBase + healing + look.pulseGlow * crest);
+    return look.glow * (0.8f * atTip * (1 + 0.5f * crest) + atBase + look.pulseGlow * crest);
 }
 
 /// Turns the weave of a limb into tissue. `age` is that of the place, in seconds.
@@ -175,7 +174,9 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     // Embers smoulder deep in what is alive, each limb at its own time.
     float breath = 0.7f + 0.3f * sin(2 * M_PI_F * (frame.beatPart + fractions(limb.seed).x) + 0.7f * along / limb.scale);
     float ember = look.emberGlow * weave.ember * breath * life.vigor * (1 - dying) * mature;
-    float strength = inside + ember;
+    // Wounds are known only for a limb as a whole. They are seen to heal deep in its pores.
+    float healing = look.glow * look.healingGlow * life.damage * life.vigor * (0.12f + weave.deep);
+    float strength = inside + ember + healing;
     // Mostly between the strands, and a little through them.
     float shown = weave.inside * (1 - 0.35f * down) + (1 - weave.inside) * mix(look.glowThrough, 0.8f, fine) * (1.4f - 0.4f * crest);
     tissue.emission = emberColor(strength, look) * shown;

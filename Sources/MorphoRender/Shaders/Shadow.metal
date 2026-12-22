@@ -17,16 +17,17 @@ KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUnifo
     constexpr sampler clear(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::greater_equal);
     float turn = 2 * M_PI_F * pixelFraction(pixel);
     float2x2 spin = float2x2(cos(turn), sin(turn), -sin(turn), cos(turn));
+    KeyLight result = { 0.6f, 1e6f };
+    float left = 1;
     for (int map = 0; map < 2; map++) {
         // From a little above the skin, so that no place shades itself.
         float texel = shadows.texel[map];
         float4 clip = shadows.clipFromEye[map] * float4(place + normal * 2.5f * texel, 1);
         float2 middle = clip.xy / clip.w;
-        float inner = max(abs(middle.x), abs(middle.y));
-        if (inner > 0.96f && map == 0) continue;
-        // Beyond the maps nothing is known and half the light has to do.
-        float known = 1 - smoothstep(0.85f, 1.0f, inner);
-        if (known <= 0) break;
+        // Toward its edge the fine map gives way to the wide one. Beyond that nothing is known and
+        // half the light has to do.
+        float known = 1 - smoothstep(0.8f, 0.96f, max(abs(middle.x), abs(middle.y)));
+        if (known <= 0) continue;
         middle = middle * float2(0.5f, -0.5f) + 0.5f;
         float distance = clip.w;
         // The lamp is a disk of this size as seen on the map.
@@ -41,16 +42,23 @@ KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUnifo
                 sum += near / z;
             }
         }
-        if (blockers == 0) return { 1, 0 };
-        float gap = max(distance - sum / blockers, 0.0f);
-        float spread = clamp(gap * widest, 1.5f / shadows.size[map], widest * shadows.search[map]);
-        // Only what stands clear of the place counts: the wider the look around, the more its own slope rises.
-        float lit = 0, edge = near / (distance - 2 * texel - spread / shadows.uvPerUnit[map]);
-        for (int i = 0; i < taps; i++) {
-            float2 spot = spin * (sqrt((float(i) + 0.5f) / float(taps)) * float2(cos(2.39996f * i), sin(2.39996f * i)));
-            lit += map == 0 ? fine.sample_compare(clear, middle + spot * spread, edge) : wide.sample_compare(clear, middle + spot * spread, edge);
+        KeyLight found = { 1, 0 };
+        if (blockers > 0) {
+            found.depth = max(distance - sum / blockers, 0.0f);
+            float spread = clamp(found.depth * widest, 1.5f / shadows.size[map], widest * shadows.search[map]);
+            // Only what stands clear of the place counts: the wider the look around, the more its own slope rises.
+            float lit = 0, edge = near / (distance - 2 * texel - spread / shadows.uvPerUnit[map]);
+            for (int i = 0; i < taps; i++) {
+                float2 spot = spin * (sqrt((float(i) + 0.5f) / float(taps)) * float2(cos(2.39996f * i), sin(2.39996f * i)));
+                lit += map == 0 ? fine.sample_compare(clear, middle + spot * spread, edge) : wide.sample_compare(clear, middle + spot * spread, edge);
+            }
+            found.share = lit / float(taps);
         }
-        return { mix(0.6f, lit / float(taps), known), gap };
+        result.share += left * known * (found.share - 0.6f);
+        // How deep it lies counts by what is known best.
+        if (result.depth > 1e5f) result.depth = found.depth;
+        left *= 1 - known;
+        if (left <= 0) break;
     }
-    return { 0.6f, 1e6f };
+    return result;
 }

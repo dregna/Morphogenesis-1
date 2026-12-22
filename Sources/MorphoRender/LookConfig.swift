@@ -112,7 +112,7 @@ public struct LookConfig: Codable, Equatable {
         /// Seconds in which it goes on toward champagne and becomes denser.
         public var oldAge: Float = 2500
         /// How far it goes there: 0 stays ivory, 1 gets to champagne.
-        public var aging: Float = 0.75
+        public var aging: Float = 0.6
         /// Difference in shade from strand to strand.
         public var strandContrast: Float = 0.14
         /// How much light from around reaches down between strands.
@@ -183,9 +183,9 @@ public struct LookConfig: Codable, Equatable {
         /// Seconds in which that fades.
         public var birthTime: Float = 60
         /// Strength where wounds heal.
-        public var healing: Float = 0.8
+        public var healing: Float = 1.0
         /// Strength of the brightest crests of energy that travel out from the root.
-        public var pulse: Float = 1.6
+        public var pulse: Float = 2.8
         /// Distance from one crest to the next along the body, on average.
         public var crestSpacing: Float = 42
         /// How fast they travel, in units of the world per second. A change makes them leap once.

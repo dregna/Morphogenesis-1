@@ -94,6 +94,29 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     return out;
 }
 
+/// For passes that draw only depth. Its positions are to the bit those of `surfaceVertex`.
+struct DepthVertex {
+    float4 position [[position, invariant]];
+    float coverage;
+};
+
+vertex DepthVertex depthVertex(uint vertexIndex [[vertex_id]], uint instance [[instance_id]],
+                               constant FrameUniforms &frame [[buffer(0)]],
+                               const device LimbRecord *records [[buffer(1)]],
+                               const device NodeShape *shapes [[buffer(2)]],
+                               const device NodeGirth *girths [[buffer(3)]],
+                               const device float4 *origins [[buffer(4)]],
+                               const device SurfacePiece *pieces [[buffer(5)]],
+                               constant PieceGrid &grid [[buffer(6)]],
+                               const device CollarColumn *columns [[buffer(7)]],
+                               const device CollarPlace *places [[buffer(8)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
+    SurfacePoint point = surfacePoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
+                                      vertexIndex & ((1u << grid.level) - 1), grid);
+    return { frame.clipFromEye * float4(point.place, 1), point.coverage };
+}
+
 /// Limbs finer than a pixel cover only some of its samples: always the same ones, so that both
 /// passes agree.
 uint samplesCovered(float coverage, float2 pixel) {
@@ -105,8 +128,7 @@ struct FineMask {
     uint samples [[sample_mask]];
 };
 
-/// For the pass that draws only depth.
-fragment FineMask fineDepthFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]]) {
+fragment FineMask fineDepthFragment(DepthVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]]) {
     return { samplesCovered(in.coverage, in.position.xy + frame.corner) };
 }
 

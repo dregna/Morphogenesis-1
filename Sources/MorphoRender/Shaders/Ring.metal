@@ -35,7 +35,7 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     corner.coverage = min(pixels / limbs.frame.minimumRadius, 1.0f);
     corner.radius = max(pixels, limbs.frame.minimumRadius) / size;
 
-    float wanted = clamp(log2(M_PI_F * sqrt(0.5f * corner.radius * size / limbs.frame.tolerance)), 2.0f, float(level));
+    float wanted = clamp(log2(M_PI_F * sqrt(0.5f * corner.radius * size / toleranceAt(dot(corner.here.place, limbs.frame.forward.xyz), limbs.frame))), 2.0f, float(level));
     uint own = uint(ceil(wanted));
     float index = float(column >> (level - own));
     // As the ring grows, its new corners part gradually from the old ones.

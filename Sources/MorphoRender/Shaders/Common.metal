@@ -103,6 +103,12 @@ float blurAt(float distance, constant FrameUniforms &frame) {
     return frame.blur * (1 - frame.focusDistance / distance);
 }
 
+/// The largest distance in pixels between the outline of what is drawn at this distance and the true
+/// one: nobody sees it where the lens blurs more than that. `Culling` does the same sum.
+float toleranceAt(float distance, constant FrameUniforms &frame) {
+    return max(frame.tolerance, 0.1f * abs(blurAt(max(distance, near), frame)));
+}
+
 struct ShadowUniforms {
     float4x4 clipFromEye[2];
     float2 texel, uvPerUnit, size, search;

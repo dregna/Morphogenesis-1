@@ -77,10 +77,20 @@ struct Culling {
         frame.focalPixels / max(simd_distance(center, frustum.eye) - radius, Frustum.near)
     }
 
+    /// The tolerance that holds everywhere in a sphere, see `toleranceAt` in the shaders.
+    private func tolerance(_ center: SIMD3<Float>, _ radius: Float, _ frustum: Frustum, _ frame: FrameUniforms) -> Float {
+        guard frame.blur > 0 else { return frame.tolerance }
+        let distance = simd_dot(center - frustum.eye, SIMD3(frame.forward.x, frame.forward.y, frame.forward.z))
+        let nearest = max(distance - radius, Frustum.near), farthest = max(distance + radius, Frustum.near), focus = frame.focusDistance
+        let blur = nearest > focus ? 1 - focus / nearest : farthest < focus ? focus / farthest - 1 : 0
+        // Less by a hair than what the shaders find, so that no ring wants more corners than there are.
+        return max(frame.tolerance, 0.0999 * frame.blur * blur)
+    }
+
     /// The level at which a ring of this radius in pixels is round to within the tolerance. The
     /// vertex shader does the same sum for every ring, with a radius that is never larger.
-    private func level(_ pixels: Float, _ frame: FrameUniforms) -> Int {
-        let corners = Float.pi * (0.5 * max(pixels, frame.minimumRadius) / frame.tolerance).squareRoot()
+    private func level(_ pixels: Float, _ tolerance: Float, _ frame: FrameUniforms) -> Int {
+        let corners = Float.pi * (0.5 * max(pixels, frame.minimumRadius) / tolerance).squareRoot()
         return min(max(Int((log2(corners) + 0.001).rounded(.up)), Self.levels.lowerBound), Self.levels.upperBound)
     }
 
@@ -104,7 +114,7 @@ struct Culling {
             let pixels = limb.collar.girth * magnification(limb.collar.center, limb.collar.reach, frustum, frame)
             // Finer ones are not worth their vertices: the limb goes on straight into its host.
             if pixels > Self.finestCollar {
-                let level = max(level(pixels, frame), Self.collarLevels.lowerBound)
+                let level = max(level(pixels, tolerance(limb.collar.center, limb.collar.reach, frustum, frame), frame), Self.collarLevels.lowerBound)
                 pieces[Self.levels.count + level - Self.collarLevels.lowerBound].append(collar)
             }
         }
@@ -120,9 +130,9 @@ struct Culling {
             let to = min(to, tip)
             guard from < to, frustum.shows(stretch.center, stretch.reach + 1.2 * stretch.girth) else { return true }
             let scale = magnification(stretch.center, stretch.reach + stretch.girth, frustum, frame)
-            let pixels = stretch.girth * scale
-            var row = (8 * frame.tolerance / max(stretch.bend * scale, 1e-9)).squareRoot()
-            if pixels > 2 { row = min(row, detail.largestTurn / max(stretch.bend, 1e-9)) }
+            let pixels = stretch.girth * scale, tolerance = tolerance(stretch.center, stretch.reach + stretch.girth, frustum, frame)
+            var row = (8 * tolerance / max(stretch.bend * scale, 1e-9)).squareRoot()
+            if pixels > 2 { row = min(row, detail.largestTurn * (tolerance / frame.tolerance).squareRoot() / max(stretch.bend, 1e-9)) }
             let length = (to - from) * record.spacing
             if length > row * Float(Self.tubeRows) {
                 guard isLeaf else { return false }
@@ -131,10 +141,10 @@ struct Culling {
                 for part in 0..<parts {
                     let a = part == 0 ? from : from + (to - from) * Float(part) / Float(parts)
                     let b = part == parts - 1 ? to : from + (to - from) * Float(part + 1) / Float(parts)
-                    add(level(pixels, frame), SurfacePiece.tube, a, b)
+                    add(level(pixels, tolerance, frame), SurfacePiece.tube, a, b)
                 }
             } else {
-                add(level(pixels, frame), SurfacePiece.tube, from, to)
+                add(level(pixels, tolerance, frame), SurfacePiece.tube, from, to)
             }
             return true
         }
@@ -153,7 +163,7 @@ struct Culling {
             let stretch = limb.bounds[0, leaf]
             guard frustum.shows(stretch.center, stretch.reach + 1.5 * stretch.girth) else { return }
             let pixels = stretch.girth * magnification(stretch.center, stretch.reach + stretch.girth, frustum, frame)
-            if pixels > frame.minimumRadius { add(level(pixels, frame), SurfacePiece.cap, u, looksBack ? u - 1 : u) }
+            if pixels > frame.minimumRadius { add(level(pixels, tolerance(stretch.center, stretch.reach + stretch.girth, frustum, frame), frame), SurfacePiece.cap, u, looksBack ? u - 1 : u) }
         }
         addCap(at: tip, looksBack: false)
         // Its mother hides it only where she is stouter.

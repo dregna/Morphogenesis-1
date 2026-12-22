@@ -145,8 +145,8 @@ public final class Renderer {
         post = try PostChain(device: device, library: library)
         columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
         placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
-        depthPipeline = try Self.limbPipeline(device, library, nil)
-        fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"))
+        depthPipeline = try Self.limbPipeline(device, library, nil, vertex: "depthVertex")
+        fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"), vertex: "depthVertex")
         airPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "airFragment"), vertex: "airVertex", hasColor: true)
         hairPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "hairFragment"), vertex: "hairVertex", hasColor: true, blends: true)
         // The far end is at 0, where floats are finest.

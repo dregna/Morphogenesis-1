@@ -202,10 +202,10 @@ extension RenderTests {
                     sum += step
                 }
             }
-            // Heights range over about 3. A step is what a stout limb gains in a few frames. Even the edge of a
-            // pore takes several to pass over a place, while what leaps does so at any step.
-            #expect(greatest < 0.25, "\(greatest)")
-            #expect(sum / Float(spots * rounds) < 0.0007, "\(sum / Float(spots * rounds))")
+            // Heights range over about 3. A step is what a stout limb gains in a few frames. Only the nearest
+            // strands are looked at, and one that is dropped was still worth 0.03 at most.
+            #expect(greatest < 0.05, "\(greatest)")
+            #expect(sum / Float(spots * rounds) < 0.0003, "\(sum / Float(spots * rounds))")
         }
     }
 

@@ -21,7 +21,7 @@ final class ShadowPass {
         views = try (0..<2).map { _ in try LimbView(device: device, framesInFlight: framesInFlight, hasCollars: false) }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "shadows"
-        descriptor.vertexFunction = library.makeFunction(name: "surfaceVertex")
+        descriptor.vertexFunction = library.makeFunction(name: "depthVertex")
         descriptor.depthAttachmentPixelFormat = Renderer.depthFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         depthState = Renderer.depthState(device, .greater, writes: true)

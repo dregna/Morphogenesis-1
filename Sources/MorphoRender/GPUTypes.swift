@@ -8,11 +8,20 @@ import simd
 /// Times as the GPU has them: the lower 32 bits of the count of ticks. Seconds in a float would be
 /// off by whole ticks after ten days. A difference of two such counts is exact however old the
 /// organism is, as long as it is less than 2³¹ ticks, which is 6.8 years at ten ticks per second.
+///
+/// No age gets that far: what was born more than `oldest` ticks ago is sent as if it had been then,
+/// and `SceneBuilder` sends everything anew every `renewal` ticks. So ages are exact up to `oldest`
+/// (3.4 years), and beyond that they stay above it for ever.
 enum SceneClock {
+    static let oldest = 1 << 30
+    static let renewal = 1 << 29
+
     static func tick(_ count: Int) -> Int32 { Int32(truncatingIfNeeded: count) }
 
-    /// The tick nearest to a time in seconds.
-    static func tick(at time: Double, timeStep: Double) -> Int32 { tick(Int((time / timeStep).rounded())) }
+    /// The tick nearest to a birth, as it is sent at the tick `now`.
+    static func tick(ofBirth time: Double, timeStep: Double, now: Int) -> Int32 {
+        tick(max(Int((time / timeStep).rounded()), now - oldest))
+    }
 }
 
 /// A node of a centreline. It never changes once its limb has grown past it.

@@ -28,7 +28,8 @@ public enum RenderError: Error, CustomStringConvertible {
 /// Where a frame goes.
 public struct FrameTarget {
     /// From `Renderer.queue`. The caller commits it before it calls the renderer again; if not, it
-    /// must never do so, for the renderer takes the frame for dropped.
+    /// must never do so, for the renderer takes the frame for dropped. A frame that may be dropped
+    /// must not be enqueued: the queue would wait for it for ever.
     public let commands: MTLCommandBuffer
     /// In `Renderer.outputFormat`, of any size that is the profile's or a tile of it.
     public let texture: MTLTexture
@@ -112,7 +113,7 @@ public final class Renderer {
     var injected: (preparation: Error?, execution: Error?)
 
     /// More than this is not left waiting for the next frame, which may be long in coming.
-    private static let mostPending = 16 << 20
+    var mostPending = 16 << 20
     private var uploadedAlone = 0
 
     private var frame = 0
@@ -177,14 +178,19 @@ public final class Renderer {
     public func apply(_ delta: SceneDelta) throws {
         settleLatestFrame()
         if let base = delta.base, base != revision { throw RenderError.missedDelta(expected: revision, got: base) }
-        if delta.base == nil { scene += 1 }
+        if delta.base == nil {
+            scene += 1
+            // It replaces also what is still pending.
+            store.staging.discard()
+        }
         timeStep = delta.timeStep
         do {
             try store.apply(delta)
-            if store.staging.pendingBytes > Self.mostPending { try upload() }
+            if store.staging.pendingBytes > mostPending { try upload() }
         } catch {
-            // Done by half.
+            // Done by half. What is pending is of no use any more, and its memory may be what is missing.
             lostScene.value = scene
+            store.staging.discard()
             throw error
         }
         applied = delta.revision

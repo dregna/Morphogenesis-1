@@ -65,8 +65,8 @@ final class StagingArea: @unchecked Sendable {
     /// Of all shared buffers in being.
     var allocatedBytes: Int { lock.withLock { allocated } }
     private var allocated = 0
-    /// A failure for tests to try: there is no memory for another block.
-    var injected: Error?
+    /// A failure for tests to try: there is memory for so many more blocks.
+    var blocksLeft: Int?
 
     private static let blockSize = 2 << 20
     /// What a whole organism needs is given back; ordinary updates never need as much.
@@ -97,7 +97,10 @@ final class StagingArea: @unchecked Sendable {
     }
 
     private func takeBlock(atLeast length: Int) throws {
-        if let injected { throw injected }
+        if let left = blocksLeft {
+            guard left > 0 else { throw RenderError.outOfMemory("a test") }
+            blocksLeft = left - 1
+        }
         let reused: MTLBuffer? = lock.withLock {
             idle.firstIndex { $0.length >= length }.map { idle.remove(at: $0) }
         }
@@ -136,6 +139,15 @@ final class StagingArea: @unchecked Sendable {
         let finish = Once { self.takeBack(used) }
         commands.addCompletedHandler { _ in finish() }
         return finish
+    }
+
+    /// Forgets all pending copies. No command buffer knows of their memory, so it is free at once.
+    func discard() {
+        let used = filled
+        copies = []
+        filled = []
+        pendingBytes = 0
+        takeBack(used)
     }
 
     private func takeBack(_ blocks: [MTLBuffer]) {

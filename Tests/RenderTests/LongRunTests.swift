@@ -36,7 +36,8 @@ extension RenderTests {
     /// end is to the bit what it has if every change is drawn.
     @Test(.enabled(if: hasGPU, noGPU)) func updatesWithoutFramesNeedLittleMemory() throws {
         let device = try #require(MTLCreateSystemDefaultDevice()), asleep = try Renderer(device: device), awake = try Renderer(device: device)
-        let organism = grown(seed: 1, to: 300), builder = SceneBuilder()
+        let organism = grown(seed: 1, to: 200), builder = SceneBuilder()
+        asleep.mostPending = 1 << 20
         func apply() throws {
             let delta = builder.delta(from: organism)
             try asleep.apply(delta)
@@ -45,12 +46,12 @@ extension RenderTests {
         }
         try apply()
         var most = 0
-        for _ in 0..<150 {
+        for _ in 0..<100 {
             organism.step()
             try apply()
             most = max(most, asleep.stats.stagingBytes)
         }
-        #expect(most < 64 << 20)
+        #expect(most < 16 << 20)
         #expect(asleep.store.settled(on: asleep.queue) == awake.store.settled(on: awake.queue))
     }
 
@@ -73,13 +74,33 @@ extension RenderTests {
     @Test(.enabled(if: hasGPU, noGPU)) func updatesThatFailHalfWayAreMadeUpFor() throws {
         let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), fresh = try Renderer(device: renderer.device)
         let organism = grown(seed: 1, to: 150)
-        renderer.store.staging.injected = RenderError.outOfMemory("a test")
+        renderer.store.staging.blocksLeft = 0
         #expect(throws: RenderError.self) { try renderer.apply(SceneBuilder().delta(from: organism)) }
-        renderer.store.staging.injected = nil
+        renderer.store.staging.blocksLeft = nil
         #expect(renderer.revision == nil)
         #expect(throws: RenderError.self) { try draw(renderer, at: organism.time) }
         for each in [renderer, fresh] { try each.apply(SceneBuilder().delta(from: organism)) }
         #expect(renderer.store.nodeSlots.used == fresh.store.nodeSlots.used)
+        #expect(renderer.store.settled(on: renderer.queue) == fresh.store.settled(on: fresh.queue))
+    }
+
+    /// However often whole scenes fail for want of memory, they do not use up what there is.
+    @Test(.enabled(if: hasGPU, noGPU)) func failedScenesLeaveNoMemoryBehind() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), fresh = try Renderer(device: renderer.device)
+        let organism = grown(seed: 1, to: 300), staging = renderer.store.staging
+        for _ in 0..<12 {
+            staging.blocksLeft = 1
+            #expect(throws: RenderError.self) { try renderer.apply(SceneBuilder().delta(from: organism)) }
+            #expect(staging.blocksLeft == 0)
+            #expect(staging.isEmpty && staging.pendingBytes == 0)
+            #expect(staging.allocatedBytes <= 16 << 20)
+        }
+        staging.blocksLeft = nil
+        for each in [renderer, fresh] {
+            try each.apply(SceneBuilder().delta(from: organism))
+            try draw(each, at: organism.time)
+        }
+        #expect(renderer.revision == organism.revision)
         #expect(renderer.store.settled(on: renderer.queue) == fresh.store.settled(on: fresh.queue))
     }
 
@@ -146,7 +167,7 @@ extension RenderTests {
         for now in [200, year / 4, year, crossing, 10 * year, 100 * year] {
             let frame = renderer.view(nearPose, simTime: now, x: 0, y: 0, width: 64, height: 64).0
             let whole = (now / step + 1e-6).rounded(.down)
-            let births = ages.map { SceneClock.tick(at: (whole - Double($0)) * step, timeStep: step) }
+            let births = ages.map { SceneClock.tick(ofBirth: (whole - Double($0)) * step, timeStep: step, now: Int(whole)) }
             let expected = ages.map { Float($0) + frame.tickFraction }
             #expect(births.map { frame.ticks(since: $0) } == expected, "at \(now) s")
 
@@ -164,6 +185,34 @@ extension RenderTests {
             let read = Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: Float.self, capacity: births.count), count: births.count))
             #expect(read == expected, "at \(now) s")
         }
+    }
+
+    /// What is old stays old, whatever moment of a century one looks at.
+    @Test func ageNeverTurnsBack() {
+        let step = SimConfig.standard.timeStep
+        var frame = FrameUniforms(), looks = 0
+        for renewed in stride(from: 0, through: Int(100 * 365.25 * 86400 / step), by: SceneClock.renewal) {
+            let founder = SceneClock.tick(ofBirth: 0, timeStep: step, now: renewed)
+            let recent = SceneClock.tick(ofBirth: Double(renewed - 5) * step, timeStep: step, now: renewed)
+            for passed in [0, SceneClock.renewal / 2, SceneClock.renewal - 1] {
+                frame.tick = SceneClock.tick(renewed + passed)
+                #expect(frame.ticks(since: founder) >= Float(min(renewed + passed, SceneClock.oldest)))
+                #expect(frame.ticks(since: recent) == Float(passed + 5))
+                looks += 1
+            }
+        }
+        #expect(looks > 150)
+    }
+
+    /// The builder sends everything anew when it is due, and only then.
+    @Test func scenesAreRenewed() {
+        let organism = grown(seed: 1, to: 60), builder = SceneBuilder()
+        builder.renewal = 10
+        let whole = (0..<30).map { _ in
+            defer { organism.step() }
+            return builder.delta(from: organism).base == nil
+        }
+        #expect(whole.indices.filter { whole[$0] } == [0, 10, 20])
     }
 
     /// Births reach the GPU as the ticks in which they were.

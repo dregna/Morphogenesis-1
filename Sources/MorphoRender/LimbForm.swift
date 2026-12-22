@@ -64,7 +64,7 @@ final class LimbForm {
         lengthTicks = previousTick.map { tick - $0 } ?? 0
 
         let known = count
-        updateShapes(from: branch)
+        updateShapes(from: branch, tick: tick)
         updateGirths(from: branch, tick: tick, previousTick: previousTick, child: child)
         changedLeaves = []
         guard hasNewGirths || count != known else { return }
@@ -85,7 +85,7 @@ final class LimbForm {
         }
     }
 
-    private func updateShapes(from branch: Branch) {
+    private func updateShapes(from branch: Branch, tick: Int) {
         let nodes = branch.nodes
         firstNewShape = shapes.count
         guard nodes.count != count else { return }
@@ -120,7 +120,7 @@ final class LimbForm {
                                        origins[index / page].z.asDouble)
             let local = SIMD3<Float>(positions[index] - origin)
             shapes.append(NodeShape(x: local.x, y: local.y, z: local.z, normal: Octahedral.pack(frame.normal),
-                                    birthTick: SceneClock.tick(at: births[index - start], timeStep: timeStep)))
+                                    birthTick: SceneClock.tick(ofBirth: births[index - start], timeStep: timeStep, now: tick)))
         }
     }
 
@@ -251,14 +251,14 @@ final class LimbForm {
         record.length = Float(length)
         // What is long over takes no time, for its beginning gets out of reach of the GPU's clock.
         func change(since start: Int, over ticks: Int) -> (Int32, Float) {
-            tick - start < 1 << 30 ? (SceneClock.tick(start), Float(ticks)) : (0, 0)
+            tick - start < SceneClock.oldest ? (SceneClock.tick(start), Float(ticks)) : (0, 0)
         }
         (record.lengthTick, record.lengthTicks) = change(since: tick - lengthTicks, over: lengthTicks)
         (record.girthTick, record.girthTicks) = change(since: girthTick, over: girthTicks)
         (record.rootTick, record.rootTicks) = change(since: rootTick, over: rootTicks)
         record.rootBefore = rootBefore
         record.root = rooting.shape
-        record.bornTick = SceneClock.tick(at: branch.bornAt, timeStep: timeStep)
+        record.bornTick = SceneClock.tick(ofBirth: branch.bornAt, timeStep: timeStep, now: tick)
         record.pathDistance = Float(branch.pathDistanceAtBase)
         record.scale = Float(branch.scale)
         record.state = UInt32(branch.state.rawValue)

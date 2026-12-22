@@ -12,6 +12,9 @@ public final class SceneBuilder {
     private weak var organism: Organism?
     private var revision = 0
     private var tick = 0
+    /// When everything was sent last, and after how many ticks that is done again, see `SceneClock`.
+    private var wholeTick = 0
+    var renewal = SceneClock.renewal
     private(set) var forms: [BranchID: LimbForm] = [:]
     /// How far up its line of ancestors a limb may still be inside of one.
     private static let ancestry = 5
@@ -19,9 +22,13 @@ public final class SceneBuilder {
     public init() {}
 
     public func delta(from organism: Organism) -> SceneDelta {
-        let retired = organism === self.organism ? organism.retiredBranches(since: revision) : nil
+        let isDue = organism.tick - wholeTick >= renewal
+        let retired = organism === self.organism && !isDue ? organism.retiredBranches(since: revision) : nil
         let isWhole = retired == nil
-        if isWhole { forms = [:] }
+        if isWhole {
+            forms = [:]
+            wholeTick = organism.tick
+        }
         self.organism = organism
         let base = isWhole ? nil : revision, previousTick = isWhole ? nil : tick
         let changed = isWhole ? organism.branches : organism.changedBranches(since: revision).map { organism.branch(id: $0)! }

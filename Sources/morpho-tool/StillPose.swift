@@ -95,8 +95,11 @@ enum StillPose {
         let back = simd_normalize(direction), right = simd_normalize(simd_cross(SIMD3(0, 1, 0), back)), up = simd_cross(back, right)
         let flat = points.map { SIMD3(simd_dot($0, right), simd_dot($0, up), simd_dot($0, back)) }
         let low = flat.reduce(flat[0]) { simd_min($0, $1) }, high = flat.reduce(flat[0]) { simd_max($0, $1) }
-        let middle = (low + high) / 2, half = max((high.y - low.y) / 2, (high.x - low.x) / 2 / aspect) * 1.12
-        let distance = high.z + half / tan(35 * .pi / 360)
+        let middle = (low + high) / 2
+        // As near as every point allows.
+        let distance = flat.map { point in
+            point.z + 1.12 * max(abs(point.y - middle.y), abs(point.x - middle.x) / aspect) / tan(35 * .pi / 360)
+        }.max()!
         let target = middle.x * right + middle.y * up + middle.z * back
         return pose(from: middle.x * right + middle.y * up + distance * back, to: target)
     }

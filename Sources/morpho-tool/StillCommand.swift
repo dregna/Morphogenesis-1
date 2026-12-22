@@ -82,8 +82,10 @@ struct StillCommand {
             let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
             try Self.write(image, to: out)
             var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
-            for _ in 0..<repeats {
-                _ = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+            for index in 0..<repeats {
+                // In one piece, as in a window, since the times are those of one frame.
+                _ = try Offscreen.render(renderer, pose: view, simTime: organism.time, largestTile: max(profile.width, profile.height))
+                if index == 0 { (times, cullTimes) = ([], []) }
                 times.append(renderer.stats.gpuTime)
                 cullTimes.append(renderer.stats.cullTime)
             }

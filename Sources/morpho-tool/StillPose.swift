@@ -14,10 +14,12 @@ enum StillPose {
     case micro(Int)
     /// The base of the n-th stoutest limb.
     case junction(Int)
+    /// The base of the limb with this ID.
+    case base(BranchID)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | junction[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -36,6 +38,7 @@ enum StillPose {
         case "branch": self = .branch(n)
         case "micro": self = .micro(n)
         case "junction": self = .junction(n)
+        case "base": self = .base(n)
         default: return nil
         }
     }
@@ -56,14 +59,21 @@ enum StillPose {
             return Self.clearView(of: end, size: 1.3, in: organism, aspect: aspect)
         case .junction(let n):
             let limb = Self.pick(n, organism.branches.filter { $0.parent != nil && $0.length > 3 * $0.radius }, organism) { $0.radius }
-            let parent = organism.branch(id: limb.parent!)!
-            let size = parent.tissueRadius(at: limb.attachS) + limb.radius
-            let points = [limb.sample(at: 0), limb.sample(at: 1.3 * size), parent.sample(at: limb.attachS - size),
-                          parent.sample(at: limb.attachS + size)]
-            return Self.clearView(of: points.map(\.position), size: 1.6, in: organism, aspect: aspect)
+            return Self.base(of: limb, in: organism, aspect: aspect)
+        case .base(let id):
+            guard let limb = organism.branch(id: id), limb.parent != nil else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            return Self.base(of: limb, in: organism, aspect: aspect)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }
+    }
+
+    private static func base(of limb: Branch, in organism: Organism, aspect: Double) -> CameraPose {
+        let parent = organism.branch(id: limb.parent!)!
+        let size = parent.tissueRadius(at: limb.attachS) + limb.radius
+        let points = [limb.sample(at: 0), limb.sample(at: 1.3 * size), parent.sample(at: limb.attachS - size),
+                      parent.sample(at: limb.attachS + size)]
+        return clearView(of: points.map(\.position), size: 1.6, in: organism, aspect: aspect)
     }
 
     private static func pick(_ n: Int, _ limbs: [Branch], _ organism: Organism, by size: (Branch) -> Double) -> Branch {

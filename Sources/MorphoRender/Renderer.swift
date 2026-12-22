@@ -90,7 +90,7 @@ public final class Renderer {
     private let depthState: MTLDepthStencilState
     /// Written by the GPU at the start of every frame, and only used within it.
     private var columns: GPUBuffer<CollarColumn>
-    private var places: GPUBuffer<PackedVector>
+    private var places: GPUBuffer<CollarPlace>
     private var targets: Targets?
 
     private var frame = 0
@@ -218,7 +218,7 @@ public final class Renderer {
             let isCollar = index >= Culling.levels.count
             batches.append(Batch(index: index, grid: grid, count: pieces.count, pieces: offset,
                                  collars: isCollar ? Collars(columns: columnCount * MemoryLayout<CollarColumn>.stride,
-                                                             places: placeCount * MemoryLayout<PackedVector>.stride) : nil))
+                                                             places: placeCount * MemoryLayout<CollarPlace>.stride) : nil))
             guard isCollar else { continue }
             columnCount += pieces.count << grid.level
             placeCount += pieces.count * grid.rows << grid.level

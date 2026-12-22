@@ -42,7 +42,11 @@ struct LimbRecord {
 
 struct CollarColumn {
     packed_float3 top, topHandle, rimHandle, rim, topAcross, rimAcross;
-    float width;
+    float width, exit;
+};
+
+struct CollarPlace {
+    packed_float3 place, skin;
 };
 
 struct SurfacePiece {

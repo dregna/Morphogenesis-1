@@ -24,9 +24,9 @@ struct Rooting: Equatable {
     init() {}
 
     init(of limb: LimbForm, on ancestors: [LimbForm]) {
-        let spacing = limb.spacing, base = limb.positions[1], girth = limb.coarseGirth(at: 0)
+        let spacing = limb.spacing, base = limb.positions[1], girth = limb.roundedGirth(at: 0)
         guard let mother = ancestors.first, girth > 1e-5 else { return }
-        region = 2 * (girth + mother.coarseGirth(at: limb.attachNode))
+        region = 2 * (girth + mother.roundedGirth(at: limb.attachNode))
         // A quarter of its radius at a time.
         let stride = max(1, Int(girth / (4 * spacing)))
 
@@ -49,10 +49,12 @@ struct Rooting: Equatable {
             within = (found.host, found.depth, node)
             node += stride
         }
-        // Without a way out, or without a host that would still have any girth.
-        guard let exit, let (host, depth, before) = within,
+        // Without a way out there is no collar, nor for the last thread of a limb that has decayed.
+        guard let exit, let (host, depth, before) = within, limb.roundedGirth(at: exit) > 0.2 * spacing,
               let near = host.nearest(to: limb.positions[exit + 1], within: .infinity) else { return }
-        let hold = host.coarseGirth(at: near.u), own = Self.spread * limb.coarseGirth(at: exit)
+        // The end from which a host itself grows is hidden in another limb.
+        guard near.u > 0 || host.mother == nil else { return }
+        let hold = host.roundedGirth(at: near.u), own = Self.spread * limb.roundedGirth(at: exit)
         var width = hold * own / (hold * hold + own * own).squareRoot()
         let start = Double(before) + Double(exit - before) * depth / (depth + max(near.distance, 0) + 1e-12)
 
@@ -63,7 +65,7 @@ struct Rooting: Equatable {
         var end: Int?, best = (node: exit, clearance: -Double.infinity)
         node = exit
         while node <= min(furthest, limb.count) {
-            let place = limb.positions[node + 1], girth = limb.coarseGirth(at: node)
+            let place = limb.positions[node + 1], girth = limb.roundedGirth(at: node)
             let late = min(max((Double(node - exit) * spacing - usual) / (longest - usual), 0), 1)
             let modest = width * (1 - 0.8 * late), wanted = girth + Self.rise * modest
             region = max(region, simd_distance(place, base) + 2 * (girth + width))
@@ -93,7 +95,7 @@ struct Rooting: Equatable {
         let center = limb.positions[exit + 1]
         let upper = simd_distance(limb.positions[min(end, limb.count) + 1], center) + 1.1 * girth
         let lower = Double(Self.longestFoot + 1) * 1.1 * girth + 1.1 * width
-        collar = Collar(center: SIMD3<Float>(center), reach: Float(1.05 * max(upper, lower) + Double(stride) * spacing),
+        collar = Collar(center: SIMD3<Float>(center), reach: Float(1.05 * max(upper, lower) + Double(stride) * spacing + 0.15 * hold),
                         girth: Float(girth + width))
     }
 

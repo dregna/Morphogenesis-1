@@ -46,7 +46,7 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    const device SurfacePiece *pieces [[buffer(5)]],
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
-                                   const device packed_float3 *places [[buffer(8)]]) {
+                                   const device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };

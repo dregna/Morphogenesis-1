@@ -14,7 +14,7 @@ public final class SceneBuilder {
     private var tick = 0
     private(set) var forms: [BranchID: LimbForm] = [:]
     /// How far up its line of ancestors a limb may still be inside of one.
-    private static let ancestry = 3
+    private static let ancestry = 5
 
     public init() {}
 
@@ -106,7 +106,7 @@ public final class SceneBuilder {
                 if !unrooted.contains(id) {
                     let base = SIMD3<Float>(child.positions[1]), region = Float(child.rooting.region)
                     if leaves.contains(where: {
-                        simd_distance($0.center, base) < region + $0.reach + $0.girth * LimbForm.coarseExcess + 0.01
+                        simd_distance($0.center, base) < region + $0.reach + $0.girth * LimbForm.excess + 0.01
                     }) { unrooted.insert(id) }
                 }
                 if depth < Self.ancestry { visit(child, depth: depth + 1) }

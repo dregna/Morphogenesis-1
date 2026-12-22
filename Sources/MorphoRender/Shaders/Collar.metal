@@ -80,6 +80,13 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     LimbRoot before = limb.record.rootBefore, now = limb.record.root;
     float exit = mix(before.exit, now.exit, t), end = mix(before.end, now.end, t);
     float seat = mix(before.seat, now.seat, t);
+    // The processor goes by rounded radii. Here the axis is followed back to the very skin.
+    Foot middle = footOf(limbs, host, station(limbs, limb, min(exit, piece.to)).place, seat, 4);
+    for (int i = 0; i < 6; i++) {
+        Station here = station(limbs, limb, min(exit, piece.to));
+        middle = footOf(limbs, host, here.place, middle.u, 1);
+        exit = clamp(exit - dot(here.place - middle.place, middle.normal) / length(here.first), 0.0f, end);
+    }
     // A limb that has only just come out has not yet drawn any of its host's skin up with it.
     float width = mix(before.width, now.width, t) * saturate((piece.to - exit) / max(end - exit, 1e-3f));
 
@@ -93,8 +100,7 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     float3 down = -normalize(alongSkin(high, out, radius));
     float3 topNormal = skinNormal(high, out, radius);
 
-    // Where the axis comes out of the host, and the straight way from there to the ring.
-    Foot middle = footOf(limbs, host, station(limbs, limb, min(exit, piece.to)).place, seat, 4);
+    // The straight way from where the axis comes out of the host to the ring.
     float3 axis = normalize(high.place - middle.place + 1e-6f * middle.normal);
     // Never quite along the host's skin.
     axis = normalize(axis + max(0.3f - dot(axis, middle.normal), 0.0f) * middle.normal);
@@ -134,25 +140,27 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     column.topAcross = cross(topNormal, down);
     column.rimAcross = cross(rim.normal, outward);
     column.width = width;
+    column.exit = exit;
     columns[id.y << grid.level | id.x] = column;
 }
 
 /// The point of a column at `s`, from 0 at the top to 1 at the rim. The limb itself goes on inside
-/// the collar, from `piece.to` down to `piece.from`. Where it is bent it may come out at one side,
+/// the collar. Where it is bent it may come out at one side,
 /// and there the collar is laid over it.
-float3 collarPlace(Limbs limbs, Limb limb, SurfacePiece piece, CollarColumn column, float s) {
+CollarPlace collarPlace(Limbs limbs, Limb limb, SurfacePiece piece, CollarColumn column, float s) {
     float r = 1 - s;
     float3 place = r * r * r * float3(column.top) + 3 * r * r * s * float3(column.topHandle)
         + 3 * r * s * s * float3(column.rimHandle) + s * s * s * float3(column.rim);
-    if (s <= 0 || s >= 1) return place;
-    Foot foot = footOf(limbs, limb, place, mix(piece.to, piece.from, s), 3);
+    if (s <= 0 || s >= 1) return { place, float3(0) };
+    Foot foot = footOf(limbs, limb, place, mix(piece.to, column.exit, s), 3);
     float height = dot(place - foot.place, foot.normal), soft = 2 * column.width * s * r;
     // A smooth maximum of the height and zero.
     float share = saturate((height + soft) / max(2 * soft, 1e-9f));
     // Where the limb's own skin comes through, a hair over it.
     float hair = 2 * limbs.frame.tolerance * length(place) / limbs.frame.focalPixels;
     float raised = (height > soft ? height : share * share * soft) + (1 - share) * hair;
-    return place + (1 - s * s * s * s * s * s) * (raised - height) * foot.normal;
+    float hold = 1 - s * s * s * s * s * s;
+    return { place + hold * (raised - height) * foot.normal, hold * (1 - share) * foot.normal };
 }
 
 /// The places of a collar's vertices in rows from the top, where `s` is 0, to the rim.
@@ -165,7 +173,7 @@ kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
                          const device SurfacePiece *pieces [[buffer(5)]],
                          constant PieceGrid &grid [[buffer(6)]],
                          const device CollarColumn *columns [[buffer(7)]],
-                         device packed_float3 *places [[buffer(8)]]) {
+                         device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[id.z];
     places[((id.z * grid.rows + id.y) << grid.level) + id.x]
@@ -175,7 +183,7 @@ kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
 /// The columns and the places of one collar.
 struct Collar {
     const device CollarColumn *columns;
-    const device packed_float3 *places;
+    const device CollarPlace *places;
 };
 
 /// The vertex in row `row`, counted from the hem up. The top row is not among these.
@@ -191,9 +199,12 @@ SurfacePoint collarPoint(Collar collar, uint row, uint column, PieceGrid grid, c
         return { rim + (0.03f * curve.width + 4 * hair) * outward - (0.003f * curve.width + 3 * hair) * normal, normal, 1 };
     }
     uint last = (1u << grid.level) - 1, place = (grid.rows - row) << grid.level;
-    float3 above = collar.places[place - last - 1 + column], below = collar.places[place + last + 1 + column];
-    float3 before = collar.places[place + ((column + last) & last)], after = collar.places[place + ((column + 1) & last)];
+    float3 above = collar.places[place - last - 1 + column].place, below = collar.places[place + last + 1 + column].place;
+    float3 before = collar.places[place + ((column + last) & last)].place, after = collar.places[place + ((column + 1) & last)].place;
     float3 normal = cross(after - before, above - below);
     float size = length(normal);
-    return { collar.places[place + column], size > 0 ? normal / size : cross(normalize(below - above), float3(curve.topAcross)), 1 };
+    normal = size > 0 ? normal / size : cross(normalize(below - above), float3(curve.topAcross));
+    CollarPlace here = collar.places[place + column];
+    float3 skin = here.skin;
+    return { here.place, normalize(skin + (1 - length(skin)) * normal), 1 };
 }

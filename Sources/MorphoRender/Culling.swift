@@ -73,13 +73,11 @@ struct Culling {
         return min(max(Int((log2(corners) + 0.001).rounded(.up)), Self.levels.lowerBound), Self.levels.upperBound)
     }
 
-    /// Nil if the limb has none at the moment. Younger limbs may rise from the part of a limb that
-    /// is hidden in its collar, so that tube goes on inside, from where the piece says.
+    /// Nil if the limb has none at the moment.
     static func collar(of limb: NodeStore.Limb, frame: FrameUniforms) -> SurfacePiece? {
-        let tip = limb.tip(at: frame), root = limb.root(at: frame), record = limb.record
-        guard record.host != LimbRecord.noLimb, root.width > 0, root.exit < tip else { return nil }
-        return SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.collar,
-                            from: min(max(root.exit - limb.bounds.whole.girth / record.spacing, 0), tip), to: min(root.end, tip))
+        let tip = limb.tip(at: frame), root = limb.root(at: frame)
+        guard limb.record.host != LimbRecord.noLimb, root.width > 0, root.exit < tip else { return nil }
+        return SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.collar, from: 0, to: min(root.end, tip))
     }
 
     private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, profile: RenderProfile) {
@@ -90,27 +88,24 @@ struct Culling {
         let showsCollar = collar != nil && frustum.shows(limb.collar.center, limb.collar.reach)
         guard showsCollar || frustum.shows(whole.center, whole.reach + 1.2 * whole.girth) else { return }
 
-        var start: Float = 0
-        if let collar {
+        if let collar, showsCollar {
             let pixels = limb.collar.girth * magnification(limb.collar.center, limb.collar.reach, frustum, frame)
             // Finer ones are not worth their vertices: the limb goes on straight into its host.
             if pixels > Self.finestCollar {
-                start = collar.from
-                if showsCollar {
-                    let level = max(level(pixels, frame), Self.collarLevels.lowerBound)
-                    pieces[Self.levels.count + level - Self.collarLevels.lowerBound].append(collar)
-                }
+                let level = max(level(pixels, frame), Self.collarLevels.lowerBound)
+                pieces[Self.levels.count + level - Self.collarLevels.lowerBound].append(collar)
             }
         }
 
-        // The tube, from the coarsest stretches down.
+        // The tube, from the coarsest stretches down. It goes on inside the collar, since younger limbs
+        // may rise from there too.
         func add(_ level: Int, _ kind: UInt32, _ from: Float, _ to: Float) {
             pieces[level - Self.levels.lowerBound].append(
                 SurfacePiece(limb: index, kind: kind, from: from, to: to))
         }
         /// Returns false if the stretch has to be halved.
         func cover(_ stretch: Stretch, from: Float, to: Float, isLeaf: Bool) -> Bool {
-            let from = max(from, start), to = min(to, tip)
+            let to = min(to, tip)
             guard from < to, frustum.shows(stretch.center, stretch.reach + 1.2 * stretch.girth) else { return true }
             let scale = magnification(stretch.center, stretch.reach + stretch.girth, frustum, frame)
             let pixels = stretch.girth * scale

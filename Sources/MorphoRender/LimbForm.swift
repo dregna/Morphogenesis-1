@@ -18,11 +18,10 @@ final class LimbForm {
     private(set) var origins: [SIMD4<Float>] = []
     private(set) var girths: [NodeGirth] = []
     private(set) var bounds: LimbBounds
-    /// For every leaf of `bounds` its girth, rounded up to a step of about 4%. What limbs share
-    /// with each other is worked out from these, so that it need not be done anew at every
-    /// slight change, and yet depends on nothing but the present state.
-    private(set) var coarseGirths: [Float] = []
-    var largestGirth: Float { coarseGirths.max() ?? 0 }
+    /// The radius at every node, rounded to a step of about 2%. How limbs rise from each other is
+    /// worked out from these, so that it need not be done anew at every slight change, and yet
+    /// depends on nothing but the present state.
+    private(set) var roundedGirths: [Float] = []
     /// Nodes laid down.
     private(set) var count = 0
     private(set) var length = 0.0
@@ -40,9 +39,9 @@ final class LimbForm {
     private(set) var hasNewGirths = false
     private(set) var changedLeaves: [Int] = []
 
-    /// Steps of `coarseGirths` per doubling.
-    private static let coarseSteps: Float = 16
-    static let coarseExcess: Float = 1.0443
+    /// Steps of `roundedGirths` per doubling, and by how much at most they exceed the radii.
+    private static let steps: Float = 32
+    static let excess: Float = 1.011
     /// Over this many ticks at least a limb takes on new radii, and a new collar, which change in steps.
     private static let ease = 16
 
@@ -70,17 +69,17 @@ final class LimbForm {
         bounds = LimbBounds(positions: positions, girths: girths.map { max($0.before, $0.now) }, spacing: spacing)
 
         // By the radii that hold in the end, or this would depend on when updates were made.
-        let leaves = (count + LimbBounds.leafCells - 1) / LimbBounds.leafCells
-        for leaf in 0..<leaves {
-            let first = leaf * LimbBounds.leafCells + 1
-            let girth = girths[first...min(first + LimbBounds.leafCells, count + 1)].reduce(0) { max($0, $1.now) }
-            let coarse = girth > 1e-7 ? exp2((log2(girth) * Self.coarseSteps).rounded(.up) / Self.coarseSteps) : 0
-            let isNew = leaf >= coarseGirths.count
-            if isNew { coarseGirths.append(coarse) }
-            if isNew || coarse != coarseGirths[leaf] || count != known && first + LimbBounds.leafCells > known {
-                coarseGirths[leaf] = coarse
-                changedLeaves.append(leaf)
+        for node in 0...count {
+            let girth = girths[node + 1].now
+            let rounded = girth > 1e-7 ? exp2((log2(girth) * Self.steps).rounded() / Self.steps) : 0
+            let leaf = min(node, count - 1) / LimbBounds.leafCells
+            if node >= roundedGirths.count {
+                roundedGirths.append(rounded)
+            } else if roundedGirths[node] == rounded, node < known {
+                continue
             }
+            roundedGirths[node] = rounded
+            if changedLeaves.last != leaf { changedLeaves.append(leaf) }
         }
     }
 
@@ -193,25 +192,22 @@ final class LimbForm {
         return true
     }
 
-    /// By the coarse girths, which are what others see of the limb.
-    func coarseGirth(at node: Int) -> Double {
-        Double(coarseGirths[min(max(node, 0) / LimbBounds.leafCells, coarseGirths.count - 1)])
-    }
+    func roundedGirth(at node: Int) -> Double { Double(roundedGirths[min(max(node, 0), count)]) }
 
-    /// The nearest place of the limb to `point`, by its coarse girths, and the distance from its
+    /// The nearest place of the limb to `point`, by its rounded girths, and the distance from its
     /// surface there; nil if that is more than `limit`. `u` is a node.
     func nearest(to point: SIMD3<Double>, within limit: Double) -> (u: Int, distance: Double)? {
         let target = SIMD3<Float>(point)
         var best: (u: Int, distance: Double)?
         func least(_ stretch: Stretch) -> Double {
-            Double(simd_distance(stretch.center, target) - stretch.reach - stretch.girth * Self.coarseExcess) - 1e-4
+            Double(simd_distance(stretch.center, target) - stretch.reach - stretch.girth * Self.excess) - 1e-4
         }
         func visit(_ level: Int, _ index: Int) {
             guard least(bounds[level, index]) <= best?.distance ?? limit else { return }
             if level == 0 {
-                let first = index * LimbBounds.leafCells, girth = Double(coarseGirths[index])
+                let first = index * LimbBounds.leafCells
                 for node in first...min(first + LimbBounds.leafCells, count) {
-                    let distance = simd_distance(positions[node + 1], point) - girth
+                    let distance = simd_distance(positions[node + 1], point) - Double(roundedGirths[node])
                     if distance <= limit, distance < best?.distance ?? .infinity { best = (node, distance) }
                 }
                 return

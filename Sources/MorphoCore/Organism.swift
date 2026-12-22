@@ -165,9 +165,10 @@ public final class Organism {
     private func nearestSurface(to point: SIMD3<Double>, searching reach: Double)
         -> (distance: Double, branch: BranchID)? {
         // A ball stands for the tissue up to the next one, which is no thicker. Its radius
-        // may lag behind by the growth since the branch's last turn, which widens tissue
-        // by well under this share of the length grown.
-        let lag = 0.15 * config.growthVelocity * config.timeStep * Double(config.structureInterval)
+        // may lag behind by the growth since the branch's last turn, in which tissue widens
+        // by less than the length grown.
+        let fastest = config.growthVelocity * Trait.growthVelocity.range.upperBound
+        let lag = fastest * config.timeStep * Double(config.structureInterval)
         let gap = config.latticeSpacing * Double(Branch.tissueStride)
         var near: [SpatialHash.Entry] = []
         tissue.collect(around: point, reach: reach + gap + lag, into: &near)
@@ -179,7 +180,7 @@ public final class Organism {
         var candidates: [(bound: Double, branch: Branch, node: Int)] = []
         for entry in near where clearance(entry) - gap - lag <= atMost {
             let branch = self.branch(id: entry.branch)!
-            let bound = clearance(entry) - gap * branch.scale - lag
+            let bound = clearance(entry) - (gap + lag) * branch.scale
             if bound <= atMost { candidates.append((bound, branch, entry.node)) }
         }
         candidates.sort { ($0.bound, $0.branch.id, $0.node) < ($1.bound, $1.branch.id, $1.node) }

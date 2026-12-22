@@ -9,12 +9,18 @@ import simd
 /// `own` widens behind the tip in step with the branch's growth and with its age. The
 /// radius falls continuously and monotonically from base to tip, and at any point it
 /// never decreases with time.
+///
+/// Every load also fades out toward the tip, over a few times the radius that it calls
+/// for. A limb that stops growing right where it bore a child thus ends in a fine tip,
+/// however stout the child becomes.
 struct Taper: Equatable {
     /// What a child asks its parent to carry.
     struct Support: Equatable {
         let attachS: Double
         /// In units of radius^n.
-        var area: Double
+        var area = 0.0
+        /// Distance behind the tip from which the load is carried in full.
+        var fade = 0.0
     }
 
     private let scale: Double
@@ -31,6 +37,8 @@ struct Taper: Equatable {
 
     /// Length behind the tip, at scale 1, at which the taper exponent does not matter.
     private static let referenceLength = 21.0
+    /// Length of a load's fade, in units of the radius that the load alone calls for.
+    private static let fadeRatio = 3.0
     /// Relative change of radius that is worth reporting.
     static let meaningfulChange = 0.01
 
@@ -55,23 +63,31 @@ struct Taper: Equatable {
     }
 
     private func supportedArea(at s: Double) -> Double {
+        let behindTip = length - s
+        guard behindTip > 0 else { return 0 }
         var total = 0.0
         for support in supports.reversed() {
-            if s <= support.attachS {
-                total += support.area
-                continue
-            }
+            var area = support.area
             // Beyond the attachment the load is taken over smoothly by what lies there.
-            let end = min(support.attachS * 1.3, length)
-            guard s < end else { break }
-            let x = (end - s) / (end - support.attachS)
-            total += support.area * x * x * (3 - 2 * x)
+            if s > support.attachS {
+                let x = (support.attachS * 1.3 - s) / (support.attachS * 0.3)
+                guard x > 0 else { break }
+                area *= x * x * (3 - 2 * x)
+            }
+            // As a radius this is R·x(2 − x) with x = distance / 3R. It rises with R as
+            // well as with the distance, so neither growth nor a new load thins the limb,
+            // and its slope is at most 2/3 for any load.
+            if behindTip < support.fade {
+                let x = behindTip / support.fade
+                area *= pow(x * (2 - x), pipeExponent)
+            }
+            total += area
         }
         return total
     }
 
     mutating func addSupport(attachS: Double) {
-        supports.append(Support(attachS: attachS, area: 0))
+        supports.append(Support(attachS: attachS))
     }
 
     /// Takes on new loads and age, which count only where they exceed the present ones.
@@ -88,7 +104,10 @@ struct Taper: Equatable {
         }
         guard changes else { return false }
         consolidation = max(consolidation, newConsolidation)
-        for (index, area) in areas.enumerated() { supports[index].area = max(supports[index].area, area) }
+        for (index, area) in areas.enumerated() where area > supports[index].area {
+            supports[index].area = area
+            supports[index].fade = Self.fadeRatio * pow(area, 1 / pipeExponent)
+        }
         return true
     }
 

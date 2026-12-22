@@ -63,6 +63,67 @@ import simd
         for (parent, child) in zip(medians, medians.dropFirst()) { #expect(parent > 1.5 * child) }
     }
 
+    /// The steepest loss of radius per unit length, looking ever closer toward the tip.
+    private func steepestTaper(_ branch: Branch) -> Double {
+        let distances = (0...600).map { branch.length * pow(0.98, Double($0)) } + [0]
+        return zip(distances, distances.dropFirst()).map { far, near in
+            (branch.taper.radius(at: branch.length - far) - branch.taper.radius(at: branch.length - near))
+                / max(far - near, 1e-12)
+        }.max()!
+    }
+
+    // A milestone is at length 21, which the trunk reaches in step 1050.
+    @Test(arguments: [0.0, 0.02, 0.1, 0.5])
+    func aLimbStoppedNearAMilestoneStillEndsInAFineTip(beyond: Double) {
+        let organism = grown(ticks: 1050 + Int((beyond / 0.02).rounded()))
+        let root = organism.root
+        #expect(root.children.count == 4)
+        #expect(abs(root.length - 21 - beyond) < 1e-9)
+        organism.setVelocity(0, of: root)
+        organism.advance(ticks: 1500)
+
+        #expect(abs(root.taper.radius(at: root.length) - SimConfig.standard.growthRadius) < 1e-9)
+        let steepest = steepestTaper(root)
+        #expect(steepest < 1, "steepest taper \(steepest)")
+        // The child is carried by tissue of substance, not by a thread.
+        let child = organism.branch(id: root.children[3])!
+        #expect(child.radius > 0.5)
+        #expect(root.taper.radius(at: child.attachS - child.radius) > child.radius / 2)
+
+        // Growing on, it loses thickness nowhere, however close to the old tip.
+        organism.setVelocity(0.2, of: root)
+        let stations = (0...300).map { root.length * (1 - pow(0.97, Double($0))) } + [root.length]
+        var before = stations.map { root.taper.radius(at: $0) }
+        for _ in 0..<600 {
+            organism.step()
+            let after = stations.map { root.taper.radius(at: $0) }
+            #expect(zip(before, after).allSatisfy { $1 >= $0 * (1 - 1e-12) })
+            before = after
+        }
+        #expect(steepestTaper(root) < 1)
+    }
+
+    // At every scale, and with several loads near the tip.
+    @Test func limbsStoppedAtAnyMilestoneTaperGently() {
+        let organism = grown(ticks: 600)
+        var stopped: [Branch] = []
+        for _ in 0..<2000 {
+            organism.step()
+            for branch in organism.branches where branch.velocity > 0 && branch.id % 3 == 0 {
+                if branch.children.count >= 1 + branch.id % 4 {
+                    organism.setVelocity(0, of: branch)
+                    stopped.append(branch)
+                }
+            }
+        }
+        #expect(stopped.count > 20)
+        for branch in stopped {
+            let steepest = steepestTaper(branch)
+            #expect(steepest < 1, "branch \(branch.id): \(steepest)")
+            #expect(abs(branch.taper.radius(at: branch.length) - branch.taper.tipRadius) < 1e-9)
+        }
+    }
+
     @Test func ageAndEnergyFlowThickenALimbAtRest() {
         func radius(flow: Double) -> (before: Double, after: Double) {
             var config = SimConfig.standard

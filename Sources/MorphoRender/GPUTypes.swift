@@ -89,15 +89,8 @@ struct CollarColumn {
     var rimHandle: PackedVector, rim: PackedVector
     /// Along the surface and across the curve, at its two ends.
     var topAcross: PackedVector, rimAcross: PackedVector
-    /// As in `LimbRoot`, at the moment, and by the exact radii.
-    var width: Float, exit: Float
-}
-
-/// A vertex of a collar.
-struct CollarPlace {
-    var place: PackedVector
-    /// The normal of the limb's own skin, as long as its part in that of the vertex: 1 where the collar lies on the limb.
-    var skin: PackedVector
+    /// As in `LimbRoot`, at the moment.
+    var width: Float
 }
 
 struct PackedVector {

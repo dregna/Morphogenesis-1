@@ -32,9 +32,8 @@ struct GPUTypesTests {
             ]),
             Layout(CollarColumn.self, [
                 ("top", \.top), ("topHandle", \.topHandle), ("rimHandle", \.rimHandle), ("rim", \.rim),
-                ("topAcross", \.topAcross), ("rimAcross", \.rimAcross), ("width", \.width), ("exit", \.exit),
+                ("topAcross", \.topAcross), ("rimAcross", \.rimAcross), ("width", \.width),
             ]),
-            Layout(CollarPlace.self, [("place", \.place), ("skin", \.skin)]),
             Layout(SurfacePiece.self, [("limb", \.limb), ("kind", \.kind), ("from", \.from), ("to", \.to)]),
             Layout(PieceGrid.self, [("level", \.level), ("rows", \.rows)]),
             Layout(FrameUniforms.self, [

@@ -12,6 +12,8 @@ enum StillPose {
     case branch(Int)
     /// The n-th stoutest of all fine curled tips.
     case micro(Int)
+    /// The limb whose end reaches n-th furthest out into empty space, with the body cut off by the frame.
+    case reach(Int)
     /// The base of the n-th stoutest limb.
     case junction(Int)
     /// The base of the limb with this ID.
@@ -20,9 +22,9 @@ enum StillPose {
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
     /// Diameter of the lens as a share of the distance in focus. The same share gives the same blur at every scale.
-    private static let lens = 0.03
+    private static let lens = 0.016
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -40,6 +42,7 @@ enum StillPose {
         case "limb": self = .limb(n)
         case "branch": self = .branch(n)
         case "micro": self = .micro(n)
+        case "reach": self = .reach(n)
         case "junction": self = .junction(n)
         case "base": self = .base(n)
         default: return nil
@@ -60,6 +63,12 @@ enum StillPose {
             let limb = Self.pick(n, organism.branches.filter { $0.scale < 0.3 && $0.isLiving && $0.state == .dormant }, organism) { $0.radius }
             let end = Self.samples(of: limb, from: 0.8)
             return Self.clearView(of: end, size: 1.3, in: organism, aspect: aspect)
+        case .reach(let n):
+            let places = organism.branches.map { $0.sample(at: 0).position }, center = places.reduce(.zero, +) / Double(places.count)
+            let limb = Self.pick(n, organism.branches.filter { $0.generation >= 1 && $0.length > 6 * $0.radius && $0.radius > 0.1 }, organism) {
+                simd_distance($0.sample(at: $0.length).position, center) * $0.radius.squareRoot()
+            }
+            return Self.clearView(of: Self.samples(of: limb, from: 0.35), size: 0.95, in: organism, aspect: aspect)
         case .junction(let n):
             let limb = Self.pick(n, organism.branches.filter { $0.parent != nil && $0.length > 3 * $0.radius }, organism) { $0.radius }
             return Self.base(of: limb, in: organism, aspect: aspect)

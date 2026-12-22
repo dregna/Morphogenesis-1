@@ -35,6 +35,8 @@ struct Weave {
     float height;
     /// By how much it rises around the limb.
     float slope;
+    /// How much of the light from around is left at the edges of a strand, where the next one is near.
+    float round;
     /// How much of the inside is seen between the strands, and how deep within a pore the place is.
     float inside, deep;
     /// A strand's own shade, from -1 to 1.
@@ -75,10 +77,11 @@ struct Sway {
 Sway layerSway(float angle, float along, float width, float strands, uint layer, uint seed, constant LookUniforms &look) {
     float4 a = fractions(seed) * 2 * M_PI_F, b = fractions(scatter(seed, 77)) - 0.5f;
     float v = 2 * M_PI_F * along / (width * look.swayLength);
-    float4 waves = sin(float4(angle, -angle, 2 * angle, -2 * angle) + v * (float4(0.62f, 1.0f, 1.37f, 2.3f) + 0.2f * b) + a);
-    // The layers sway against each other, and each a little on its own. Never so far that it would fold.
-    float reach = min(look.swayStrands / strands, 0.09f);
-    float swing = dot(waves, layer == 0 ? float4(0.9f, 0.8f, 0.35f, 0.15f) : float4(-0.8f, -0.9f, 0.15f, 0.35f)) * reach;
+    // All around the limb together, first one way and then the other, and the layers against each other.
+    float3 waves = sin(float3(v, 1.73f * v, 2.9f * v) + a.xyz);
+    float swing = dot(waves, layer == 0 ? float3(1.0f, 0.55f, 0.2f) : float3(-0.9f, -0.6f, 0.25f)) * min(look.swayStrands / strands, 0.12f);
+    // A little differently on each side. Not much, or strands would be drawn out into ribbons.
+    swing += 0.012f * dot(sin(float2(angle, -angle) + v * (float2(0.8f, 1.3f) + 0.2f * b.xy) + a.yw), float2(1, 0.8f));
 
     const float3 lobes = float3(5, -8, 13);
     float3 phase = lobes * angle + v * (float3(1.3f, 0.9f, 1.9f) + 0.3f * b.xyz) + (layer == 0 ? 7 : 9) * a.yzw;
@@ -89,13 +92,14 @@ Sway layerSway(float angle, float along, float width, float strands, uint layer,
 /// Collects what lies above one place. The higher tissue hides the lower, softly over a pixel.
 struct Heap {
     float sharpness;
-    float total, height, slope, tone, inside;
+    float total, height, slope, round, tone, inside;
 
-    void add(float level, float rise, float shade, float within) {
+    void add(float level, float rise, float edge, float shade, float within) {
         float weight = exp2(sharpness * level);
         total += weight;
         height += weight * level;
         slope += weight * rise;
+        round += weight * edge;
         tone += weight * shade;
         inside += weight * within;
     }
@@ -116,12 +120,12 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
         float2 wind = sin(v / (19 + 17 * float2(parent.x, child.x)) + 40 * float2(parent.y, child.y));
         float2 dive = sin(v / (10 + 9 * float2(parent.z, child.z)) + 40 * float2(parent.w, child.w));
         float2 girth = float2(parent.w, child.y);
-        girth = stout * (0.55f + 0.85f * girth * girth);
+        girth = stout * (0.55f + 0.6f * girth * girth);
         float middle = mix(j - float(own & 1) + 1 + 0.9f * wind.x, j + 0.5f + 0.45f * wind.y, t);
         float wide = mix(girth.x, 0.5f * girth.y, t);
-        float d = (x - middle) / wide, bulge = sqrt(max(1 - d * d, 0.0f)), beyond = max(abs(d) - 1, 0.0f);
+        float d = (x - middle) / wide, bulge = max(1 - d * d, 0.0f), beyond = max(abs(d) - 1, 0.0f);
         float height = 0.95f * wide * unit * bulge + 0.2f * mix(dive.x, dive.y, t) - sunk - 2 * beyond;
-        heap.add(height, beyond > 0 ? 0 : -0.95f * d / max(bulge, 0.3f), 2 * mix(parent.z, child.z, t) - 1, 0);
+        heap.add(height, beyond > 0 ? 0 : -1.7f * d, bulge, 2 * mix(parent.z, child.z, t) - 1, 0);
     }
 }
 
@@ -132,10 +136,12 @@ struct Pores {
     /// 0 at the rim of a pore, 1 in its middle, and less than 0 outside.
     float open;
     float ember;
+    /// How much closer the strands lie here than elsewhere.
+    float press;
 };
 
 Pores poresAt(float turn, float along, float length, float count, float aperture, uint seed, constant LookUniforms &look) {
-    Pores result = { 0, -1, 0 };
+    Pores result = { 0, -1, 0, 1 };
     float q = along / length, base = floor(q - 0.5f), p = turn * count;
     // The rows overlap, each offset by half a pore from the last. Even ones come first.
     bool isEven = (int(base) & 1) == 0;
@@ -148,7 +154,7 @@ Pores poresAt(float turn, float along, float length, float count, float aperture
         float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
         if (abs(x) >= 1) continue;
         // Few are wide, many are narrow slits.
-        float wide = aperture * (0.06f + 0.34f * (isEmber ? 1.0f : h.w * h.w));
+        float wide = aperture * (0.10f + 0.31f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
         wide *= mix(1 - x * x, sqrt(1 - x * x), saturate(1.4f * aperture - 0.3f));
         float y = place - column - 0.5f - aside, side = y < 0 ? -1 : 1, d = abs(y);
         float edge = 0.5f - side * aside;
@@ -161,6 +167,7 @@ Pores poresAt(float turn, float along, float length, float count, float aperture
             result.shift -= y;
         } else {
             result.open = max(result.open, (wide - d) / edge);
+            result.press *= edge / (edge - wide);
             result.shift += side * ((d - wide) * edge / (edge - wide) - d);
         }
     }
@@ -178,10 +185,9 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
     float footprint = max(reach.around * shown / (2 * M_PI_F), 0.25f * reach.along / mix(level.width.x, level.width.y, level.split));
     float porePrint = max(reach.around * look.poreCount / (2 * M_PI_F), reach.along / poreLengths.x);
     Weave result;
-    result.relief = 1 - smoothstep(0.35f, 0.9f, footprint);
     float poreRelief = 1 - smoothstep(0.2f, 0.6f, porePrint);
 
-    float open = -1, shift = 0;
+    float open = -1, shift = 0, press = 1;
     result.ember = 0;
     if (aperture > 0.02f && poreRelief > 0) {
         for (int i = 0; i < 2; i++) {
@@ -190,6 +196,7 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             Pores pores = poresAt(turn + shift / look.poreCount, place.along, poreLengths[i], look.poreCount, aperture * share,
                                   seed ^ uint(i == 0 ? level.strands : strands), look);
             shift += pores.shift;
+            press *= pores.press;
             open = max(open, pores.open);
             result.ember = max(result.ember, share * pores.ember);
         }
@@ -198,9 +205,11 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
     result.deep = smoothstep(0.0f, 0.6f, open) * poreRelief;
     result.ember *= poreRelief;
 
+    footprint *= press;
+    result.relief = 1 - smoothstep(0.25f, 0.7f, footprint);
     float width = 2 * M_PI_F * place.radius / shown;
     if (result.relief > 0) {
-        Heap heap = { clamp(3 / max(footprint, 0.05f), 5.0f, 24.0f), 0, 0, 0, 0, 0 };
+        Heap heap = { clamp(0.8f / max(footprint, 0.05f), 2.5f, 20.0f), 0, 0, 0, 0, 0, 0 };
         for (uint layer = 0; layer < 2; layer++) {
             uint own = scatter(seed, layer + 1);
             float depth = float(layer) * 0.5f + hollow * (layer == 0 ? 4.0f : 1.1f);
@@ -218,15 +227,16 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             float pushed = shift / look.poreCount * (layer == 0 ? 1.0f : 1 - 0.8f * hollow);
             float x = (turn + pushed + sway.turn) * strands - lean.x * depth * strands / shown;
             // Where strands gather they press each other up.
-            addStrands(heap, x, along, level, depth - 0.5f * sway.gathered, layer == 0 ? 0.72f : 0.85f, own);
+            addStrands(heap, x, along, level, depth - 0.5f * sway.gathered, layer == 0 ? 0.62f : 0.54f, own);
         }
-        heap.add(mix(-0.7f, -2.6f, hollow), 0, 0, 1);
+        heap.add(mix(-0.7f, -2.6f, hollow), 0, 0.5f, 0, 1);
         result.height = heap.height / heap.total;
         result.slope = heap.slope / heap.total;
+        result.round = heap.round / heap.total;
         result.tone = heap.tone / heap.total;
         result.inside = heap.inside / heap.total;
     } else {
-        result.height = result.slope = result.tone = result.inside = 0;
+        result.height = result.slope = result.round = result.tone = result.inside = 0;
     }
 
     // Too far off for single strands: what these are on average, and bundles of them as streaks that
@@ -237,12 +247,13 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         for (int i = 0; i < 2; i++) {
             float size = exp2(lower + float(i));
             uint lanes = uint(max(rint(strands / size), 4.0f));
-            float v = place.along / (level.width.y * size * 12);
+            float v = place.along / (level.width.y * size * 8);
             streak += (i == 0 ? 1 - t : t) * (2 * valueNoise(float2((turn + sway.turn) * float(lanes), v), lanes, seed + uint(lower) + uint(i)) - 1);
         }
         float far = 1 - result.relief;
-        result.height = mix(mix(0.25f + 0.45f * streak + 0.3f * sway.gathered, -1.4f, hollow), result.height, result.relief);
+        result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -1.0f, hollow), result.height, result.relief);
         result.inside = mix(mix(0.1f, 0.8f, hollow), result.inside, result.relief);
+        result.round = mix(0.6f, result.round, result.relief);
         result.tone += far * streak;
     }
     return result;

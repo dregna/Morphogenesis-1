@@ -32,16 +32,19 @@ fragment float4 lensPrepareFragment(ScreenVertex in [[stage_in]], constant Frame
                                     texture2d<float> picture [[texture(0)]], depth2d<float> depth [[texture(1)]]) {
     uint2 corner = 2 * uint2(in.position.xy), last = uint2(picture.get_width(), picture.get_height()) - 1;
     float4 sum = 0;
-    float nearest = 0, total = 0;
+    float nearest = 0, total = 0, clear = 1;
     for (uint i = 0; i < 4; i++) {
         uint2 pixel = min(corner + uint2(i & 1, i >> 1), last);
-        float3 color = picture.read(pixel).rgb;
+        float4 found = picture.read(pixel);
+        float3 color = found.rgb;
+        clear = min(clear, found.a);
         float weight = 1 / (1 + max3(color.r, color.g, color.b));
         sum += weight * float4(color, 0);
         total += weight;
         nearest = max(nearest, depth.read(pixel));
     }
-    return float4(sum.rgb / total, blurOf(nearest, frame, lens.widest));
+    // Loose hairs are as sharp as the limb they stand on, whatever is behind them.
+    return float4(sum.rgb / total, saturate(clear) * blurOf(nearest, frame, lens.widest));
 }
 
 /// Gathers the disks of all points around that reach here. The fourth channel says how much of the
@@ -114,16 +117,55 @@ float3 film(float3 color) {
     return saturate(out * color);
 }
 
+/// One pixel of the picture. Strands are often only two pixels wide, and seen once in each. Where
+/// there is a line, this blends along it, which takes off the steps but leaves it as fine as it was.
+float4 smoothed(uint2 pixel, float2 spot, texture2d<float> picture) {
+    uint2 last = uint2(picture.get_width(), picture.get_height()) - 1;
+    float bright[9];
+    for (int i = 0; i < 9; i++) {
+        uint2 there = uint2(clamp(int2(pixel) + int2(i % 3 - 1, i / 3 - 1), int2(0), int2(last)));
+        float value = dot(picture.read(there).rgb, float3(0.3f, 0.6f, 0.1f));
+        bright[i] = value / (0.3f + value);
+    }
+    float4 middle = picture.read(pixel);
+    // The mean product of the slopes finds the way of a line also on its crest, where the slope is nothing.
+    float xx = 0, yy = 0, xy = 0;
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            int k = 3 * j + i;
+            float x = 0.5f * (bright[k + 1] + bright[k + 4] - bright[k] - bright[k + 3]);
+            float y = 0.5f * (bright[k + 3] + bright[k + 4] - bright[k] - bright[k + 1]);
+            xx += x * x;
+            yy += y * y;
+            xy += x * y;
+        }
+    }
+    float gap = length(float2(xx - yy, 2 * xy)), lined = gap / (xx + yy + 4e-4f);
+    // Where nothing says which way it runs, a little on all sides does it.
+    float2 one = 0.5f / float2(last + 1);
+    float4 around = 0.25f * (picture.sample(smoothly, spot + one) + picture.sample(smoothly, spot - one)
+                             + picture.sample(smoothly, spot + float2(one.x, -one.y)) + picture.sample(smoothly, spot + float2(-one.x, one.y)));
+    float turn = 0.5f * atan2(2 * xy, xx - yy);
+    float2 way = float2(-sin(turn), cos(turn)) / float2(last + 1);
+    float4 near = picture.sample(smoothly, spot + 0.75f * way) + picture.sample(smoothly, spot - 0.75f * way);
+    float4 far = picture.sample(smoothly, spot + 1.9f * way) + picture.sample(smoothly, spot - 1.9f * way);
+    return mix(around, 0.2f * middle + 0.25f * near + 0.15f * far, min(1.3f * lined, 1.0f));
+}
+
 /// The target is an sRGB format and encodes by itself.
 fragment float4 screenFragment(ScreenVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LensUniforms &lens [[buffer(1)]],
                                constant LookUniforms &look [[buffer(2)]], texture2d<float> picture [[texture(0)]],
                                depth2d<float> depth [[texture(1)]], texture2d<float> soft [[texture(2)]], texture2d<float> glow [[texture(3)]]) {
     uint2 pixel = uint2(in.position.xy);
-    float3 color = picture.read(pixel).rgb;
+    float4 sharp = smoothed(pixel, in.spot, picture);
+    float3 color = sharp.rgb;
     if (hasLens) {
-        float4 blurred = soft.sample(smoothly, in.spot);
+        // A little more smoothing takes the last grain out of it.
+        float2 step = 0.75f / float2(soft.get_width(), soft.get_height());
+        float4 blurred = 0.25f * (soft.sample(smoothly, in.spot + step * float2(1, 0.4f)) + soft.sample(smoothly, in.spot + step * float2(-0.4f, 1))
+                                  + soft.sample(smoothly, in.spot - step * float2(1, 0.4f)) + soft.sample(smoothly, in.spot - step * float2(-0.4f, 1)));
         float own = smoothstep(1.0f, 2.5f, abs(blurOf(depth.read(pixel), frame, lens.widest)));
-        color = mix(color, blurred.rgb, max(own, blurred.a));
+        color = mix(color, blurred.rgb, saturate(sharp.a) * max(own, blurred.a));
     }
     color *= look.exposure;
     if (hasBloom) color += look.bloom * glow.sample(smoothly, in.spot).rgb;

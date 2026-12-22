@@ -150,8 +150,8 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
                                 constant ShadowUniforms &shadows [[buffer(3)]],
                                 depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
                                 texture2d<float> occlusion [[texture(2)]]) {
-    float3 smooth = normalize(in.normal), view = -normalize(in.place);
-    float3 forth = normalize(in.forth - dot(in.forth, smooth) * smooth), across = cross(forth, smooth);
+    float3 view = -normalize(in.place), smooth = unit(in.normal, view);
+    float3 forth = unit(in.forth - dot(in.forth, smooth) * smooth, unit(cross(smooth, frame.up.xyz), frame.right.xyz)), across = cross(forth, smooth);
     SkinPlace skin = { in.skin.xy, in.skin.z, in.skin.w };
     SkinPlace hostSkin = { in.hostSkin.xy, in.hostSkin.z, in.hostSkin.w };
     SkinReach reach = skinReach(skin), hostReach = skinReach(hostSkin);
@@ -163,7 +163,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     Weave own, other;
     if (in.hostShare < 1) {
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, look), limb.seed, look);
-        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, in.age, frame, look);
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, frame, look);
         rise = own.slope * across;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -174,7 +174,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       poreAperture(host, hostSkin.radius, in.hostAge, look), host.seed, look);
-        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, in.hostAge, frame, look);
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, frame, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
@@ -194,7 +194,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     if (hasShadows) key = keyLight(in.place, smooth, pixel, frame, shadows, fineShadow, wideShadow, shadowTaps);
     float ambient = hasOcclusion ? occlusionAt(pixel, dot(in.place, frame.forward.xyz), occlusion) : 1;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
-    return float4(throughAir(color, in.place, frame, look), 1);
+    return float4(sound(throughAir(color, in.place, frame, look)), 1);
 }
 
 /// The background, behind all limbs.

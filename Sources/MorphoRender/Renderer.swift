@@ -102,11 +102,12 @@ public final class Renderer {
     /// For limbs finer than a pixel, which cover only some of its samples.
     private let fineDepthPipeline: MTLRenderPipelineState
     private let airPipeline: MTLRenderPipelineState
+    private let hairPipeline: MTLRenderPipelineState
     private var surfacePipelines: [SurfaceParts: MTLRenderPipelineState] = [:]
     private let columnPipeline: MTLComputePipelineState
     private let placePipeline: MTLComputePipelineState
-    /// The first finds what is in front, the second draws just that, and the third all that is empty.
-    private let depthStates: (find: MTLDepthStencilState, same: MTLDepthStencilState)
+    /// The first finds what is in front, the second draws just that and what is empty, and the third all that lies before it.
+    private let depthStates: (find: MTLDepthStencilState, same: MTLDepthStencilState, before: MTLDepthStencilState)
     private var targets: Targets?
     private lazy var timer = PassTimer(device: device)
 
@@ -146,8 +147,10 @@ public final class Renderer {
         depthPipeline = try Self.limbPipeline(device, library, nil)
         fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"))
         airPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "airFragment"), vertex: "airVertex", hasColor: true)
+        hairPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "hairFragment"), vertex: "hairVertex", hasColor: true, blends: true)
         // The far end is at 0, where floats are finest.
-        depthStates = (Self.depthState(device, .greater, writes: true), Self.depthState(device, .equal, writes: false))
+        depthStates = (Self.depthState(device, .greater, writes: true), Self.depthState(device, .equal, writes: false),
+                       Self.depthState(device, .greater, writes: false))
     }
 
     static func depthState(_ device: MTLDevice, _ comparison: MTLCompareFunction, writes: Bool) -> MTLDepthStencilState {
@@ -158,12 +161,19 @@ public final class Renderer {
     }
 
     private static func limbPipeline(_ device: MTLDevice, _ library: MTLLibrary, _ fragment: MTLFunction?, vertex: String = "surfaceVertex",
-                                     hasColor: Bool = false) throws -> MTLRenderPipelineState {
+                                     hasColor: Bool = false, blends: Bool = false) throws -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = fragment?.name ?? vertex
         descriptor.vertexFunction = library.makeFunction(name: vertex)
         descriptor.fragmentFunction = fragment
         if hasColor { descriptor.colorAttachments[0].pixelFormat = colorFormat }
+        if blends {
+            // The colour comes multiplied with its share. The fourth channel keeps what is left of what is behind.
+            descriptor.colorAttachments[0].isBlendingEnabled = true
+            descriptor.colorAttachments[0].sourceAlphaBlendFactor = .zero
+            descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        }
         descriptor.depthAttachmentPixelFormat = depthFormat
         descriptor.rasterSampleCount = samples
         return try device.makeRenderPipelineState(descriptor: descriptor)
@@ -429,8 +439,22 @@ public final class Renderer {
         encoder.setVertexBytes(&window, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         timer?.stop(encoder)
+
+        // They let through what is behind them, so they come last.
+        if profile.hasHairs {
+            timer?.start("hairs", encoder)
+            encoder.setDepthStencilState(depthStates.before)
+            encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 9)
+            picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { grid in
+                Self.hairGrids.contains(grid) ? hairPipeline : nil
+            }
+            timer?.stop(encoder)
+        }
         encoder.endEncoding()
     }
+
+    /// Finer limbs are too small on screen for hairs. Collars have none.
+    private static let hairGrids = Culling.levels.filter { $0 >= 5 }.map { Culling.Grid(level: $0, rows: Culling.tubeRows) }
 
     /// What the shaders and the culling know about a view of the scene in the size of the profile, or a part of it.
     func view(_ pose: CameraPose, simTime: Double, x: Int, y: Int, width: Int, height: Int) -> (FrameUniforms, Frustum) {

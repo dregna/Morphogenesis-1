@@ -8,6 +8,19 @@ constant uint noLimb = 0xffffffff;
 /// Of the nearest thing that is drawn. Depth is this over the distance.
 constant float near = nearDistance;
 
+/// `v` as a unit vector, or `otherwise` if it is nothing.
+float3 unit(float3 v, float3 otherwise) {
+    float size = length_squared(v);
+    return size > 1e-20f ? v / sqrt(size) : otherwise;
+}
+
+/// What is no number would spread over the whole picture by way of the lens. The compiler takes for
+/// granted that there is no such thing, so this looks at the bits.
+float3 sound(float3 color) {
+    bool3 isBad = (as_type<uint3>(color) & 0x7f800000) == 0x7f800000;
+    return any(isBad) ? float3(0) : clamp(color, 0.0f, 200.0f);
+}
+
 struct NodeShape {
     packed_float3 place;
     uint normal;
@@ -85,7 +98,7 @@ struct ShadowUniforms {
 };
 
 struct LookUniforms {
-    float4 pearl, ivory, champagne, amber, bronze;
+    float4 pearl, ivory, champagne, gold, amber, bronze;
     float4 key, rim, ambientLow, ambientHigh, scatter;
     float4 ember, emberCore, deep, haze;
     float strandCount, strandRadius, strandGrowth, swayStrands;
@@ -99,6 +112,7 @@ struct LookUniforms {
     float hazeStart, hazeDensity, hazeLimit, shafts;
     float exposure, bloom, bloomThreshold, vignette;
     float grain, hairLength, hairDensity, hairLight;
+    float tipGlow, fineRadius;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.

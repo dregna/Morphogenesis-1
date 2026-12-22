@@ -1,0 +1,86 @@
+// Loose hairs that stand off a limb's outline and catch the rim light.
+//
+// A limb is drawn once more as a slightly wider, empty shell. Where the line of sight passes the
+// limb itself but not its shell, it runs through the room in which hairs stand. How near to the skin
+// it comes, and where along the limb, makes a plane that follows the outline, and hairs are lines
+// in it. Each belongs to a place on the skin: as the limb turns it rises over the horizon and sets.
+
+struct HairVertex {
+    float4 position [[position]];
+    float3 place, normal, forth;
+    float4 skin;
+    /// How far the shell is from the skin.
+    float reach;
+    uint limb [[flat]];
+};
+
+vertex HairVertex hairVertex(uint vertexIndex [[vertex_id]], uint instance [[instance_id]],
+                             constant FrameUniforms &frame [[buffer(0)]],
+                             const device LimbRecord *records [[buffer(1)]],
+                             const device NodeShape *shapes [[buffer(2)]],
+                             const device NodeGirth *girths [[buffer(3)]],
+                             const device float4 *origins [[buffer(4)]],
+                             const device SurfacePiece *pieces [[buffer(5)]],
+                             constant PieceGrid &grid [[buffer(6)]],
+                             constant LookUniforms &look [[buffer(9)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    SurfacePiece piece = pieces[instance];
+    HairVertex out = {};
+    // Only stretches of tube have hairs. All corners of others fall on one point.
+    if (piece.kind != pieceTube) return out;
+    uint row = vertexIndex >> grid.level;
+    float u = row == grid.rows ? piece.to : mix(piece.from, piece.to, float(row) / float(grid.rows));
+    SurfacePoint point = tubePoint(limbs, limbAt(limbs, piece.limb), u, vertexIndex & ((1u << grid.level) - 1), grid.level);
+    WeaveLevel level = weaveLevel(point.skin.radius, look);
+    out.reach = look.hairLength * mix(level.width.x, level.width.y, level.split);
+    out.place = point.place + out.reach * point.normal;
+    out.position = frame.clipFromEye * float4(out.place, 1);
+    out.normal = point.normal;
+    out.forth = point.forth;
+    out.skin = float4(point.skin.bearing, point.skin.along, point.skin.radius);
+    out.limb = piece.limb;
+    return out;
+}
+
+fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
+                             const device LimbRecord *records [[buffer(1)]], constant LookUniforms &look [[buffer(2)]]) {
+    float3 forth = normalize(in.forth), out = normalize(in.normal - dot(in.normal, forth) * forth), view = -normalize(in.place);
+    float3 across = cross(forth, out), sight = normalize(view - dot(view, forth) * forth);
+    // Where the line of sight is nearest to the axis, and how near.
+    float facing = dot(out, sight);
+    float radius = in.skin.w, nearest = (radius + in.reach) * sqrt(max(1 - facing * facing, 0.0f));
+    float height = (nearest - radius) / in.reach, perPixel = fwidth(height);
+    float3 edge = out - facing * sight;
+    float angle = atan2(in.skin.y, in.skin.x) + atan2(dot(edge, across), dot(edge, out));
+    // How far along the limb it gets on the way from the shell to there.
+    float along = in.skin.z - (radius + in.reach) * facing * dot(view, forth) / max(length(view - dot(view, forth) * forth), 0.2f);
+    float alongPixel = length(float2(dfdx(in.skin.z), dfdy(in.skin.z)));
+    if (height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
+
+    WeaveLevel level = weaveLevel(radius, look);
+    float width = level.width.x, cell = 5 * width, spot = along / cell, first = floor(spot), light = 0;
+    for (int k = -1; k <= 1; k++) {
+        for (uint hair = 0; hair < 4; hair++) {
+            uint name = scatter(scatter(records[in.limb].seed + hair, uint(int(first) + k)), 9);
+            float4 h = fractions(name), g = fractions(scatter(name, 1));
+            // How far the hair's place on the skin is from the horizon.
+            float turned = angle - 2 * M_PI_F * h.x;
+            turned -= 2 * M_PI_F * rint(turned / (2 * M_PI_F));
+            float risen = 1 - 1.6f * abs(turned);
+            if (risen <= 0 || g.w > look.hairDensity) continue;
+            // It leaves the skin, bends over and comes back, or ends in the air.
+            float span = 0.4f + 0.55f * h.y, x = (spot - first - float(k) - 0.2f - 0.5f * h.z) / span;
+            if (x < 0 || x > (g.x > 0.5f ? 1.0f : 0.45f + g.y)) continue;
+            float skewed = pow(x, 0.6f + g.z), top = (0.3f + 0.7f * h.w) * risen;
+            float path = top * 4 * skewed * (1 - skewed) + 0.03f * sin(9 * x + 40 * g.y);
+            float climb = top * 4 * (1 - 2 * skewed) / (span * cell);
+            float off = abs(height - path) / length(float2(perPixel, climb * alongPixel));
+            light += saturate(0.9f - off) * (0.4f + 0.6f * risen) * smoothstep(0.0f, 0.08f, height);
+        }
+    }
+    // They are too fine to be seen out of focus.
+    float blur = abs(frame.blur * (1 - dot(in.place, frame.forward.xyz) / frame.focusDistance));
+    light = min(light, 1.0f) * (1 - smoothstep(0.35f, 0.7f, perPixel)) * (1 - smoothstep(1.0f, 2.5f, blur));
+    float3 color = look.hairLight * (look.rim.rgb * 0.25f + 0.35f * look.key.rgb * look.ivory.rgb * saturate(0.4f + dot(normalize(edge), frame.light.xyz)));
+    return float4(sound(throughAir(color, in.place, frame, look)), 1) * light;
+}

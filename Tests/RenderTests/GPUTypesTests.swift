@@ -56,7 +56,7 @@ struct GPUTypesTests {
             ]),
             Layout(LensUniforms.self, [("widest", \.widest), ("taps", \.taps)]),
             Layout(LookUniforms.self, [
-                ("pearl", \.pearl), ("ivory", \.ivory), ("champagne", \.champagne), ("amber", \.amber), ("bronze", \.bronze), ("key", \.key),
+                ("pearl", \.pearl), ("ivory", \.ivory), ("champagne", \.champagne), ("gold", \.gold), ("amber", \.amber), ("bronze", \.bronze), ("key", \.key),
                 ("rim", \.rim), ("ambientLow", \.ambientLow), ("ambientHigh", \.ambientHigh), ("scatter", \.scatter), ("ember", \.ember),
                 ("emberCore", \.emberCore), ("deep", \.deep), ("haze", \.haze), ("strandCount", \.strandCount), ("strandRadius", \.strandRadius),
                 ("strandGrowth", \.strandGrowth), ("swayStrands", \.swayStrands), ("swayLength", \.swayLength), ("gather", \.gather),
@@ -69,6 +69,7 @@ struct GPUTypesTests {
                 ("hazeStart", \.hazeStart), ("hazeDensity", \.hazeDensity), ("hazeLimit", \.hazeLimit), ("shafts", \.shafts),
                 ("exposure", \.exposure), ("bloom", \.bloom), ("bloomThreshold", \.bloomThreshold), ("vignette", \.vignette), ("grain", \.grain),
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
+                ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius),
             ]),
         ]
     }

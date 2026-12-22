@@ -65,7 +65,7 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
     float through = exp(-key.depth / look.scatterDepth) * saturate(0.35f - 0.65f * dot(smooth, light));
     color += tissue.translucency * look.scatter.rgb * look.key.rgb * tissue.albedo * through * (0.4f + 0.6f * ambient);
 
-    float edge = 1 - saturate(dot(smooth, view)), rim = edge * edge * edge;
+    float edge = 1 - saturate(dot(smooth, view)), rim = edge * edge * edge * edge;
     color += look.rim.rgb * rim * saturate(0.35f + 0.65f * dot(smooth, frame.rim.xyz)) * ambient * (0.4f + 0.6f * tissue.openness);
 
     float3 between = normalize(light + view);
@@ -87,7 +87,9 @@ float3 emberColor(float strength, constant LookUniforms &look) {
 float livingLight(const device LimbRecord &limb, float tip, float along, constant FrameUniforms &frame, constant LookUniforms &look) {
     float reach = look.glowReach * limb.scale;
     float awake = smoothstep(0.12f, 0.7f, limb.glow);
-    float atTip = exp(-max(tip - along, 0.0f) / reach) * awake;
+    // Only while it grows: what rests has ends that are no tips.
+    bool isGrowing = limb.state <= 2;
+    float atTip = isGrowing ? look.tipGlow * exp(-max(tip - along, 0.0f) / reach) * (0.3f + 0.7f * awake) : 0;
     float young = exp(-ticksSince(frame, limb.bornTick) * frame.timeStep / look.birthGlowTime);
     float atBase = exp(-along / reach) * young * look.birthGlow;
     float healing = look.healingGlow * limb.damage * limb.vigor;
@@ -96,26 +98,30 @@ float livingLight(const device LimbRecord &limb, float tip, float along, constan
     float phase = limb.pulsePhase + seconds * limb.pulseVelocity
         - 2 * M_PI_F * fract((limb.pathDistance + along) / (look.pulseLength * limb.scale));
     float crest = 0.5f + 0.5f * cos(phase);
+    crest *= crest;
     crest *= crest * crest;
     float pulse = look.pulseGlow * crest * awake;
     return look.glow * (atTip * (0.65f + 0.35f * crest) + atBase + healing + pulse);
 }
 
 /// Turns the weave of a limb into tissue. `age` is that of the place, in seconds.
-Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float along, float age, constant FrameUniforms &frame,
+Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float along, float radius, float age, constant FrameUniforms &frame,
                   constant LookUniforms &look) {
     float mature = 1 - exp(-age / look.matureAge), dying = saturate(2 * limb.decay + (limb.vigor < 0.05f ? 0.3f : 0.0f));
-    float crest = smoothstep(-0.35f, 0.6f, weave.height);
+    float crest = smoothstep(-0.25f, 0.5f, weave.height), fine = exp(-radius / look.fineRadius);
     float3 outer = mix(look.pearl.rgb, mix(look.ivory.rgb, look.champagne.rgb, look.aging * mature), smoothstep(0.0f, 0.5f, mature));
     outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying);
-    float3 strand = mix(mix(look.champagne.rgb, look.amber.rgb, 0.35f), outer, crest) * (1 + look.strandContrast * weave.tone);
+    float3 strand = mix(mix(look.champagne.rgb, look.gold.rgb, 0.12f), outer, crest) * (1 + look.strandContrast * weave.tone);
     float down = saturate(-0.6f * weave.height);
-    float3 inner = mix(look.amber.rgb, look.bronze.rgb, down);
+    float3 inner = mix(mix(look.gold.rgb, look.amber.rgb, saturate(2.5f * down)), look.bronze.rgb * 0.7f, saturate(1.6f * down - 0.6f));
+    // Fine limbs are closed: what lies between their strands is only a little deeper.
+    inner = mix(inner, look.champagne.rgb * 0.7f, fine);
 
     Tissue tissue;
     tissue.albedo = mix(strand, inner, weave.inside);
-    tissue.openness = mix(mix(1.0f, look.gapOpenness, 1 - crest), look.poreOpenness, weave.inside * weave.deep);
-    tissue.translucency = mix(1.0f, 0.45f, mature) * (1 + weave.inside);
+    tissue.openness = mix(look.gapOpenness, 1.0f, crest) * mix(0.55f, 1.0f, weave.round);
+    tissue.openness = mix(tissue.openness, look.poreOpenness, weave.inside * weave.deep);
+    tissue.translucency = mix(mix(1.0f, 0.45f, mature), 1.3f, fine) * (1 + weave.inside);
     tissue.sheen = look.sheen * mix(1.3f, 0.7f, mature) * crest * (1 + 0.5f * weave.tone);
 
     float inside = livingLight(limb, tip, along, frame, look);
@@ -124,9 +130,9 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     float ember = look.emberGlow * weave.ember * breath * limb.vigor * (1 - dying) * mature;
     float strength = inside + ember;
     // Mostly between the strands, and a little through them.
-    float shown = weave.inside * (1 - 0.35f * down) + (1 - weave.inside) * mix(look.glowThrough * 2, look.glowThrough, crest);
+    float shown = weave.inside * (1 - 0.35f * down) + (1 - weave.inside) * mix(look.glowThrough, 0.8f, fine) * (1.4f - 0.4f * crest);
     tissue.emission = emberColor(strength, look) * shown;
     // Even where nothing glows, light that got in elsewhere comes back warm.
-    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.7f * down) * look.amber.rgb;
+    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
     return tissue;
 }

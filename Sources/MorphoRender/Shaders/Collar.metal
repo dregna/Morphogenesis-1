@@ -83,25 +83,26 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     // A limb that has only just come out has not yet drawn any of its host's skin up with it.
     float width = mix(before.width, now.width, t) * saturate((piece.to - exit) / max(end - exit, 1e-3f));
 
-    // The ring at the top is the first one of the tube, corner by corner.
-    RingCorner corner = ringCorner(limbs, limb, piece.to, id.x, grid.level);
-    float3 top = corner.here.place + corner.radius * corner.out;
-    float3 topNormal = skinNormal(corner.here, corner.out, corner.radius);
-    float3 down = -normalize(alongSkin(corner.here, corner.out, corner.radius));
+    // On the ring at the top. Its corners in the picture are those of the tube, see `surfacePoint`.
+    Station high = station(limbs, limb, piece.to);
+    float radius = max(high.radius, frame.minimumRadius * length(high.place) / frame.focalPixels);
+    float angle = 2 * M_PI_F * float(id.x) / float(1u << grid.level);
+    float3 tangent = normalize(high.first), normal = bearing(limbs, limb, piece.to, tangent);
+    float3 out = cos(angle) * normal + sin(angle) * cross(tangent, normal);
+    float3 top = high.place + radius * out;
+    float3 down = -normalize(alongSkin(high, out, radius));
+    float3 topNormal = skinNormal(high, out, radius);
 
     // Where the axis comes out of the host, and the straight way from there to the ring.
     Foot middle = footOf(limbs, host, station(limbs, limb, min(exit, piece.to)).place, seat, 4);
-    float3 axis = normalize(corner.here.place - middle.place + 1e-6f * middle.normal);
+    float3 axis = normalize(high.place - middle.place + 1e-6f * middle.normal);
     // Never quite along the host's skin.
     axis = normalize(axis + max(0.3f - dot(axis, middle.normal), 0.0f) * middle.normal);
 
     // The corner between limb and host. There the limb would meet the host if it were straight.
-    float angle = 2 * M_PI_F * float(id.x) / float(1u << grid.level);
-    float3 tangent = normalize(corner.here.first), normal = bearing(limbs, limb, piece.to, tangent);
-    float3 out = cos(angle) * normal + sin(angle) * cross(tangent, normal);
     out = normalize(out - dot(out, axis) * axis);
-    float3 side = middle.place + corner.radius * out;
-    float longest = longestFoot * corner.radius;
+    float3 side = middle.place + radius * out;
+    float longest = longestFoot * radius;
     float way = clamp(wayOut(limbs, host, middle.u, side, axis), -longest, longest);
     Foot foot = footOf(limbs, host, side + way * axis, middle.u, 3);
 
@@ -109,7 +110,7 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     float3 outward = foot.place - middle.place;
     outward -= dot(outward, foot.normal) * foot.normal;
     float straight = length(outward);
-    if (straight < 1e-3f * corner.radius) {
+    if (straight < 1e-3f * radius) {
         outward = out - dot(out, foot.normal) * foot.normal;
         straight = max(length(outward), 1e-6f);
     }
@@ -136,38 +137,63 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     columns[id.y << grid.level | id.x] = column;
 }
 
-/// The lowest row lies just beyond the rim and below the host's skin. So the two surfaces cross
-/// where the collar already has the normal of the host, and the crossing does not show.
-SurfacePoint collarHem(CollarColumn column, constant FrameUniforms &frame) {
-    float3 rim = column.rim, outward = normalize(rim - float3(column.rimHandle));
-    float3 normal = cross(outward, float3(column.rimAcross));
-    float hair = frame.tolerance * length(rim) / frame.focalPixels;
-    return { rim + (0.03f * column.width + 4 * hair) * outward - (0.003f * column.width + 3 * hair) * normal, normal, 1 };
-}
-
 /// The point of a column at `s`, from 0 at the top to 1 at the rim. The limb itself goes on inside
 /// the collar, from `piece.to` down to `piece.from`. Where it is bent it may come out at one side,
 /// and there the collar is laid over it.
-SurfacePoint collarPoint(Limbs limbs, Limb limb, SurfacePiece piece, CollarColumn column, float s) {
-    float3 a = column.top, b = column.topHandle, c = column.rimHandle, d = column.rim;
+float3 collarPlace(Limbs limbs, Limb limb, SurfacePiece piece, CollarColumn column, float s) {
     float r = 1 - s;
-    float3 along = r * r * (b - a) + 2 * r * s * (c - b) + s * s * (d - c);
-    // Around the limb both ends agree about the direction across, even where their normals point
-    // against each other.
-    float3 across = mix(float3(column.topAcross), float3(column.rimAcross), s);
-    SurfacePoint point;
-    point.place = r * r * r * a + 3 * r * r * s * b + 3 * r * s * s * c + s * s * s * d;
-    point.normal = normalize(cross(along, across));
-    point.coverage = 1;
-    if (s <= 0 || s >= 1) return point;
-
-    Foot foot = footOf(limbs, limb, point.place, mix(piece.to, piece.from, s), 3);
-    float height = dot(point.place - foot.place, foot.normal), soft = 2 * column.width * s * r;
+    float3 place = r * r * r * float3(column.top) + 3 * r * r * s * float3(column.topHandle)
+        + 3 * r * s * s * float3(column.rimHandle) + s * s * s * float3(column.rim);
+    if (s <= 0 || s >= 1) return place;
+    Foot foot = footOf(limbs, limb, place, mix(piece.to, piece.from, s), 3);
+    float height = dot(place - foot.place, foot.normal), soft = 2 * column.width * s * r;
     // A smooth maximum of the height and zero.
     float share = saturate((height + soft) / max(2 * soft, 1e-9f));
-    float raised = height > soft ? height : share * share * soft;
-    float hold = 1 - s * s * s * s * s * s;
-    point.place += hold * (raised - height) * foot.normal;
-    point.normal = normalize(mix(point.normal, mix(foot.normal, point.normal, share), hold));
-    return point;
+    // Where the limb's own skin comes through, a hair over it.
+    float hair = 2 * limbs.frame.tolerance * length(place) / limbs.frame.focalPixels;
+    float raised = (height > soft ? height : share * share * soft) + (1 - share) * hair;
+    return place + (1 - s * s * s * s * s * s) * (raised - height) * foot.normal;
+}
+
+/// The places of a collar's vertices in rows from the top, where `s` is 0, to the rim.
+kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
+                         constant FrameUniforms &frame [[buffer(0)]],
+                         const device LimbRecord *records [[buffer(1)]],
+                         const device NodeShape *shapes [[buffer(2)]],
+                         const device NodeGirth *girths [[buffer(3)]],
+                         const device float4 *origins [[buffer(4)]],
+                         const device SurfacePiece *pieces [[buffer(5)]],
+                         constant PieceGrid &grid [[buffer(6)]],
+                         const device CollarColumn *columns [[buffer(7)]],
+                         device packed_float3 *places [[buffer(8)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    SurfacePiece piece = pieces[id.z];
+    places[((id.z * grid.rows + id.y) << grid.level) + id.x]
+        = collarPlace(limbs, limbAt(limbs, piece.limb), piece, columns[id.z << grid.level | id.x], float(id.y) / float(grid.rows - 1));
+}
+
+/// The columns and the places of one collar.
+struct Collar {
+    const device CollarColumn *columns;
+    const device packed_float3 *places;
+};
+
+/// The vertex in row `row`, counted from the hem up. The top row is not among these.
+SurfacePoint collarPoint(Collar collar, uint row, uint column, PieceGrid grid, constant FrameUniforms &frame) {
+    CollarColumn curve = collar.columns[column];
+    if (row <= 1) {
+        float3 rim = curve.rim, outward = normalize(rim - float3(curve.rimHandle));
+        float3 normal = cross(outward, float3(curve.rimAcross));
+        if (row == 1) return { rim, normal, 1 };
+        // The hem lies just beyond the rim and below the host's skin. So the two surfaces cross where
+        // the collar already has the normal of the host, and the crossing does not show.
+        float hair = frame.tolerance * length(rim) / frame.focalPixels;
+        return { rim + (0.03f * curve.width + 4 * hair) * outward - (0.003f * curve.width + 3 * hair) * normal, normal, 1 };
+    }
+    uint last = (1u << grid.level) - 1, place = (grid.rows - row) << grid.level;
+    float3 above = collar.places[place - last - 1 + column], below = collar.places[place + last + 1 + column];
+    float3 before = collar.places[place + ((column + last) & last)], after = collar.places[place + ((column + 1) & last)];
+    float3 normal = cross(after - before, above - below);
+    float size = length(normal);
+    return { collar.places[place + column], size > 0 ? normal / size : cross(normalize(below - above), float3(curve.topAcross)), 1 };
 }

@@ -18,17 +18,13 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     return { dome.center + dome.radius * normal, normal, corner.coverage };
 }
 
-/// The vertex of a piece in row `row`, from its lower end up. `collar` are the columns of its collar.
-SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, const device CollarColumn *collar, uint row, uint column,
+/// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only.
+SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row, uint column,
                           PieceGrid grid) {
     Limb limb = limbAt(limbs, piece.limb);
     float along = float(row) / float(grid.rows);
     if (piece.kind == pieceCap) return capPoint(limbs, limb, piece, row, column, grid);
-    if (piece.kind == pieceCollar && row == 0) return collarHem(collar[column], limbs.frame);
-    if (piece.kind == pieceCollar && row < grid.rows) {
-        return collarPoint(limbs, limb, piece, collar[column],
-                           float(grid.rows - row) / float(grid.rows - 1));
-    }
+    if (piece.kind == pieceCollar && row < grid.rows) return collarPoint(collar, row, column, grid, limbs.frame);
     // Neither end is a computed place, which must be the same for both neighbours.
     return tubePoint(limbs, limb, row == grid.rows ? piece.to : mix(piece.from, piece.to, along), column, grid.level);
 }
@@ -49,10 +45,12 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    const device float4 *origins [[buffer(4)]],
                                    const device SurfacePiece *pieces [[buffer(5)]],
                                    constant PieceGrid &grid [[buffer(6)]],
-                                   const device CollarColumn *collars [[buffer(7)]]) {
+                                   const device CollarColumn *columns [[buffer(7)]],
+                                   const device packed_float3 *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
-    SurfacePoint point = surfacePoint(limbs, piece, collars + (instance << grid.level), vertexIndex >> grid.level,
+    Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
+    SurfacePoint point = surfacePoint(limbs, piece, collar, vertexIndex >> grid.level,
                                       vertexIndex & ((1u << grid.level) - 1), grid);
     SurfaceVertex out;
     out.position = frame.clipFromEye * float4(point.place, 1);

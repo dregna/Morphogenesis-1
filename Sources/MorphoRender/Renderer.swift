@@ -85,10 +85,12 @@ public final class Renderer {
     /// For limbs finer than a pixel, which cover only some of its samples.
     private let finePipeline: MTLRenderPipelineState
     private let screenPipeline: MTLRenderPipelineState
-    private let collarPipeline: MTLComputePipelineState
+    private let columnPipeline: MTLComputePipelineState
+    private let placePipeline: MTLComputePipelineState
     private let depthState: MTLDepthStencilState
     /// Written by the GPU at the start of every frame, and only used within it.
-    private var collars: GPUBuffer<CollarColumn>
+    private var columns: GPUBuffer<CollarColumn>
+    private var places: GPUBuffer<PackedVector>
     private var targets: Targets?
 
     private var frame = 0
@@ -104,10 +106,12 @@ public final class Renderer {
         pieceBuffers = try (0..<Self.framesInFlight).map { _ in try Self.pieceBuffer(device, count: 1 << 14) }
         indexBuffers = try Culling.grids.map { try Self.indexBuffer(device, grid: $0) }
 
-        collars = try GPUBuffer(device: device, capacity: 1 << 14, label: "collars")
+        columns = try GPUBuffer(device: device, capacity: 1 << 14, label: "columns of collars")
+        places = try GPUBuffer(device: device, capacity: 1 << 17, label: "places of collars")
 
         let library = try ShaderLibrary.make(device: device)
-        collarPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
+        columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
+        placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
         func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, configure: (MTLRenderPipelineDescriptor) -> Void) throws
             -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
@@ -138,7 +142,7 @@ public final class Renderer {
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
-        stats.geometryBytes = store.bufferBytes + collars.buffer.length + (pieceBuffers + indexBuffers).reduce(0) { $0 + $1.length }
+        stats.geometryBytes = store.bufferBytes + columns.buffer.length + places.buffer.length + (pieceBuffers + indexBuffers).reduce(0) { $0 + $1.length }
         stats.targetBytes = targets?.bytes ?? 0
         stats.stagingBytes = store.staging.allocatedBytes
         stats.gpuTime = gpuTime.value
@@ -188,8 +192,12 @@ public final class Renderer {
         let count: Int
         /// Into the buffer of pieces, in bytes.
         let pieces: Int
-        /// Into that of collars.
-        let collars: Int?
+        let collars: Collars?
+    }
+
+    /// Into the buffers of collars, in bytes.
+    private struct Collars {
+        let columns: Int, places: Int
     }
 
     private var batches: [Batch] = []
@@ -200,7 +208,7 @@ public final class Renderer {
             pieceBuffers[slot] = try Self.pieceBuffer(device, count: needed * 3 / 2)
         }
         batches = []
-        var first = 0, columns = 0
+        var first = 0, columnCount = 0, placeCount = 0
         for (index, grid) in Culling.grids.enumerated() where !culling.pieces[index].isEmpty {
             let pieces = culling.pieces[index], offset = first * MemoryLayout<SurfacePiece>.stride
             pieces.withUnsafeBytes {
@@ -209,10 +217,14 @@ public final class Renderer {
             first += pieces.count
             let isCollar = index >= Culling.levels.count
             batches.append(Batch(index: index, grid: grid, count: pieces.count, pieces: offset,
-                                 collars: isCollar ? columns * MemoryLayout<CollarColumn>.stride : nil))
-            if isCollar { columns += pieces.count << grid.level }
+                                 collars: isCollar ? Collars(columns: columnCount * MemoryLayout<CollarColumn>.stride,
+                                                             places: placeCount * MemoryLayout<PackedVector>.stride) : nil))
+            guard isCollar else { continue }
+            columnCount += pieces.count << grid.level
+            placeCount += pieces.count * grid.rows << grid.level
         }
-        try collars.reserve(columns)
+        try columns.reserve(columnCount)
+        try places.reserve(placeCount)
         latest.triangles = culling.triangleCount
         latest.pieces = needed
         latest.drawCalls = batches.count
@@ -231,14 +243,18 @@ public final class Renderer {
         encoder.label = "collars"
         encoder.setBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
-        encoder.setComputePipelineState(collarPipeline)
         for batch in batches {
-            guard let offset = batch.collars else { continue }
+            guard let collars = batch.collars else { continue }
             var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))
             encoder.setBuffer(pieceBuffers[slot], offset: batch.pieces, index: 5)
             encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
-            encoder.setBuffer(collars.buffer, offset: offset, index: 7)
+            encoder.setBuffer(columns.buffer, offset: collars.columns, index: 7)
+            encoder.setBuffer(places.buffer, offset: collars.places, index: 8)
+            encoder.setComputePipelineState(columnPipeline)
             encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.count, depth: 1),
+                                    threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            encoder.setComputePipelineState(placePipeline)
+            encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.grid.rows, depth: batch.count),
                                     threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
         }
         encoder.endEncoding()
@@ -266,13 +282,17 @@ public final class Renderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in limbBuffers.enumerated() { encoder.setVertexBuffer(buffer, offset: 0, index: index + 1) }
-        encoder.setVertexBuffer(collars.buffer, offset: 0, index: 7)
+        encoder.setVertexBuffer(columns.buffer, offset: 0, index: 7)
+        encoder.setVertexBuffer(places.buffer, offset: 0, index: 8)
         for batch in batches {
             var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))
             encoder.setRenderPipelineState(batch.grid.level <= 3 ? finePipeline : surfacePipeline)
             encoder.setVertexBuffer(pieceBuffers[slot], offset: batch.pieces, index: 5)
             encoder.setVertexBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
-            if let offset = batch.collars { encoder.setVertexBufferOffset(offset, index: 7) }
+            if let collars = batch.collars {
+                encoder.setVertexBufferOffset(collars.columns, index: 7)
+                encoder.setVertexBufferOffset(collars.places, index: 8)
+            }
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * batch.grid.rows << batch.grid.level,
                                           indexType: .uint16, indexBuffer: indexBuffers[batch.index],
                                           indexBufferOffset: 0, instanceCount: batch.count)

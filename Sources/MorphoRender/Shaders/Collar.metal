@@ -131,8 +131,8 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
 }
 
 /// The places of a collar's vertices in rows from the top, where `s` is 0, to the rim, and where
-/// each lies on the skin of the host. Where the limb is bent its own tube may come through at one
-/// side, and then that is what is seen.
+/// each lies on the skins of the limb and of the host. Where the limb is bent its own tube may come
+/// through at one side, and then that is what is seen.
 kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
                          constant FrameUniforms &frame [[buffer(0)]],
                          const device LimbRecord *records [[buffer(1)]],
@@ -149,18 +149,35 @@ kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
     float s = float(id.y) / float(grid.rows - 1);
     CollarPlace result;
     float3 place = a;
-    result.fallen = 0;
+    float fallen = 0;
     // The first step ends in no other place than the last would if there were but one.
     const int steps = 8;
     for (int i = 1; i <= steps; i++) {
         float t = i == steps ? s : s * float(i) / float(steps), r = 1 - t;
         float3 next = r * r * r * a + 3 * r * r * t * b + 3 * r * t * t * c + t * t * t * d;
-        result.fallen += distance(place, next);
+        fallen += distance(place, next);
         place = next;
     }
     result.place = place;
 
-    Limb host = limbAt(limbs, records[pieces[id.z].limb].host);
+    // The limb's own strands go down the collar and part as it widens. Close above the limb's tube
+    // they lie as they do on that, for it may come through.
+    SurfacePiece piece = pieces[id.z];
+    Limb limb = limbAt(limbs, piece.limb);
+    float spacing = limb.record.spacing, turn = 2 * M_PI_F * float(id.x) / float(1u << grid.level);
+    Foot own = footOf(limbs, limb, place, piece.to - fallen / spacing, 3);
+    Station axis = station(limbs, limb, own.u);
+    float3 ahead = normalize(axis.first), base = bearing(limbs, limb, own.u, ahead), off = place - axis.place;
+    float2 around = float2(dot(off, base), dot(off, cross(ahead, base)));
+    float out = length(around);
+    float above = max(out - axis.radius, 0.0f);
+    result.lift = above / max(axis.radius, 1e-9f);
+    float far = smoothstep(0.2f, 1.8f, result.lift);
+    result.bearing = normalize(mix(around / max(out, 1e-9f), float2(cos(turn), sin(turn)), far) + 1e-9f);
+    result.along = mix(own.u * spacing - above, piece.to * spacing - fallen, far);
+    result.radius = axis.radius;
+
+    Limb host = limbAt(limbs, limb.record.host);
     Foot foot = footOf(limbs, host, place, column.rimPlace, 3);
     Station here = station(limbs, host, foot.u);
     float3 tangent = normalize(here.first), normal = bearing(limbs, host, foot.u, tangent), away = place - here.place;
@@ -185,16 +202,16 @@ SurfacePoint collarPoint(Limbs limbs, Limb limb, float end, Collar collar, uint 
     uint last = (1u << grid.level) - 1, place = (grid.rows - max(row, 1u)) << grid.level;
     CollarPlace here = collar.places[place + column];
     float3 before = collar.places[place + ((column + last) & last)].place, after = collar.places[place + ((column + 1) & last)].place;
-    float turn = 2 * M_PI_F * float(column) / float(last + 1), down = float(grid.rows - max(row, 1u)) / float(grid.rows - 1);
+    float down = float(grid.rows - max(row, 1u)) / float(grid.rows - 1);
 
     SurfacePoint point;
     point.coverage = 1;
-    // The limb's own strands go down the collar and part as it widens, until they get in among those of the host.
-    point.skin = { float2(cos(turn), sin(turn)), end * limb.record.spacing - here.fallen, distance(before, after) * float(last + 1) / (4 * M_PI_F) };
+    // The limb's own strands go on until they get in among those of the host.
+    point.skin = { here.bearing, here.along, mix(here.radius, distance(before, after) * float(last + 1) / (4 * M_PI_F), smoothstep(0.2f, 1.8f, here.lift)) };
     point.age = ageAt(limbs, limb, max(point.skin.along / limb.record.spacing, 0.0f));
     point.hostSkin = { here.hostBearing, here.hostPlace, here.hostRadius };
     point.hostAge = here.hostAge;
-    point.hostShare = smoothstep(0.35f, 0.95f, down);
+    point.hostShare = smoothstep(0.35f, 0.95f, down) * mix(smoothstep(0.0f, 0.5f, here.lift), 1.0f, smoothstep(0.8f, 1.0f, down));
     if (row <= 1) {
         float3 rim = curve.rim, outward = normalize(rim - float3(curve.rimHandle));
         float3 normal = cross(outward, float3(curve.rimAcross));

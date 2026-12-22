@@ -69,7 +69,8 @@ struct CollarColumn {
 
 struct CollarPlace {
     packed_float3 place;
-    float fallen;
+    packed_float2 bearing;
+    float along, radius, lift;
     packed_float2 hostBearing;
     float hostPlace, hostRadius, hostAge;
 };

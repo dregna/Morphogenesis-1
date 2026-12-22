@@ -41,7 +41,7 @@ struct GPUTypesTests {
                 ("topAcross", \.topAcross), ("rimAcross", \.rimAcross), ("width", \.width), ("rimPlace", \.rimPlace),
             ]),
             Layout(CollarPlace.self, [
-                ("place", \.place), ("fallen", \.fallen), ("hostBearing", \.hostBearingX), ("hostPlace", \.hostPlace),
+                ("place", \.place), ("bearing", \.bearingX), ("along", \.along), ("radius", \.radius), ("lift", \.lift), ("hostBearing", \.hostBearingX), ("hostPlace", \.hostPlace),
                 ("hostRadius", \.hostRadius), ("hostAge", \.hostAge),
             ]),
             Layout(SurfacePiece.self, [("limb", \.limb), ("kind", \.kind), ("from", \.from), ("to", \.to)]),

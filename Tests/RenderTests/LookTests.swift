@@ -196,6 +196,33 @@ extension RenderTests {
         }
     }
 
+    /// Where a limb's own tube comes through its collar, both carry the same pattern.
+    @Test(.enabled(if: hasGPU, noGPU)) func collarsContinueTheSkinOfTheirLimb() throws {
+        let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 4, to: 200)
+        try reader.renderer.apply(SceneBuilder().delta(from: organism))
+        reader.renderer.profile = .exhibition()
+        let frame = reader.renderer.view(nearPose, simTime: organism.time, x: 0, y: 0, width: 3840, height: 2160).0
+        let collars = try reader.collars(level: 5, rows: 13, frame: frame).filter { $0[13, 0].skin.3 > 0.05 }
+        let tubes = try reader.read(collars.map { ($0.limb, SurfacePiece(limb: $0.piece.limb, kind: SurfacePiece.tube, from: 0, to: $0.piece.to)) },
+                                    level: 6, rows: 80, frame: frame)
+        var close = 0, off = 0
+        for (collar, tube) in zip(collars, tubes) {
+            for row in 1..<13 {
+                for column in 0..<collar.columns {
+                    let vertex = collar[row, column], here = tube.vertices.min { simd_distance($0.place, vertex.place) < simd_distance($1.place, vertex.place) }!
+                    let radius = here.skin.3
+                    guard simd_distance(here.place, vertex.place) < 0.1 * radius else { continue }
+                    close += 1
+                    let isSame = abs(here.skin.2 - vertex.skin.2) < 0.25 * radius && here.skin.0 * vertex.skin.0 + here.skin.1 * vertex.skin.1 > 0.96
+                    if !isSame { off += 1 }
+                }
+            }
+        }
+        #expect(close > 300)
+        #expect(off < close / 100, "\(off) of \(close)")
+    }
+
     // MARK: Living light
 
     /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.

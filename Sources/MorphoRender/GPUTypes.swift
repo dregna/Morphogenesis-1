@@ -137,11 +137,14 @@ struct CollarColumn {
     var rimPlace: Float
 }
 
-/// A vertex of a collar, and where on the skin of the host it would be.
+/// A vertex of a collar, and where on the skin of its limb and of the host it would be.
 struct CollarPlace {
     var place: PackedVector
-    /// The way down to it from the upper ring.
-    var fallen: Float
+    /// Cosine and sine of the angle about the limb, arc length along it, and its radius there.
+    var bearingX: Float, bearingY: Float
+    var along: Float, radius: Float
+    /// How far above the limb's own tube it is, in radii of that; 0 where the tube comes through.
+    var lift: Float
     /// Cosine and sine of the angle about the host, arc length along it, its radius there, and the
     /// age of the tissue in seconds.
     var hostBearingX: Float, hostBearingY: Float

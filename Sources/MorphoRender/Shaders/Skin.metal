@@ -135,9 +135,10 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
 struct Pores {
     /// Across the pores, in units of their spacing.
     float shift;
-    /// 1 within a pore, and 0 outside or where it is no wider than a strand. And the same, but less
-    /// toward its rim.
-    float hollow, deep;
+    /// 1 where there is no strand of the outer layer because a pore is open, or else 0.
+    float hollow;
+    /// How far down it goes there: 1 in the middle of a wide pore, less toward its rim and in a narrow one.
+    float deep;
     float ember;
     /// How much closer the strands lie here than elsewhere.
     float press;
@@ -172,9 +173,9 @@ Pores poresAt(float turn, float along, float length, float count, float strands,
             result.ember = max(result.ember, away.x * away.x * away.y * away.y);
         }
         // A narrow one is shallow too.
-        float open = d < wide ? 1 - d / wide : (wide - d) / edge, depth = smoothstep(0.5f, 2.5f, 2 * wide * strands);
-        result.hollow = max(result.hollow, depth * smoothstep(-0.03f, 0.12f, open));
-        result.deep = max(result.deep, depth * smoothstep(0.0f, 0.6f, open));
+        float open = d < wide ? 1 - d / wide : (wide - d) / edge, broad = 2 * wide * strands;
+        result.hollow = max(result.hollow, smoothstep(0.15f, 0.7f, broad) * smoothstep(-0.03f, 0.12f, open));
+        result.deep = max(result.deep, smoothstep(0.6f, 3.0f, broad) * smoothstep(0.0f, 0.5f, open));
         if (d < wide) {
             result.shift -= y;
         } else {
@@ -224,7 +225,7 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         Heap heap = { clamp(0.8f / max(footprint, 0.05f), 2.5f, 20.0f), 0, 0, 0, 0, 0, 0 };
         for (uint layer = 0; layer < 2; layer++) {
             uint own = scatter(seed, layer + 1);
-            float depth = float(layer) * 0.5f + hollow * (layer == 0 ? 4.0f : 1.1f);
+            float depth = float(layer) * 0.5f + (layer == 0 ? 1.3f * hollow + 2.7f * result.deep : 0.3f * hollow + 0.8f * result.deep);
             // Deeper tissue is seen past the upper one.
             float along = place.along - lean.y * depth * width;
             Sway sway = { 0, 0 };
@@ -242,7 +243,7 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             // Where strands gather they press each other up.
             addStrands(heap, x, along, level, depth - 0.5f * sway.gathered, layer == 0 ? 0.62f : 0.54f, own);
         }
-        heap.add(mix(-0.7f, -2.6f, hollow), 0, 0.5f, 0, 1);
+        heap.add(mix(-0.7f, -2.6f, result.deep), 0, 0.5f, 0, 1);
         result.height = heap.height / heap.total;
         result.slope = heap.slope / heap.total;
         result.round = heap.round / heap.total;

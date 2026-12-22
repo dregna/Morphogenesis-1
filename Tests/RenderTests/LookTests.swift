@@ -63,33 +63,67 @@ extension RenderTests {
 
     // MARK: The weave
 
-    /// Heights of the weave at places on limbs, as the shaders work them out from close by.
-    private func heights(_ places: [SIMD4<Float>], aperture: Float) throws -> [Float] {
+    /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`.
+    private func work(out code: String, for inputs: [SIMD4<Float>]) throws -> [SIMD2<Float>] {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let library = try ShaderLibrary.make(device: device, appending: """
 
-            kernel void readWeave(uint id [[thread_position_in_grid]], const device float4 *places [[buffer(0)]],
-                                  constant LookUniforms &look [[buffer(1)]], constant float &aperture [[buffer(2)]],
-                                  device float *result [[buffer(3)]]) {
-                float4 p = places[id];
-                Weave skin = weave({ p.xy, p.z, p.w }, { 1e-6f, 1e-6f }, float2(0), aperture, 12345, look);
-                result[id] = skin.height;
+            kernel void workOut(uint id [[thread_position_in_grid]], const device float4 *inputs [[buffer(0)]],
+                                constant LookUniforms &look [[buffer(1)]], device float2 *result [[buffer(2)]]) {
+                float4 p = inputs[id];
+                float2 found;
+                \(code)
+                result[id] = found;
             }
             """)
-        let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "readWeave")!)
-        var look = LookUniforms(LookConfig()), aperture = aperture
-        let output = device.makeBuffer(length: 4 * places.count, options: .storageModeShared)!
+        let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "workOut")!)
+        var look = LookUniforms(LookConfig())
+        let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!
         let commands = device.makeCommandQueue()!.makeCommandBuffer()!, encoder = commands.makeComputeCommandEncoder()!
         encoder.setComputePipelineState(pipeline)
-        encoder.setBuffer(device.makeBuffer(bytes: places, length: 16 * places.count), offset: 0, index: 0)
+        encoder.setBuffer(device.makeBuffer(bytes: inputs, length: 16 * inputs.count), offset: 0, index: 0)
         encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 1)
-        encoder.setBytes(&aperture, length: 4, index: 2)
-        encoder.setBuffer(output, offset: 0, index: 3)
-        encoder.dispatchThreads(MTLSize(width: places.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+        encoder.setBuffer(output, offset: 0, index: 2)
+        encoder.dispatchThreads(MTLSize(width: inputs.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
-        return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: Float.self, capacity: places.count), count: places.count))
+        if let error = commands.error { throw error }
+        return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: SIMD2<Float>.self, capacity: inputs.count), count: inputs.count))
+    }
+
+    /// Heights of the weave at places on limbs, as the shaders work them out from close by.
+    private func heights(_ places: [SIMD4<Float>], aperture: Float) throws -> [Float] {
+        try work(out: "found = weave({ p.xy, p.z, p.w }, { 1e-6f, 1e-6f }, float2(0), \(aperture), 12345, look).height;", for: places).map(\.x)
+    }
+
+    /// Strands make way for pores in smooth curves, without a kink where a pore begins or ends.
+    @Test(.enabled(if: hasGPU, noGPU)) func strandsPassPoresSmoothly() throws {
+        let lines = 200, steps = 6000, step: Float = 0.001
+        let places = (0..<lines).flatMap { line in (0..<steps).map { SIMD4(Float(line) / Float(lines), Float($0) * step, 0, 0) } }
+        let found = try work(out: "Pores pores = poresAt(p.x, p.y, 1, 16, 6, 0.9f, 12345, look); found = float2(pores.shift, pores.hollow);", for: places)
+        var sharpest: Float = 0, open = 0
+        for line in 0..<lines {
+            for index in 1..<steps - 1 {
+                let here = line * steps + index
+                // Within a pore there are no strands to look at.
+                guard found[here - 1].y == 0, found[here].y == 0, found[here + 1].y == 0 else { open += 1; continue }
+                sharpest = max(sharpest, abs(found[here + 1].x - 2 * found[here].x + found[here - 1].x) / step)
+            }
+        }
+        #expect(open > lines * steps / 100)
+        // The change of direction from step to step. About 1 at the rims, which move aside; an angle at a pore's end makes 45.
+        #expect(sharpest < 2, "\(sharpest)")
+    }
+
+    /// A pore narrower than a strand would be a cut in the skin.
+    @Test(.enabled(if: hasGPU, noGPU)) func poresAreNoCuts() throws {
+        let places = (0..<200_000).map { SIMD4(Float($0) * 0.61803399, Float($0) * 0.0137, 0, 0) }
+        func most(_ strands: Float) throws -> Float {
+            try work(out: "found.x = poresAt(fract(p.x), p.y, 1, 16, \(strands), 0.9f, 12345, look).hollow;", for: places).map(\.x).max()!
+        }
+        #expect(try most(0.8) == 0)
+        #expect(try most(8) > 0.95)
     }
 
     private func place(_ angle: Float, _ along: Float, _ radius: Float) -> SIMD4<Float> { SIMD4(cos(angle), sin(angle), along, radius) }

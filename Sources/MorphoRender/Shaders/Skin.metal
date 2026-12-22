@@ -135,15 +135,17 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
 struct Pores {
     /// Across the pores, in units of their spacing.
     float shift;
-    /// 0 at the rim of a pore, 1 in its middle, and less than 0 outside.
-    float open;
+    /// 1 within a pore, and 0 outside or where it is no wider than a strand. And the same, but less
+    /// toward its rim.
+    float hollow, deep;
     float ember;
     /// How much closer the strands lie here than elsewhere.
     float press;
 };
 
-Pores poresAt(float turn, float along, float length, float count, float aperture, uint seed, constant LookUniforms &look) {
-    Pores result = { 0, -1, 0, 1 };
+/// `strands` is how many there are from one pore to the next.
+Pores poresAt(float turn, float along, float length, float count, float strands, float aperture, uint seed, constant LookUniforms &look) {
+    Pores result = { 0, 0, 0, 0, 1 };
     float q = along / length, base = floor(q - 0.5f), p = turn * count;
     // The rows overlap, each offset by half a pore from the last. Even ones come first.
     bool isEven = (int(base) & 1) == 0;
@@ -156,19 +158,26 @@ Pores poresAt(float turn, float along, float length, float count, float aperture
         float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
         if (abs(x) >= 1) continue;
         // Few are wide, many are narrow slits.
-        float wide = aperture * (0.12f + 0.24f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
-        wide *= mix(1 - x * x, sqrt(1 - x * x), saturate(1.4f * aperture - 0.3f));
+        float wide = aperture * (0.13f + 0.26f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
+        // Strands do not part for a gap of less than their own width.
+        wide *= smoothstep(0.6f, 1.8f, 2 * wide * strands);
+        if (wide <= 0) continue;
+        // It has to begin and end without an angle, or each strand that passes would have a kink there.
+        float lens = 1 - x * x;
+        wide *= lens * lens * mix(1.0f, 3 - 2 * lens, saturate(1.4f * aperture - 0.3f));
         float y = place - column - 0.5f - aside, side = y < 0 ? -1 : 1, d = abs(y);
         float edge = 0.5f - side * aside;
         if (isEmber) {
             float2 away = 1 - float2(x * x, d * d / (edge * edge));
             result.ember = max(result.ember, away.x * away.x * away.y * away.y);
         }
+        // A narrow one is shallow too.
+        float open = d < wide ? 1 - d / wide : (wide - d) / edge, depth = smoothstep(0.5f, 2.5f, 2 * wide * strands);
+        result.hollow = max(result.hollow, depth * smoothstep(-0.03f, 0.12f, open));
+        result.deep = max(result.deep, depth * smoothstep(0.0f, 0.6f, open));
         if (d < wide) {
-            result.open = max(result.open, 1 - d / wide);
             result.shift -= y;
         } else {
-            result.open = max(result.open, (wide - d) / edge);
             result.press *= edge / (edge - wide);
             result.shift += side * ((d - wide) * edge / (edge - wide) - d);
         }
@@ -189,23 +198,23 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
     Weave result;
     float poreRelief = 1 - smoothstep(0.2f, 0.6f, porePrint);
 
-    float open = -1, shift = 0, press = 1;
-    result.ember = 0;
+    float shift = 0, press = 1, hollow = 0;
+    result.deep = result.ember = 0;
     if (aperture > 0.02f && poreRelief > 0) {
         for (int i = 0; i < 2; i++) {
             float share = i == 0 ? 1 - level.split : level.split;
             if (share <= 0) continue;
-            Pores pores = poresAt(turn + shift / look.poreCount, place.along, poreLengths[i], look.poreCount, aperture * share,
+            Pores pores = poresAt(turn + shift / look.poreCount, place.along, poreLengths[i], look.poreCount, shown / look.poreCount, aperture * share,
                                   seed ^ uint(i == 0 ? level.strands : strands), look);
             shift += pores.shift;
             press *= pores.press;
-            // Those of a level that just begins to show open from nothing.
-            open = max(open, pores.open - 0.05f * (1 - saturate(10 * aperture * share)));
+            hollow = max(hollow, pores.hollow);
+            result.deep = max(result.deep, pores.deep);
             result.ember = max(result.ember, share * pores.ember);
         }
     }
-    float hollow = smoothstep(-0.03f, 0.12f, open) * poreRelief;
-    result.deep = smoothstep(0.0f, 0.6f, open) * poreRelief;
+    hollow *= poreRelief;
+    result.deep *= poreRelief;
     result.ember *= poreRelief;
 
     footprint *= press;

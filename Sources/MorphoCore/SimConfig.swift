@@ -97,8 +97,8 @@ public struct SimConfig: Codable, Equatable {
     public var growthCost: Double = 0.03
     /// Energy per second a young branch needs to live, at scale 1.
     public var maintenanceCost: Double = 0.01
-    /// Distance from the origin, along the branches, at which maintenance has doubled.
-    /// This is what bounds the organism's extent.
+    /// Distance from the origin, along the branches, at which a growing tip's maintenance
+    /// has doubled. This is what bounds the organism's extent.
     public var supportDistance: Double = 100
     /// Distance over which transported energy falls to 1/e.
     public var transportDistance: Double = 80

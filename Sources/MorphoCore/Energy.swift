@@ -16,8 +16,8 @@ struct Metabolism {
     }
 }
 
-/// A branch's accounts for the current turn of the economy. Only `settledLength` carries
-/// over to the next.
+/// A branch's accounts for the current turn of the economy. Only `settledLength` and
+/// `livingChildren` matter to the next.
 struct Ledger {
     /// Energy per second that the branch would collect in the richest surroundings, and
     /// the energy that it did collect.

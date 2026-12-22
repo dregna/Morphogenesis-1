@@ -58,6 +58,8 @@ import simd
 
     @Test(arguments: [SimConfig.referenceLaw, .standard])
     func tangentsAreContinuous(config: SimConfig) {
+        var config = config
+        config.yolk = 2200  // no shortage, so no closing spirals, which bend more
         let organism = grown(config, to: 55)
         // No cell turns by more than the tightest curvature allows, for any scale.
         let limit = 1.01 * config.latticeSpacing / (config.sectionStartRadius * (1 - config.formVariation))

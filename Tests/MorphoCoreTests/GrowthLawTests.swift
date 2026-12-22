@@ -264,7 +264,8 @@ struct Birth: Equatable {
     }
 
     @Test func scaleShrinksByPhiTowardAFloor() {
-        let config = SimConfig.standard
+        var config = SimConfig.standard
+        config.yolk = 2200  // no shortage while the law is under test
         let organism = grown(config, to: 55)
         for child in organism.branches.dropFirst() {
             let parent = organism.branch(id: child.parent!)!

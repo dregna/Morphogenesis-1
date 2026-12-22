@@ -215,6 +215,7 @@ import simd
     @Test func anEventInOneLimbLeavesTheOthersAlone() {
         var config = SimConfig.standard
         config.steeringStrength = 0  // tips do sense each other, by design
+        config.yolk = 2200  // and limbs share what there is once the yolk runs out
         func grown(stopping: Bool) -> Organism {
             let organism = Organism(seed: 5, config: config)
             organism.advance(ticks: 300)

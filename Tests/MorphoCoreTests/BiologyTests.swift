@@ -229,6 +229,21 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(history(genome) != history(Genome()))
     }
 
+    /// `tangentsAreContinuous` covers open spirals; this covers life after the yolk.
+    @Test func onlyClosingSpiralsBendMoreThanOpenOnes() {
+        let organism = Self.prime, config = organism.config
+        var open = 0.0, closing = 0.0
+        for branch in organism.branches {
+            for (a, b) in zip(branch.nodes, branch.nodes.dropFirst()) {
+                let turn = acos(min(1, simd_dot(a.frame.tangent, b.frame.tangent)))
+                if branch.closingLength == nil { open = max(open, turn) } else { closing = max(closing, turn) }
+            }
+        }
+        #expect(open < 1.01 * config.latticeSpacing / (config.sectionStartRadius * (1 - config.formVariation)))
+        // The smallest fiddleheads have a heart of radius 0.15, and guidance adds a little.
+        #expect(closing > open && closing < config.latticeSpacing * (1 / 0.15 + config.steeringCurvature))
+    }
+
     @Test func engulfedTipsStarve() {
         let organism = Self.grown(seconds: 400)
         var count = (engulfed: 0, open: 0), survivors = (engulfed: 0, open: 0), fed = 0

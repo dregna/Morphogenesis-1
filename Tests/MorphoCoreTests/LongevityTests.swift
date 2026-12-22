@@ -5,6 +5,24 @@ import simd
 
 @Suite struct LongevityTests {
     // Longer runs, over more seeds: `morpho-tool grow`.
+    /// Growth on the yolk is exponential, so the first peak is the one that could overshoot.
+    @Test(arguments: [1, 2, 3, 4] as [UInt64])
+    func theFirstBurstOfGrowthKeepsToTheBudgets(seed: UInt64) {
+        let config = SimConfig.standard
+        let organism = Organism(seed: seed, config: config)
+        var most = (tips: 0, living: 0, retained: 0)
+        while organism.time < 700 {
+            organism.advance(ticks: 10)
+            let stats = organism.stats
+            most = (max(most.tips, stats.active), max(most.living, stats.living), max(most.retained, stats.retained))
+        }
+        #expect(organism.economy.yolk <= 0)
+        #expect(most.tips > 500)
+        #expect(most.tips <= config.maxActiveTips)
+        #expect(most.living <= config.maxLiving)
+        #expect(most.retained <= config.maxRetained)
+    }
+
     @Test func theStandardOrganismLivesWithinItsBudgets() {
         let config = SimConfig.standard
         let organism = Organism(seed: 1, config: config)
@@ -17,7 +35,7 @@ import simd
                 let stats = organism.stats
                 #expect(stats.living < config.maxLiving)
                 #expect(stats.retained < config.maxRetained)
-                #expect(Double(stats.active) < 1.5 * Double(config.maxActiveTips))
+                #expect(stats.active <= config.maxActiveTips)
             }
             let stats = organism.stats
             #expect(stats.milestones > before.milestones)

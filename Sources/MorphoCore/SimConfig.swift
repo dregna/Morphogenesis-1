@@ -88,7 +88,7 @@ public struct SimConfig: Codable, Equatable {
     public var economyInterval: Int = 16
     /// Energy laid down in the seed. While it lasts it meets every need, so the young
     /// organism grows by the law alone; after that it lives on what it collects.
-    public var yolk: Double = 2200
+    public var yolk: Double = 450
     /// Energy a branch can store, at scale 1. All energies are proportional to scale.
     public var energyCapacity: Double = 2
     /// Energy per second a growing tip collects in the richest surroundings, at scale 1.

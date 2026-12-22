@@ -130,7 +130,7 @@ public struct LookConfig: Codable, Equatable {
         /// How deep light gets into tissue, in units of the world.
         public var scatterDepth: Float = 0.3
         /// The colour that light takes on there.
-        public var scatter = SIMD3<Float>(0.5, 0.25, 0.08)
+        public var scatter = SIMD3<Float>(0.27, 0.15, 0.065)
 
         public init() {}
     }

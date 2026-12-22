@@ -226,8 +226,9 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         for (uint layer = 0; layer < 2; layer++) {
             uint own = scatter(seed, layer + 1);
             float depth = float(layer) * 0.5f + (layer == 0 ? 1.3f * hollow + 2.7f * result.deep : 0.3f * hollow + 0.8f * result.deep);
-            // Deeper tissue is seen past the upper one.
-            float along = place.along - lean.y * depth * width;
+            // Deeper tissue is seen past the upper one: by how deep the layer lies, not by how far it dips
+            // into a pore, or at the rim its strands would leap aside when seen from the side.
+            float past = 0.5f * float(layer), along = place.along - lean.y * past * width;
             Sway sway = { 0, 0 };
             for (int i = 0; i < 2; i++) {
                 float share = i == 0 ? 1 - level.split : level.split;
@@ -237,9 +238,10 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
                 sway.turn += share * part.turn;
                 sway.gathered += share * part.gathered;
             }
-            // The inner layer passes behind the pores.
-            float pushed = shift / look.poreCount * (layer == 0 ? 1.0f : 1 - 0.8f * hollow);
-            float x = (turn + pushed + sway.turn) * strands - lean.x * depth * strands / shown;
+            // The inner layer passes behind the pores, and gives way by the same small part everywhere:
+            // if that changed at the rim of a pore, its strands would have a kink there.
+            float pushed = shift / look.poreCount * (layer == 0 ? 1.0f : 0.2f);
+            float x = (turn + pushed + sway.turn) * strands - lean.x * past * strands / shown;
             // Where strands gather they press each other up.
             addStrands(heap, x, along, level, depth - 0.5f * sway.gathered, layer == 0 ? 0.62f : 0.54f, own);
         }

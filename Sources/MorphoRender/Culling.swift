@@ -144,6 +144,7 @@ struct Culling {
             if pixels > frame.minimumRadius { add(level(pixels, frame), SurfacePiece.cap, u, looksBack ? u - 1 : u) }
         }
         addCap(at: tip, looksBack: false)
-        if record.generation == 0 { addCap(at: 0, looksBack: true) }
+        // Its mother hides it only where she is stouter.
+        addCap(at: 0, looksBack: true)
     }
 }

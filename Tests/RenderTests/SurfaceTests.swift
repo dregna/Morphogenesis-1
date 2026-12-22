@@ -83,4 +83,24 @@ extension RenderTests {
         }
         #expect(same > 100)
     }
+
+    /// Every tube that is more than a thread is closed where its limb begins: a mother may be too thin to hide it.
+    @Test(.enabled(if: hasGPU, noGPU)) func tubesAreClosedAtTheirBase() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 4, to: 200)
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let pose = CameraPose(position: SIMD3(0, 0, 60), forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), fovY: 0.8, focusDistance: 60, aperture: 0)
+        let (frame, frustum) = renderer.view(pose, simTime: organism.time, x: 0, y: 0, width: 1920, height: 1080)
+        var culling = Culling()
+        culling.choose(from: renderer.store.limbs, frustum: frustum, frame: frame, profile: .interactive)
+        var open: Set<UInt32> = [], closed: Set<UInt32> = []
+        for (grid, pieces) in zip(Culling.grids, culling.pieces) {
+            for piece in pieces where piece.from == 0 {
+                if piece.kind == SurfacePiece.tube, grid.level > 3 { open.insert(piece.limb) }
+                if piece.kind == SurfacePiece.cap, piece.to < 0 { closed.insert(piece.limb) }
+            }
+        }
+        #expect(open.count > 20)
+        #expect(open.subtracting(closed).isEmpty)
+    }
 }

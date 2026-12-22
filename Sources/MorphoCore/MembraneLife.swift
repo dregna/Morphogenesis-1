@@ -11,12 +11,22 @@ extension Organism {
     /// Seconds in which a membrane comes to full vitality.
     private static let membraneRise = 40.0
 
+    /// Fastest change in the thickness of a sheet, as a share of its full thickness per
+    /// second. Its tension may leap where a small one that has long rested has far to go.
+    private static let membraneThinning = 0.03
+
+    /// Distance between the places where a sheet is checked for a twist, at size 1.
+    private static let membraneChecks = 0.5
+
+    /// Seconds from one tending of a membrane to the next.
+    private var membraneTurn: Double { Double(config.economyInterval) * config.timeStep }
+
     /// Tends the lot that is due at the present step, if any.
     func runMembranes() {
         let step = tick % config.economyInterval
         for lot in 0..<Self.membraneLots
         where step == (2 * lot + 1) * config.economyInterval / (2 * Self.membraneLots) {
-            tendMembranes(lot: lot, for: Double(config.economyInterval) * config.timeStep)
+            tendMembranes(lot: lot, for: membraneTurn)
             seekPartners(lot: lot)
         }
     }
@@ -81,7 +91,8 @@ extension Organism {
         width *= 1 - (1 - nourishment) * duration / (150 * bulk)
         var reach = membrane.rangeA.length, span = membrane.span
         if isHeld, supply >= 1, membrane.tension < membrane.daring, membrane.tear < 0.2, age < 1,
-           let further = extend(membrane, a, b, for: duration) {
+           let further = extend(membrane.kind, size: membrane.size, a, from: membrane.rangeA.start,
+                                b, from: membrane.rangeB.start, length: reach, span: span) {
             (reach, span) = further
         }
 
@@ -103,7 +114,8 @@ extension Organism {
             membrane.span = span
         }
         membrane.restWidth = width
-        membrane.vitality = vitality
+        // One that could not even begin, as its branches have just run out, is lost at once.
+        membrane.vitality = reach > 0 ? vitality : 0
         adjust(&membrane, age: age, for: duration)
         hang(&membrane, a, b)
     }
@@ -127,24 +139,40 @@ extension Organism {
         if membrane.tear < 0.03 { membrane.isTorn = false }
     }
 
-    /// How much longer the membrane could be after this turn, and how wide at its edge.
-    /// Its two sides advance together, at no more than the pace of the slower tip.
-    private func extend(_ membrane: Membrane, _ a: Branch, _ b: Branch, for duration: Double)
-        -> (length: Double, span: Double)? {
-        let pace = membrane.kind == .frill ? 0.95 : config.membraneGrowth
-        let room = min(a.length - 0.5 * a.scale - membrane.rangeA.start, b.length - 0.5 * b.scale - membrane.rangeB.start,
-                       config.membraneLength * membrane.size)
-        let length = min(membrane.rangeA.length + pace * min(a.fullVelocity, b.fullVelocity) * duration, room)
-        guard length > membrane.rangeA.length else { return nil }
-        let (endA, endB) = (membrane.rangeA.start + length, membrane.rangeB.start + length)
-        let tightest = config.membraneCurl * membrane.size
+    /// How much longer a sheet of `length` could be after a turn, and how wide at its edge.
+    /// Its two sides advance together, at no more than the pace of the slower tip. Asked
+    /// before a membrane forms, for its first step, and then in every turn.
+    func extend(_ kind: Membrane.Kind, size: Double, _ a: Branch, from startA: Double, _ b: Branch, from startB: Double,
+                length: Double, span: Double) -> (length: Double, span: Double)? {
+        let pace = kind == .frill ? 0.95 : config.membraneGrowth
+        let room = min(a.length - 0.5 * a.scale - startA, b.length - 0.5 * b.scale - startB, config.membraneLength * size)
+        let further = min(length + pace * min(a.fullVelocity, b.fullVelocity) * membraneTurn, room)
+        guard further > length else { return nil }
+        let (endA, endB) = (startA + further, startB + further)
+        let tightest = config.membraneCurl * size
         guard a.admitsMembrane(at: endA, radius: tightest), b.admitsMembrane(at: endB, radius: tightest) else { return nil }
         let gap = membraneGap(a, endA, b, endB).width
+        guard gap <= membraneReach(size) else { return nil }
+        // Mother and child overlap in their crotch, until the sheet has opened. From then on,
+        // and between others from the start, the edge stays outside the tissue.
+        if b.parent == a.id, span == 0, gap <= 0 { return (further, 0) }
         // Both sides must go forward, or the sheet would fold over itself on the inside of a
-        // curl. Only in a crotch may they still overlap: apart, they can never change places.
-        let isCurled = endA > a.closingStart ?? .infinity || endB > b.closingStart ?? .infinity
-        guard gap > 0 ? membraneAdvance(a, endA, b, endB) > 0.2 : !isCurled else { return nil }
-        return gap <= membraneReach(membrane.size) ? (length, max(0, gap)) : nil
+        // curl.
+        guard gap > 0, membraneAdvance(a, endA, b, endB) > 0.2 else { return nil }
+        // Nor may the sides change places: no chord lies opposite to any other outside the
+        // tissue. It is not enough to look at the last one. A sheet could wind round a narrow
+        // place, and what still shows of it would be reversed once its branches, as they
+        // thicken, have closed that place.
+        let chord = simd_normalize(membraneChord(a, endA, b, endB))
+        let parts = Int((length / (Self.membraneChecks * size)).rounded(.up))
+        for part in 0...parts {
+            let s = parts > 0 ? length * Double(part) / Double(parts) : 0
+            let nodeA = a.sample(at: startA + s), nodeB = b.sample(at: startB + s)
+            let other = nodeB.position - nodeA.position, distance = simd_length(other)
+            // The slack is for the places between these.
+            if distance > nodeA.radius + nodeB.radius, simd_dot(other, chord) <= 0.15 * distance { return nil }
+        }
+        return (further, gap)
     }
 
     /// Brings what can be seen of a membrane into line with its condition, gradually.
@@ -155,10 +183,7 @@ extension Organism {
         // Elastic when young.
         let elasticity = membrane.elasticity(of: self) / (1 + 0.5 * age * age)
         let strain = max(0, membrane.span / membrane.restWidth - 1)
-        let before = membrane.tension, most = duration * 0.075
         approach(&membrane.tension, min(2, strain / elasticity), over: 5)
-        // Even where a small one that has long rested suddenly has far to go.
-        membrane.tension = min(max(membrane.tension, before - most), before + most)
         approach(&membrane.perforation,
                  min(0.9, 0.1 + 0.4 * min(1, age) + 0.15 * membrane.tension + 0.3 * membrane.tear
                     + 0.4 * (1 - membrane.nourishment)),
@@ -169,7 +194,11 @@ extension Organism {
                  over: 40)
         // It thickens with age, and is drawn thin where it is stretched.
         let body = (0.4 + 0.6 * min(1, 2 * age)) / (1 + 0.3 * membrane.tension)
-        membrane.thickness = config.membraneThickness * membrane.size * body * membrane.vitality
+        let full = config.membraneThickness * membrane.size, most = Self.membraneThinning * duration * full
+        let target = full * body * membrane.vitality
+        // Gradually, but never thicker than its vitality allows, so that none is left at the end.
+        membrane.thickness = min(max(target, membrane.thickness - most), membrane.thickness + most,
+                                 full * membrane.vitality)
     }
 
     // MARK: Accounts

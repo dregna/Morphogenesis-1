@@ -140,7 +140,8 @@ extension Organism {
         return nearest.map { ($0.branch, own, Double($0.node) * $0.branch.spacing, $0.kinship) }
     }
 
-    /// A site, if both branches can bear a membrane there and it would not be too wide.
+    /// A site, if both branches can bear a membrane there that would not be too wide and has
+    /// room for its first step.
     /// `probe` is the distance beyond the starts at which it is judged.
     private func site(_ kind: Membrane.Kind, _ a: Branch, _ startA: Double, _ b: Branch, _ startB: Double,
                       probe: Double, kinship: Double) -> MembraneSite? {
@@ -152,8 +153,9 @@ extension Organism {
         let gap = simd_distance(probeA.position, probeB.position) - probeA.radius - probeB.radius
         let limit = 0.9 * membraneReach(size)
         // In a crotch the branches still overlap at the start; elsewhere they must stand apart.
-        guard gap <= limit,
-              kinship == 1 || (gap > 0 && membraneGap(a, startA, b, startB).width <= limit) else { return nil }
+        let isCrotch = b.parent == a.id, start = membraneGap(a, startA, b, startB).width
+        guard gap <= limit, isCrotch || (gap > 0 && start > 0 && start <= limit),
+              extend(kind, size: size, a, from: startA, b, from: startB, length: 0, span: 0) != nil else { return nil }
         return MembraneSite(kind: kind, a: a, b: b, startA: startA, startB: startB, kinship: kinship,
                             probeA: probeA, probeB: probeB, gap: gap, size: size)
     }

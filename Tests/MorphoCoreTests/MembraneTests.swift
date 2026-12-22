@@ -224,7 +224,85 @@ import simd
         #expect((folded, turnedOver, touching) == (0, 0, 0))
     }
 
+    /// From its start to its free edge the two sides of a sheet never change places: seen
+    /// from one, the other never lies the opposite way from where it last left the tissue.
+    @Test(arguments: [1, 2, 3, 4] as [UInt64])
+    func sidesNeverSwap(seed: UInt64) {
+        let organism = Organism(seed: seed, config: Self.small)
+        var seen: Set<Int> = [], swapped: Set<Int> = [], folded: Set<Int> = [], apart: Set<Int> = []
+        for _ in 0..<50 {
+            organism.advance(ticks: 480)
+            for m in organism.membranes where m.rangeA.length > 0 {
+                let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                seen.insert(m.id)
+                var last: SIMD3<Double>?
+                for step in 0...200 {
+                    let (sA, sB) = m.places(at: Double(step) / 200)
+                    let nodeA = a.sample(at: sA), nodeB = b.sample(at: sB)
+                    let chord = nodeB.position - nodeA.position
+                    guard simd_length(chord) > nodeA.radius + nodeB.radius else { continue }
+                    if let last, simd_dot(last, chord) <= 0 { swapped.insert(m.id) }
+                    last = chord
+                    if membraneAdvance(a, sA, b, sB) <= 0 { folded.insert(m.id) }
+                }
+                // Overlap belongs to the crotch of mother and child.
+                if m.age < 5, b.parent != a.id, membraneGap(a, m.rangeA.start, b, m.rangeB.start).width <= 0 {
+                    apart.insert(m.id)
+                }
+            }
+        }
+        #expect(seen.count > 100, "\(seen.count)")
+        #expect(swapped == [])
+        #expect(folded == [])
+        #expect(apart == [])
+    }
+
     // MARK: Formation
+
+    /// Whatever forms has room for its first step, and takes it in its first turn if its
+    /// branches can pay for it.
+    @Test(arguments: [1, 2, 3] as [UInt64])
+    func everyMembraneGrowsFromItsFirstTurn(seed: UInt64) {
+        let organism = Organism(seed: seed, config: Self.small)
+        var idle: Set<Int> = [], newborn: [Membrane] = [], barred: Set<Int> = [], starved = 0
+        while organism.tick < 12_000 {
+            organism.step()
+            for m in organism.membranes where m.age > 0 && m.rangeA.length == 0 { idle.insert(m.id) }
+            let present = Set(organism.membranes.map(\.id))
+            for m in newborn where !present.contains(m.id) {
+                // The stores of both may run out in that very turn, at the end of the yolk.
+                let isPoor = [m.branchA, m.branchB].allSatisfy { id in
+                    organism.branch(id: id).map { $0.energy < (Organism.membraneReserve + 0.01) * $0.capacity(organism.config) } ?? true
+                }
+                if isPoor { starved += 1 } else { barred.insert(m.id) }
+            }
+            newborn = organism.membranes.filter { $0.rangeA.length == 0 }
+        }
+        #expect(organism.economy.membranes.formed > 80)
+        #expect(idle == [])
+        #expect(barred == [])
+        #expect(starved < 5, "\(starved)")
+    }
+
+    /// One whose first step is barred after all is lost in that turn, without ever showing.
+    @Test func aMembraneThatCannotBeginIsLostAtOnce() throws {
+        let organism = Self.grown(seconds: 300)
+        var id: Int?
+        while id == nil {
+            organism.step()
+            id = organism.membranes.last.flatMap { $0.age == 0 ? $0.id : nil }
+        }
+        let index = organism.membranes.count - 1
+        // Too far along for either branch.
+        for path in [\Membrane.rangeA, \.rangeB] {
+            let end = organism.branch(id: path == \.rangeA ? organism.membranes[index].branchA : organism.membranes[index].branchB)!.length
+            organism.membranes[index][keyPath: path] = .init(start: end, end: end)
+        }
+        let lost = organism.economy.membranes.lost
+        organism.advance(ticks: organism.config.economyInterval)
+        #expect(!organism.membranes.contains { $0.id == id! })
+        #expect(organism.economy.membranes.lost > lost)
+    }
 
     @Test func onlyAFewNeighboursConnectAndThoseInClusters() {
         var made = 0, open = 0, nearMade = 0, nearOpen = 0
@@ -537,6 +615,27 @@ import simd
         let rebuilt = life(rebuilding: true)
         #expect(rebuilt.hungry > 5, "\(rebuilt.hungry)")
         #expect(rebuilt.digest == life(rebuilding: false).digest)
+    }
+
+    /// Tension follows the geometry at once, whereas the sheet thins gradually.
+    @Test func suddenStrainIsFeltAtOnceAndThinsGradually() throws {
+        let organism = Self.grown(seconds: 900)
+        let index = try #require(organism.membranes.firstIndex {
+            $0.vitality == 1 && $0.tension < 0.1 && $0.span > 0.5 * $0.size && $0.age > 60
+        })
+        organism.membranes[index].restWidth = organism.membranes[index].span / 3
+        let before = organism.membranes[index]
+        organism.advance(ticks: organism.config.economyInterval)
+        let after = try #require(organism.membranes.first { $0.id == before.id })
+        // On its way to 2, with a time constant of 5 s.
+        let share = 1 - exp(-Double(organism.config.economyInterval) * organism.config.timeStep / 5)
+        #expect(abs(after.tension - (before.tension + (2 - before.tension) * share)) < 0.02)
+        let full = organism.config.membraneThickness * after.size
+        #expect(after.thickness < before.thickness && before.thickness - after.thickness < 0.08 * full)
+        // It catches up.
+        organism.advance(ticks: organism.config.economyInterval)
+        let later = try #require(organism.membranes.first { $0.id == before.id })
+        #expect(later.thickness < after.thickness)
     }
 
     // MARK: Loss

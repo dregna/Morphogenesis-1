@@ -162,6 +162,11 @@ func membraneSize(_ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> Doubl
     return (scale * scale + radius * radius).squareRoot()
 }
 
+/// From one branch's centreline to the other's, at given places.
+func membraneChord(_ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> SIMD3<Double> {
+    b.sample(at: sB).position - a.sample(at: sA).position
+}
+
 /// Whether a sheet between two branches still runs forward at given places, seen across the
 /// chord between them: the lesser share of the two tangents along their common direction, 1
 /// where they run side by side. Where it falls to 0, one side of the sheet turns back, and

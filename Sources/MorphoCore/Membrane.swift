@@ -140,10 +140,15 @@ struct MembraneAccounts: Codable, Equatable {
 }
 
 extension Branch {
-    /// How far membranes may reach along this branch: not quite to the tip, and never into
-    /// a closing spiral, whose bends are too tight for them. It stops a hair short of that,
-    /// so that rounding cannot carry an end across.
+    /// How far along this branch membranes may begin: not quite at the tip, and not in a
+    /// closing spiral. A hair short of that, so that rounding cannot carry an end across.
     var membraneLimit: Double { min(length - 0.5 * scale, (closingStart ?? .infinity) - 1e-9) }
+
+    /// Whether the edge of a membrane may move on to `s`, where the branch has already been
+    /// laid down: in a closing spiral only while that bends in a radius of at least `radius`.
+    func admitsMembrane(at s: Double, radius: Double) -> Bool {
+        s <= closingStart ?? .infinity || simd_length(line.bend(at: s)) * radius <= 1
+    }
 
     /// Whether a membrane can live on this branch.
     var bearsMembranes: Bool { isLiving && !isCollapsing }
@@ -155,6 +160,21 @@ extension Branch {
 func membraneSize(_ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> Double {
     let scale = min(a.scale, b.scale), radius = min(a.surfaceRadius(at: sA), b.surfaceRadius(at: sB))
     return (scale * scale + radius * radius).squareRoot()
+}
+
+/// Whether a sheet between two branches still runs forward at given places, seen across the
+/// chord between them: the lesser share of the two tangents along their common direction, 1
+/// where they run side by side. Where it falls to 0, one side of the sheet turns back, and
+/// the sheet would fold over itself.
+func membraneAdvance(_ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> Double {
+    let nodeA = a.sample(at: sA), nodeB = b.sample(at: sB)
+    let chord = nodeB.position - nodeA.position, square = simd_length_squared(chord)
+    guard square > 0 else { return 0 }
+    func across(_ v: SIMD3<Double>) -> SIMD3<Double> { v - chord * (simd_dot(v, chord) / square) }
+    let (sideA, sideB) = (across(nodeA.frame.tangent), across(nodeB.frame.tangent))
+    let common = simd_length(sideA + sideB)
+    guard common > 0 else { return 0 }
+    return min(simd_dot(sideA, sideA + sideB), simd_dot(sideB, sideA + sideB)) / common
 }
 
 /// The distance between two branches' surfaces at given places, negative where they

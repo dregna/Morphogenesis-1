@@ -138,6 +138,9 @@ public struct SimConfig: Codable, Equatable {
     public var membraneSpan: Double = 5
     /// Longest stretch of a branch that one membrane takes up, at size 1.
     public var membraneLength: Double = 13
+    /// Membranes grow into a closing spiral until its radius of curvature has shrunk to
+    /// this, at size 1: between great limbs, some three times the limb's own radius.
+    public var membraneCurl: Double = 3
     /// Score, 0 to 1, that a pair of branches needs to form a membrane.
     public var membraneThreshold: Double = 0.6
     /// What the threshold rises by for each membrane per living branch, between twigs. The
@@ -258,6 +261,7 @@ public struct SimConfig: Codable, Equatable {
         try read(.closingRadius, into: &closingRadius)
         try read(.membraneSpan, into: &membraneSpan)
         try read(.membraneLength, into: &membraneLength)
+        try read(.membraneCurl, into: &membraneCurl)
         try read(.membraneThreshold, into: &membraneThreshold)
         try read(.membraneRestraint, into: &membraneRestraint)
         try read(.membraneClustering, into: &membraneClustering)

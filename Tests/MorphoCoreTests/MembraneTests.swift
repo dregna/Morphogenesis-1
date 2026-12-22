@@ -58,7 +58,6 @@ import simd
                 check(a.membranes.contains(m.id) && b.membranes.contains(m.id), "the branches know of it")
                 for (range, branch) in [(m.rangeA, a), (m.rangeB, b)] {
                     check(range.start >= 0 && range.start <= range.end && range.end <= branch.length, "ranges are valid")
-                    check(range.end <= branch.closingStart ?? .infinity, "ranges keep out of closing spirals")
                 }
                 let shares = [m.perforation, m.ruffle, m.vitality, m.tear, m.tension / 2, m.nourishment]
                 check(shares.allSatisfy { $0 >= 0 && $0 <= 1 }, "attributes are bounded")
@@ -83,6 +82,11 @@ import simd
                 for (now, then, branch) in [(m.rangeA, before.rangeA, a), (m.rangeB, before.rangeB, b)] {
                     check(now.end >= then.end && now.end - then.end <= branch.fullVelocity * turn + 1e-9,
                           "ends advance no faster than tips")
+                    if now.end > then.end, let closing = branch.closingStart, now.end > closing {
+                        let radius = 1 / simd_length(branch.line.bend(at: now.end))
+                        check(radius >= config.membraneCurl * m.size * (1 - 1e-9), "they stop where spirals grow tight")
+                        seen["grown into a spiral", default: 0] += 1
+                    }
                 }
                 check(abs(m.vitality - before.vitality) <= turn / min(config.membraneFade, 40) + 1e-9, "vitality is gradual")
                 check(abs(m.thickness - before.thickness) < 0.08 * config.membraneThickness * m.size, "thickness is gradual")
@@ -91,6 +95,8 @@ import simd
                 check(m.tear - before.tear <= turn / 15 + 1e-9, "tears open gradually")
                 if m.rangeA != before.rangeA || m.rangeB != before.rangeB {
                     check(changed.contains(m.id), "growth is reported in its step")
+                    check(membraneGap(a, m.rangeA.end, b, m.rangeB.end).width <= 0
+                            || membraneAdvance(a, m.rangeA.end, b, m.rangeB.end) > 0, "both sides go forward")
                 }
                 if changed.contains(m.id) { reported[m.id] = m }
                 let last = reported[m.id]!
@@ -110,6 +116,7 @@ import simd
                     // Each is tended on every fourth of these steps.
                     if m.age > before.age, wasLoose.contains(m.id) {
                         check(m.vitality <= before.vitality - turn / fade + 1e-9, "it fades without delay")
+                        check(m.restWidth <= before.restWidth, "nor does it widen")
                     }
                     if m.age > before.age { wasLoose.insert(m.id) }
                 }
@@ -143,7 +150,7 @@ import simd
         }
         #expect(violations == [:])
         for what in ["formed web", "formed frill", "perforated", "thickened", "tearing", "healed", "fading",
-                     "recovering", "lost"] {
+                     "recovering", "lost", "grown into a spiral"] {
             #expect(seen[what, default: 0] > 0, "\(what)")
         }
         #expect(seen["lost"]! > 50)
@@ -182,6 +189,39 @@ import simd
             }
         }
         #expect(kinds == [.web, .frill] && crotches > 10)
+    }
+
+    /// Followed along the part that lies in closing spirals, a sheet keeps to one side of
+    /// itself: its two edges both go forward, and it never turns over.
+    @Test(arguments: [1, 2, 3, 4] as [UInt64])
+    func sheetsDoNotFoldInCurls(seed: UInt64) {
+        let organism = Organism(seed: seed, config: Self.small)
+        var curled: Set<Int> = [], folded = 0, turnedOver = 0, touching = 0
+        for _ in 0..<12 {
+            organism.advance(ticks: 1000)
+            for m in organism.membranes {
+                let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                let start = min((a.closingStart ?? .infinity) - m.rangeA.start, (b.closingStart ?? .infinity) - m.rangeB.start)
+                guard start < m.rangeA.length - 0.2 * m.size else { continue }
+                curled.insert(m.id)
+                var last: SIMD3<Double>?
+                for step in 0...40 {
+                    let s = start + (m.rangeA.length - start) * Double(step) / 40
+                    let (sA, sB) = (min(m.rangeA.start + s, m.rangeA.end), min(m.rangeB.start + s, m.rangeB.end))
+                    let nodeA = a.sample(at: sA), nodeB = b.sample(at: sB)
+                    let chord = nodeB.position - nodeA.position
+                    if simd_length(chord) <= 1e-6 { touching += 1 }
+                    let normal = simd_cross(chord, nodeA.frame.tangent + nodeB.frame.tangent)
+                    // How the sheet faces along either edge must agree with how it does as a whole.
+                    if simd_dot(simd_cross(chord, nodeA.frame.tangent), normal) <= 0
+                        || simd_dot(simd_cross(chord, nodeB.frame.tangent), normal) <= 0 { folded += 1 }
+                    if let last, simd_dot(last, normal) <= 0 { turnedOver += 1 }
+                    last = normal
+                }
+            }
+        }
+        #expect(curled.count > 5, "\(curled.count)")
+        #expect((folded, turnedOver, touching) == (0, 0, 0))
     }
 
     // MARK: Formation

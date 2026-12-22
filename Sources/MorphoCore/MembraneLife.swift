@@ -132,11 +132,18 @@ extension Organism {
     private func extend(_ membrane: Membrane, _ a: Branch, _ b: Branch, for duration: Double)
         -> (length: Double, span: Double)? {
         let pace = membrane.kind == .frill ? 0.95 : config.membraneGrowth
-        let room = min(a.membraneLimit - membrane.rangeA.start, b.membraneLimit - membrane.rangeB.start,
+        let room = min(a.length - 0.5 * a.scale - membrane.rangeA.start, b.length - 0.5 * b.scale - membrane.rangeB.start,
                        config.membraneLength * membrane.size)
         let length = min(membrane.rangeA.length + pace * min(a.fullVelocity, b.fullVelocity) * duration, room)
         guard length > membrane.rangeA.length else { return nil }
-        let gap = membraneGap(a, membrane.rangeA.start + length, b, membrane.rangeB.start + length).width
+        let (endA, endB) = (membrane.rangeA.start + length, membrane.rangeB.start + length)
+        let tightest = config.membraneCurl * membrane.size
+        guard a.admitsMembrane(at: endA, radius: tightest), b.admitsMembrane(at: endB, radius: tightest) else { return nil }
+        let gap = membraneGap(a, endA, b, endB).width
+        // Both sides must go forward, or the sheet would fold over itself on the inside of a
+        // curl. Only in a crotch may they still overlap: apart, they can never change places.
+        let isCurled = endA > a.closingStart ?? .infinity || endB > b.closingStart ?? .infinity
+        guard gap > 0 ? membraneAdvance(a, endA, b, endB) > 0.2 : !isCurled else { return nil }
         return gap <= membraneReach(membrane.size) ? (length, max(0, gap)) : nil
     }
 
@@ -148,7 +155,10 @@ extension Organism {
         // Elastic when young.
         let elasticity = membrane.elasticity(of: self) / (1 + 0.5 * age * age)
         let strain = max(0, membrane.span / membrane.restWidth - 1)
+        let before = membrane.tension, most = duration * 0.075
         approach(&membrane.tension, min(2, strain / elasticity), over: 5)
+        // Even where a small one that has long rested suddenly has far to go.
+        membrane.tension = min(max(membrane.tension, before - most), before + most)
         approach(&membrane.perforation,
                  min(0.9, 0.1 + 0.4 * min(1, age) + 0.15 * membrane.tension + 0.3 * membrane.tear
                     + 0.4 * (1 - membrane.nourishment)),

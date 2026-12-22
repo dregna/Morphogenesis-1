@@ -4,6 +4,7 @@ import simd
 /// A stretch of a limb from which a fan could flare.
 struct FanSite {
     let branch: Branch
+    var place = Fan.Place.side
     let root: Membrane.ArcRange
     /// See `Fan.azimuth`.
     var azimuth: Double
@@ -11,7 +12,7 @@ struct FanSite {
     var cup = 1.0
     /// See `Fan.gauge`.
     let size: Double
-    /// Radius of the limb in the middle of the root.
+    /// Radius of the limb where its size is taken, see `Fan.measuredAt`.
     let radius: Double
     /// By how much the limb turns along the root, in radians.
     let turning: Double
@@ -40,28 +41,71 @@ extension Organism {
         let turn = UInt64(economy.turns % cycle * Self.sheetLots + lot)
         for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.sheetLots) == turn {
             guard fans.count < config.maxFans else { return }
-            guard isFlourishing(branch), time >= branch.fanRestUntil, branch.fans.count < Self.fansPerLimb else { continue }
+            guard branch.endsOpen && branch.isAtRest ? isFit(branch) : isFlourishing(branch),
+                  time >= branch.fanRestUntil, branch.fans.count < Self.fansPerLimb else { continue }
             func excess(_ site: FanSite) -> Double {
                 score(site).total(config) * branch.metabolism.membraneTendency * config.fanDensity
-                    - (config.fanThreshold + crowd / site.bulk - config.membraneClustering * branch.membraneAffinity)
+                    - (config.fanThreshold + crowd / site.bulk - config.membraneClustering * branch.membraneAffinity
+                       - (site.place == .end ? config.fanEndBonus * min(1, 4 * branch.scale * branch.scale) : 0))
             }
             // Looking for room is dear, so only where it could be enough.
             var best: (site: FanSite, excess: Double)?
             for site in fanSites(on: branch) where excess(site) > max(0, best?.excess ?? 0) {
                 let site = settled(site), excess = excess(site)
+                // Around an end a sheet that is cut in two would show the bare limb between.
+                if site.place == .end, site.clear < 0.6 { continue }
                 if excess > best?.excess ?? 0 { best = (site, excess) }
             }
             if let best { form(best.site, lot: lot) }
         }
     }
 
+    /// A limb that has run out needs less than one that still has growth of its own to feed.
+    private func isFit(_ branch: Branch) -> Bool {
+        branch.bearsMembranes && branch.vigor > 0.5
+            && branch.energy > (Self.sheetReserve + 0.05) * branch.capacity(config)
+    }
+
+    /// The end of a limb that has run out in an open sweep, for a fan around its tip.
+    private func endSite(on branch: Branch) -> FanSite? {
+        guard branch.endsOpen, branch.isAtRest, branch.length == branch.closingLength else { return nil }
+        let end = branch.length
+        // Not into another fan, nor far into the limb.
+        let first = max(0.3 * branch.length, branch.fans.reduce(0) { max($0, fan(id: $1)!.root.end) })
+        var start = end, size = 0.0, place = end, turning = 0.0
+        while place > first, turning < Self.largestTurning {
+            place = max(first, place - branch.spacing)
+            turning += simd_length(branch.line.bend(at: place)) * branch.spacing
+            let there = fanSize(branch, radius: branch.surfaceRadius(at: place))
+            // Limbs run out in fine tips. Further back, where one is much stouter, a far
+            // greater sheet can begin, as long as that leaves it broad for its length.
+            if end - place <= (there > 1.2 * size ? 1.75 : 1) * config.fanEndRoot * there {
+                (start, size) = (place, there)
+            }
+        }
+        guard end - start > 0.5 * config.fanEndRoot * size else { return nil }
+        turning = 0
+        var bend = SIMD2<Double>.zero
+        for s in stride(from: start, to: end, by: branch.spacing) {
+            bend += branch.line.bend(at: s)
+            turning += simd_length(branch.line.bend(at: s)) * branch.spacing
+        }
+        // It spreads across the plane in which the limb sweeps.
+        return FanSite(branch: branch, place: .end, root: .init(start: start, end: end), azimuth: atan2(bend.x, -bend.y),
+                       size: size, radius: branch.surfaceRadius(at: start), turning: turning)
+    }
+
     /// Where on its outer part a limb could bear a fan: at its end, or on the wide part of
     /// its closing spiral, and further back. Not yet asked is whether there is room.
     func fanSites(on branch: Branch) -> [FanSite] {
-        guard branch.bearsMembranes, branch.length > 5 * branch.scale else { return [] }
-        var sites: [FanSite] = []
+        guard branch.bearsMembranes else { return [] }
+        var sites = endSite(on: branch).map { [$0] } ?? []
+        guard branch.length > 5 * branch.scale else { return sites }
+        // The last stretch of an open sweep is left to the fan around its end.
+        let length = !branch.endsOpen ? branch.length
+            : min(branch.length, branch.closingLength! - 1.75 * config.fanEndRoot * branch.scale)
         for place in [1, 0.85, 0.7, 0.55] {
-            let end = place * (branch.length - 0.5 * branch.scale)
+            let end = place * (length - 0.5 * branch.scale)
             // First by the radius at its end, then by that in the middle.
             let guess = fanSize(branch, radius: branch.surfaceRadius(at: end))
             let radius = branch.surfaceRadius(at: max(0, end - config.fanRoot * guess / 2))
@@ -94,13 +138,14 @@ extension Organism {
         let preference = Double(site.branch.identity >> 32 & 1) * 2 - 1
         for turn in [0, 0.6, -0.6] {
             for cup in [preference, -preference] {
+                // Hardly anything is left to gain, and looking for room is dear.
+                if best.clear >= 0.97 { return best }
                 var trial = site
                 trial.azimuth += turn
                 trial.cup = cup
                 var clear = 0.0
-                for u in [0.1, 0.4, 0.7, 1] {
-                    let node = site.branch.sample(at: site.root.start + u * site.root.length)
-                    clear += clearway(from: Fan.Base(node, azimuth: trial.azimuth),
+                for u in site.place == .end ? [0.15, 0.4, 0.6, 0.85] : [0.1, 0.4, 0.7, 1] {
+                    clear += clearway(from: trial.base(at: u),
                                       trial.course(at: u, reach: config.fanReach * site.size), site, stride: 1.2) / 4
                 }
                 // Only if it gains something by it.
@@ -113,12 +158,14 @@ extension Organism {
     /// The share of its full reach that is clear for a rib.
     private func clearway(from base: Fan.Base, _ course: Fan.Course, _ site: FanSite, stride: Double) -> Double {
         let full = config.fanReach * site.size
-        var distance = base.radius, buffer: [SpatialHash.Entry] = []
+        var distance = base.radius, around = Surroundings()
         while distance < full {
             distance += stride * site.size
             let point = base.point(on: course, distance: distance)
-            let gap = room(about: [point], on: site.branch, size: site.size, distance: distance, radius: base.radius,
-                           within: 0.5 * site.size, except: nil, buffer: &buffer)
+            guard distance > base.radius else { continue }
+            look(around: [point], within: 0.5 * site.size, size: site.size, except: nil, into: &around)
+            let gap = room(about: [point], in: around, on: site.branch, distance: distance, radius: base.radius,
+                           own: site.place.ownStretch(radius: base.radius, gauge: site.size), within: 0.5 * site.size)
             if gap < 0.5 * site.size { return max(0, distance - stride * site.size - base.radius) / full }
         }
         return 1
@@ -135,8 +182,8 @@ extension Organism {
         score.curvature = min(1, site.turning)
         // How little of its load the limb carries beyond this place.
         score.tension = 1 - min(1, pow(site.radius / max(branch.radius, site.radius), 2))
-        // Growing at full pace, or at rest if it is stout.
-        score.velocity = 1 - (1 - branch.velocity / branch.fullVelocity) / bulk
+        // Growing at full pace, or at rest if it is stout or has run out for this.
+        score.velocity = site.place == .end ? 1 : 1 - (1 - branch.velocity / branch.fullVelocity) / bulk
         let age = branch.senescence(at: time)
         score.age = (branch.parent == nil ? 1 : min(1, 30 * age)) * max(0, 1 - 1.5 * age / bulk)
         score.energy = branch.vigor * min(1, branch.outlook / 0.6)
@@ -165,17 +212,16 @@ extension Organism {
         var random = RandomStream(seed: identity, label: "fan")
         let count = Fan.ribCount, full = config.fanReach * site.size
         // Some fans remain smaller than others, and each has lobes of its own.
-        let extent = random.range(0.6, 1), lobes = random.range(2, 4), phase = random.range(0, 2 * .pi)
-        let folds = random.range(1.2, 2.4), start = random.range(0, 2 * .pi)
-        let bases = (0...2 * (count - 1)).map { half in
-            Fan.Base(site.branch.sample(at: site.root.start + Double(half) / Double(2 * (count - 1)) * site.root.length),
-                     azimuth: site.azimuth)
-        }
+        let isEnd = site.place == .end
+        let extent = random.range(isEnd ? 0.75 : 0.6, 1), lobes = random.range(2, 4), phase = random.range(0, 2 * .pi)
+        let folds = random.range(1.2, 2.4) * (isEnd ? 1.6 : 1), start = random.range(0, 2 * .pi)
+        let bases = (0...2 * (count - 1)).map { site.base(at: Double($0) / Double(2 * (count - 1))) }
         var courses: [Fan.Course] = [], shares: [Double] = []
         for k in 0..<count {
             let u = Double(k) / Double(count - 1)
             var course = site.course(at: u, reach: full)
-            course.lean += random.range(-0.05, 0.05)
+            // The middle one of an end goes straight on: both halves of the sheet meet there.
+            course.lean += random.range(-0.05, 0.05) * (isEnd ? min(1, 2 * abs(2 * u - 1)) : 1)
             let wave = 0.4 * sin(2 * .pi * folds * u + start) + random.range(-0.1, 0.1)
             course.bend.y += wave * tightness(turning: 1, over: full)
             // Where it is not clear ahead, it looks above and below.
@@ -190,9 +236,7 @@ extension Organism {
                 }
             }
             courses.append(course)
-            // Shorter toward both ends, most at the base, so that the margin runs back to the limb.
-            let near = min(1, u / 0.45), far = min(1, (1 - u) / 0.35)
-            let edge = (0.25 + 0.75 * near * (2 - near)) * (0.4 + 0.6 * far * (2 - far))
+            let edge = site.edge(at: u)
             shares.append(extent * edge * (0.88 + 0.12 * cos(2 * .pi * lobes * u + phase)) * random.range(0.92, 1))
         }
         // Neighbours give way to each other, so that the sheet stays smooth.
@@ -202,18 +246,20 @@ extension Organism {
         }
         var ribs = zip(courses, shares).map { Fan.Rib(course: $0, share: $1, bound: 0, opening: 0) }
         let shape = Fan(id: 0, site: site, ribs: ribs, seed: 0)
-        let bounds = shape.bounds(bases), step = site.root.length / Double(count - 1)
+        let bounds = shape.bounds(bases)
         for k in ribs.indices {
             var opening = 0.0
             if k + 1 < count {
                 let width = simd_distance(bases[2 * k].point(on: courses[k], distance: full),
                                           bases[2 * k + 2].point(on: courses[k + 1], distance: full))
-                opening = max(0, (width - step) / full)
+                opening = max(0, (width - shape.spacing(after: k)) / full)
             }
             ribs[k] = Fan.Rib(course: courses[k], share: shares[k], bound: bounds[k], opening: opening)
         }
         // Most ribs must be able to come well out of the limb.
         guard ribs.filter({ $0.bound > 3 * site.size }).count > count / 2 else { return nil }
+        // Around an end that goes above all for those in the middle, or the tip would stay bare.
+        if isEnd, ribs[count / 2 - 1...count / 2 + 1].contains(where: { $0.bound <= 3 * site.size }) { return nil }
         return ribs
     }
 
@@ -228,11 +274,62 @@ private func tightness(turning: Double, over distance: Double) -> Double {
     (exp(Golden.spiralB * turning) - 1) / distance
 }
 
+extension Fan.Place {
+    /// See `Fan.arcLength(at:)`.
+    func arcLength(at u: Double, along root: Membrane.ArcRange) -> Double {
+        guard self == .end else { return min(root.start + u * root.length, root.end) }
+        let back = 2 * u - 1
+        return root.end - root.length * back * back
+    }
+
+    /// How far out on its ribs a fan passes over its own limb, whose radius at the root of
+    /// the rib is `radius`. At an end, where that is thin, the limb widens beside the ribs.
+    func ownStretch(radius: Double, gauge: Double) -> Double {
+        4 * (self == .end ? max(radius, gauge) : radius)
+    }
+}
+
+extension Fan {
+    func ownStretch(radius: Double) -> Double { place.ownStretch(radius: radius, gauge: gauge) }
+}
+
+extension Branch {
+    /// Whether this limb, about to close, runs out in an open sweep instead of a fiddlehead.
+    /// Follows from its ancestry and from its inherited inclination to form sheets.
+    func inclinesToOpen(_ config: SimConfig) -> Bool {
+        guard config.membraneDensity > 0 else { return false }
+        let chance = config.fanEnds * config.fanDensity * metabolism.membraneTendency * (1 + 0.3 * membraneAffinity)
+            * min(1, pow(4 * scale, 4)) * (0.6 + scale)
+        let draw = Double(RandomStream.identity(ofChild: 1, of: ~identity) >> 11) * 0x1p-53
+        return draw < chance
+    }
+}
+
 extension FanSite {
+    func base(at u: Double) -> Fan.Base {
+        Fan.Base(branch.sample(at: place.arcLength(at: u, along: root)), azimuth: azimuth)
+    }
+
+    /// The reach of a rib at `u` relative to the longest, before chance has its say.
+    func edge(at u: Double) -> Double {
+        if place == .end { return 1 - 0.35 * pow(2 * u - 1, 4) }
+        // Shorter toward both ends, most at the base, so that the margin runs back to the limb.
+        let near = min(1, u / 0.45), far = min(1, (1 - u) / 0.35)
+        return (0.25 + 0.75 * near * (2 - near)) * (0.4 + 0.6 * far * (2 - far))
+    }
+
     /// The course of a rib at `u` along the root before chance and surroundings have their
     /// say. Toward the base ribs lean outward and curl back; toward the limb's end they
     /// follow it. All cup to the same side, like a shell.
+    ///
+    /// Around an end the limb itself seems to widen: the first ribs leave close along either
+    /// side of it and curl away from it, and the middle one goes straight on.
     func course(at u: Double, reach: Double) -> Fan.Course {
+        if place == .end {
+            let side = 1 - 2 * u, out = tightness(turning: 1.2 * abs(side), over: reach)
+            let up = cup * tightness(turning: 0.5 + 0.4 * side * side, over: reach)
+            return Fan.Course(lean: 0.75 * side, lift: 0, bend: SIMD2(side < 0 ? -out : out, up))
+        }
         // Where the limb itself turns, less spread is needed.
         let spread = max(0.5, 1 - 0.22 * turning)
         let turn = 1.1 * spread * (1 - u) - 0.3 * spread * u
@@ -253,7 +350,8 @@ extension Fan {
         var last = [SIMD3<Double>](repeating: .zero, count: halves)
         var limits = [Double](repeating: Self.furthest * gauge, count: halves)
         var before = zip(bases, courses).map { $0.point(on: $1, distance: 0) }
-        let least = 0.4 * root.length / Double(halves)
+        // Around the tip the ribs begin close together.
+        let least = (place == .end ? 0.1 : 0.4) * root.length / Double(halves)
         for step in 1...Int(Self.furthest / 0.5) {
             let distance = Double(step) * stride
             let now = zip(bases, courses).map { $0.point(on: $1, distance: distance) }

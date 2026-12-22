@@ -10,6 +10,14 @@ import simd
 /// fan forms, and tissue once laid never moves; only the `reach` of the ribs grows.
 /// Between two ribs all values pass smoothly from one to the other.
 public struct Fan: Codable, Equatable, Identifiable, Sheet {
+    public enum Place: Int, Codable {
+        /// Along the outer side of a limb's bend.
+        case side
+        /// Around the end of a limb that has run out: the ribs leave on both sides of it, and
+        /// those in the middle carry on where it ends.
+        case end
+    }
+
     /// The way a line of tissue takes from the limb to the margin.
     public struct Course: Codable, Equatable {
         /// Angle from the limb's tangent toward the outside, in radians.
@@ -42,20 +50,20 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
     /// Persistent and never reused, ascending in order of formation.
     public let id: Int
     public let branch: BranchID
-    /// Where it is rooted, in arc length from the limb's base. The ribs are evenly spaced
-    /// along it, the first at `start`. Fixed.
+    public let place: Place
+    /// Where it is rooted, in arc length from the limb's base; see `arcLength(at:)`. Fixed.
     public let root: Membrane.ArcRange
     /// Direction of the outside about the limb's tangent, from the normal to the binormal
-    /// of its frame, in radians.
+    /// of its frame, in radians. For a fan around an end, that of the side of its first rib.
     public let azimuth: Double
-    /// At `root.start` first.
+    /// At `root.start` first, evenly spaced in `u`.
     public internal(set) var ribs: [Rib]
     /// Developmental scale of the limb.
     public let scale: Double
     /// `size` when it formed.
     public let gauge: Double
-    /// What its lengths go by: the scale and the thickness of the limb in the middle of the
-    /// root, see `fanSize`. It rises as the limb thickens, and never falls.
+    /// What its lengths go by: the scale and the thickness of the limb at `measuredAt`, see
+    /// `fanSize`. It rises as the limb thickens, and never falls.
     public internal(set) var size: Double
 
     /// Stretch of the margin relative to what the tissue bears: 0 slack, above 1 it tears. At most 2.
@@ -97,26 +105,37 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
     var reported = SIMD8<Float>.zero
 
     private enum CodingKeys: String, CodingKey {
-        case id, branch, root, azimuth, ribs, scale, gauge, size, tension, thickness, perforation, ruffle, age,
+        case id, branch, place, root, azimuth, ribs, scale, gauge, size, tension, thickness, perforation, ruffle, age,
              vitality, tear, energy, seed, revision, margin, restMargin, nourishment, isTorn
     }
 
     init(id: Int, site: FanSite, ribs: [Rib], seed: UInt32) {
         self.id = id
         branch = site.branch.id
+        place = site.place
         root = site.root
         azimuth = site.azimuth
         self.ribs = ribs
         scale = site.branch.scale
         gauge = site.size
         size = site.size
-        margin = site.root.length
+        margin = site.root.length * (site.place == .end ? 2 : 1)
         restMargin = margin
         self.seed = seed
     }
 
     /// The longest reach among its ribs.
     public var reach: Double { ribs.reduce(0) { max($0, $1.reach) } }
+
+    /// Where on the limb the sheet is rooted at `u`: from `root.start` to `root.end` along
+    /// a side. Around an end it runs out to the tip, at 0.5, and back on the other side.
+    public func arcLength(at u: Double) -> Double {
+        place.arcLength(at: u, along: root)
+    }
+
+    /// Where on the limb its size is taken: in the middle of a side, and where a sheet around
+    /// an end begins, since the limb runs out within that.
+    var measuredAt: Double { place == .end ? root.start : (root.start + root.end) / 2 }
 
     /// The resting middle of the sheet, without its ruffles: at `u` from 0 to 1 along the
     /// root, and at `v` from the limb's centreline (0, exactly) to the free margin (1).
@@ -137,7 +156,7 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
 
     /// Where on the limb the sheet is rooted at `u`.
     func base(at u: Double, on branch: Branch) -> Base {
-        Base(branch.sample(at: min(root.start + u * root.length, root.end)), azimuth: azimuth)
+        Base(branch.sample(at: arcLength(at: u)), azimuth: azimuth)
     }
 
     /// Monotone cubic interpolation over the ribs (Fritsch and Butland): smooth, and
@@ -158,11 +177,16 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
 
     /// The area of the sheet with the given reaches, as it widens from the root.
     func area(_ reaches: [Double]) -> Double {
-        let step = root.length / Double(ribs.count - 1)
         return zip(reaches, reaches.dropFirst()).enumerated().reduce(0) { total, cell in
-            let length = (cell.element.0 + cell.element.1) / 2
+            let length = (cell.element.0 + cell.element.1) / 2, step = spacing(after: cell.offset)
             return total + length * (step + ribs[cell.offset].opening * length / 2)
         }
+    }
+
+    /// How far the root of a rib is from that of the next.
+    func spacing(after k: Int) -> Double {
+        let last = Double(ribs.count - 1)
+        return abs(arcLength(at: Double(k + 1) / last) - arcLength(at: Double(k) / last))
     }
 
     /// The energy that a sheet with these reaches and this vitality binds.
@@ -171,7 +195,7 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
     }
 
     func digest(into digest: inout StateDigest) {
-        for value in [id, branch, Int(seed), isTorn ? 1 : 0, ribs.count] { digest.add(value) }
+        for value in [id, branch, place.rawValue, Int(seed), isTorn ? 1 : 0, ribs.count] { digest.add(value) }
         for value in [root.start, root.end, azimuth, scale, gauge, size, tension, thickness, perforation, ruffle, age,
                       vitality, tear, energy, margin, restMargin, nourishment] {
             digest.add(value)

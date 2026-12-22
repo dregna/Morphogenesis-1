@@ -18,8 +18,9 @@ private typealias GeneticTrait = MorphoCore.Trait
         return config
     }()
 
-    /// In its prime, with limbs in every state. Tests may read it but not advance it.
-    private static let prime = grown(seconds: 1500)
+    /// In its prime, with limbs in every state: the first of the lives that `FanTests` watches,
+    /// which has the same configuration. Tests may read it but not advance it.
+    private static let prime = Shared { await FanTests.first() }
 
     private static func grown(seconds: Double, seed: UInt64 = 1, _ config: SimConfig = small) -> Organism {
         let organism = Organism(seed: seed, config: config)
@@ -138,6 +139,48 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(root.length == end)
     }
 
+    /// Such an end is there for a fan, but the law holds as it does for any other.
+    @Test(arguments: [3.1, 6, 12.9, 30, 60])
+    func anOpenEndRunsOutInASweep(length: Double) {
+        func ended(open: Bool) -> (organism: Organism, root: Branch) {
+            var config = SimConfig.standard
+            config.energyLimited = false
+            config.steeringStrength = 0
+            let organism = Organism(seed: 2, config: config), root = organism.root
+            func rest() { for child in organism.branches.dropFirst() { organism.setVelocity(0, of: child) } }
+            while root.length < length - 1e-6 {
+                organism.step()
+                rest()
+            }
+            root.close(config: config, open: open)
+            while root.velocity > 0 {
+                organism.step()
+                rest()
+            }
+            return (organism, root)
+        }
+        let (organism, root) = ended(open: true), curled = ended(open: false)
+        #expect(root.endsOpen && !curled.root.endsOpen)
+        #expect(root.length == root.closingLength && root.state == .dormant)
+        // The same children in the same places as with a fiddlehead, and some way to go after the last.
+        #expect(root.children.map { organism.branch(id: $0)!.attachS }
+                    == curled.root.children.map { curled.organism.branch(id: $0)!.attachS })
+        #expect(root.length <= curled.root.length && root.length - max(length, root.previousThreshold) > 2)
+        // Well under a turn, without a kink where it begins or later.
+        let turned = turns(of: root, from: root.closingStart!)
+        #expect(turned > 0.05 && turned <= 0.35 + 1e-9, "\(turned) turns")
+        let bends = (0..<Int(root.length / root.spacing)).map {
+            simd_length(root.line.bend(at: (Double($0) + 0.5) * root.spacing))
+        }
+        let from = Int(root.closingStart! / root.spacing) - 2
+        #expect(zip(bends[from...], bends[(from + 1)...]).allSatisfy { abs($0 - $1) < 0.02 })
+        // It opens: at the end it is hardly bent.
+        #expect(bends.last! < bends[from] + 1e-9)
+        // And it stays at rest.
+        organism.advance(ticks: 500)
+        #expect(root.length == root.closingLength)
+    }
+
     /// How often the tangent goes round between `start` and the tip.
     private func turns(of branch: Branch, from start: Double) -> Double {
         var s = start, angle = 0.0
@@ -152,9 +195,9 @@ private typealias GeneticTrait = MorphoCore.Trait
     }
 
     @Test(arguments: [1, 2] as [UInt64])
-    func everyClosingSpiralWindsOnceToTwice(seed: UInt64) {
+    func everyClosingSpiralWindsOnceToTwiceAndEveryOpenEndWellUnderATurn(seed: UInt64) {
         let organism = Organism(seed: seed, config: Self.small)
-        var starts: [BranchID: Double] = [:], found: [Double] = [], large = 0
+        var starts: [BranchID: Double] = [:], found: [Double] = [], open: [Double] = [], large = 0
         for _ in 0..<15_000 {
             organism.step()
             // A branch decides to close at the end of a step and closes from there.
@@ -162,7 +205,9 @@ private typealias GeneticTrait = MorphoCore.Trait
                 if branch.isGrowing {
                     if starts[branch.id] == nil { starts[branch.id] = branch.length }
                 } else if let start = starts.removeValue(forKey: branch.id), branch.length == branch.closingLength {
-                    found.append(turns(of: branch, from: start))
+                    let turns = turns(of: branch, from: start)
+                    if branch.endsOpen { open.append(turns); continue }
+                    found.append(turns)
                     if branch.scale > 0.45 { large += 1 }
                 }
             }
@@ -170,11 +215,14 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(found.count > 1000 && large > 10)
         // The plan follows the lattice exactly, so rounding is all there is to allow for.
         let outside = found.filter { $0 < 1 - 1e-9 || $0 > 2 + 1e-9 }
+        // Limbs that end in a sweep for a fan bend, but never close.
+        #expect(open.count > 50 && open.count < found.count / 2, "\(open.count)")
+        #expect(open.allSatisfy { $0 > 0.05 && $0 <= 0.35 + 1e-9 }, "\(open.min() ?? 0) to \(open.max() ?? 0)")
         #expect(outside.count == 0, "\(outside.count) of \(found.count), \(found.min()!) to \(found.max()!)")
     }
 
-    @Test func closedLimbsEndWellPastTheirLastChild() {
-        let organism = Self.prime
+    @Test func closedLimbsEndWellPastTheirLastChild() async {
+        let organism = await Self.prime.value
         let closed = organism.branches.filter { $0.isAtRest }
         #expect(closed.count > 500)
         for branch in closed {
@@ -288,8 +336,8 @@ private typealias GeneticTrait = MorphoCore.Trait
     }
 
     /// `tangentsAreContinuous` covers open spirals; this covers life after the yolk.
-    @Test func onlyClosingSpiralsBendMoreThanOpenOnes() {
-        let organism = Self.prime, config = organism.config
+    @Test func onlyClosingSpiralsBendMoreThanOpenOnes() async {
+        let organism = await Self.prime.value, config = organism.config
         var open = 0.0, closing = 0.0
         for branch in organism.branches {
             for (a, b) in zip(branch.nodes, branch.nodes.dropFirst()) {
@@ -351,8 +399,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(share < 0.6 * Double(survivors.open) / Double(count.open), "\(survivors) of \(count)")
     }
 
-    @Test func glowFollowsWorkAndPulsesAreNotInStep() {
-        let organism = Self.prime
+    @Test func glowFollowsWorkAndPulsesAreNotInStep() async {
+        let organism = await Self.prime.value
         func mean(_ branches: [Branch]) -> Double { branches.map(\.glow).reduce(0, +) / Double(branches.count) }
         let living = organism.branches.filter(\.isLiving)
         let tips = living.filter { $0.isGrowing && $0.closingLength == nil }
@@ -402,8 +450,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(retired > 500)
     }
 
-    @Test func deadTissueStillBlocksTheWay() {
-        let organism = Self.prime
+    @Test func deadTissueStillBlocksTheWay() async {
+        let organism = await Self.prime.value
         let standing = organism.branches.filter { $0.state == .dead && $0.length > 2 * $0.scale }
         #expect(standing.count > 20)
         for branch in standing.prefix(50) {
@@ -413,8 +461,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         }
     }
 
-    @Test func ancestryStaysTraceableAndNothingRefersToTheRetired() {
-        let organism = Self.prime
+    @Test func ancestryStaysTraceableAndNothingRefersToTheRetired() async {
+        let organism = await Self.prime.value
         #expect(organism.stats.archived > 1000)
         let present = Set(organism.branches.map(\.id))
         #expect(organism.branches.map(\.id) == present.sorted())
@@ -435,8 +483,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         }
     }
 
-    @Test func lostLimbsLeaveScars() {
-        let organism = Self.prime
+    @Test func lostLimbsLeaveScars() async {
+        let organism = await Self.prime.value
         let scarred = organism.branches.filter { !$0.scars.isEmpty }
         #expect(scarred.count > 50)
         for branch in scarred {
@@ -510,8 +558,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         #expect(most > 0)
     }
 
-    @Test func eventsAreNumberedPersistentlyAndBounded() throws {
-        let organism = Self.prime
+    @Test func eventsAreNumberedPersistentlyAndBounded() async throws {
+        let organism = await Self.prime.value
         let events = organism.events.recent
         #expect(events.count == EventLog.capacity)
         #expect(zip(events, events.dropFirst()).allSatisfy { $0.time <= $1.time + 1.6 })

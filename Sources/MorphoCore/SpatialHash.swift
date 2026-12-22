@@ -43,7 +43,9 @@ struct SpatialHash {
     }
 
     mutating func insert(position: SIMD3<Double>, radius: Double, branch: BranchID, node: Int) -> Handle {
-        if count == buckets.count { rehash() }
+        // Sparse, so that the cells a search visits, most of them empty, seldom share a bucket
+        // with others.
+        if count == buckets.count / 4 { rehash() }
         let entry = Entry(x: Float(position.x), y: Float(position.y), z: Float(position.z),
                           radius: Float(radius), branch32: Int32(branch), node32: Int32(node))
         let slot = Slot(entry: entry, key: 0, next: -1)

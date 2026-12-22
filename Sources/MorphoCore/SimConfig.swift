@@ -191,6 +191,14 @@ public struct SimConfig: Codable, Equatable {
     public var fanReach: Double = 8
     /// Length of the stretch of a limb that a fan takes up, at size 1.
     public var fanRoot: Double = 7
+    /// Share of great limbs that end in an open sweep, for a fan around the tip, instead of
+    /// a fiddlehead. Rises and falls with the inclination to form fans; finer limbs do it less.
+    public var fanEnds: Double = 0.35
+    /// What the threshold is lower for the fans around such ends, since limbs run out for them.
+    public var fanEndBonus: Double = 0.25
+    /// Length of the last stretch of such a limb that its end fan takes up, at size 1. Up to
+    /// 1.75 times as much where the limb is stouter further back.
+    public var fanEndRoot: Double = 4
     /// Speed at which ribs grow, relative to the limb's own in full vigour.
     public var fanGrowth: Double = 0.8
     /// Radius of the finest tissue that stops a rib, relative to the size of the fan.
@@ -309,6 +317,9 @@ public struct SimConfig: Codable, Equatable {
         try read(.fanRestraint, into: &fanRestraint)
         try read(.fanReach, into: &fanReach)
         try read(.fanRoot, into: &fanRoot)
+        try read(.fanEnds, into: &fanEnds)
+        try read(.fanEndBonus, into: &fanEndBonus)
+        try read(.fanEndRoot, into: &fanEndRoot)
         try read(.fanGrowth, into: &fanGrowth)
         try read(.fanIndifference, into: &fanIndifference)
         try read(.fanCost, into: &fanCost)

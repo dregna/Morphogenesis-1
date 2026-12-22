@@ -78,6 +78,8 @@ public final class Branch {
     public private(set) var closingLength: Double?
     /// The length at which that spiral began.
     var closingStart: Double? { trajectory.closingStart }
+    /// Whether it ends in an open sweep, for a fan to open around, and not in a fiddlehead.
+    public var endsOpen: Bool { trajectory.endsOpen }
     /// Milestones reached so far. Their children may be gone.
     public var milestoneCount: Int { clock.eventCount }
 
@@ -383,15 +385,18 @@ public final class Branch {
         scheduleNextBirth()
     }
 
-    /// Begins the closing spiral. Milestones within it still bear their children.
-    func close(config: SimConfig) {
+    /// Begins the closing spiral, or if `open` a sweep in which the limb runs out.
+    /// Milestones within it still bear their children.
+    func close(config: SimConfig, open: Bool = false) {
         guard closingLength == nil else { return }
-        let clock = self.clock
-        closingLength = trajectory.close(
-            at: .init(length: length, radius: radius, bend: line.lastBend, nextNode: line.count, spacing: spacing,
-                      steering: steering),
-            milestones: { clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + $0) },
-            config: config.expressed(by: genome))
+        let clock = self.clock, config = config.expressed(by: genome)
+        let tip = Trajectory.ClosingTip(length: length, radius: radius, bend: line.lastBend, nextNode: line.count,
+                                        spacing: spacing, steering: steering)
+        func milestone(_ index: Int) -> Double {
+            clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + index)
+        }
+        closingLength = open ? trajectory.sweep(from: tip, milestones: milestone, config: config)
+            : trajectory.close(at: tip, milestones: milestone, config: config)
         scheduleNextBirth()
     }
 

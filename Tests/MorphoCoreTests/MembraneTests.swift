@@ -23,6 +23,37 @@ import simd
         return organism
     }
 
+    /// The first 2400 s of four lives, grown once for all tests that look at them now and then.
+    private struct Life {
+        var curls = Curls(), sides = Sides(), clusters = Clusters(), great = GreatWebs(), mature = Mature()
+        var firstSteps = FirstSteps()
+        /// Of the state after 620 s.
+        var digest: UInt64 = 0
+
+        init(seed: UInt64) {
+            let organism = Organism(seed: seed, config: MembraneTests.small)
+            while organism.tick < 24_000 {
+                if organism.tick < 12_000 {
+                    organism.step()
+                    firstSteps.look(at: organism)
+                    if organism.tick == 6200 { digest = organism.stateDigest() }
+                } else {
+                    // To the next of the looks, some of which come every 480 ticks and others every 1000.
+                    organism.advance(ticks: min(480 - organism.tick % 480, 1000 - organism.tick % 1000))
+                }
+                let tick = organism.tick
+                if tick % 480 == 0 { sides.look(at: organism) }
+                guard tick % 1000 == 0 else { continue }
+                if tick <= 12_000 { curls.look(at: organism) }
+                if tick >= 7000, tick <= 14_000 { clusters.look(at: organism) }
+                if tick >= 12_000, tick <= 22_000, tick % 2000 == 0 { great.look(at: organism) }
+                if tick == 14_000 { mature.look(at: organism) }
+            }
+        }
+    }
+
+    private static let lives = Shared { await parallel(4) { Life(seed: UInt64($0 + 1)) } }
+
     // MARK: A long life, watched step by step
 
     /// Everything a membrane must keep to from one step to the next.
@@ -195,12 +226,17 @@ import simd
 
     /// Followed along the part that lies in closing spirals, a sheet keeps to one side of
     /// itself: its two edges both go forward, and it never turns over.
-    @Test(arguments: [1, 2, 3, 4] as [UInt64])
-    func sheetsDoNotFoldInCurls(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
+    @Test(arguments: [1, 2, 3, 4])
+    func sheetsDoNotFoldInCurls(seed: Int) async {
+        let curls = await Self.lives.value[seed - 1].curls
+        #expect(curls.curled.count > 5, "\(curls.curled.count)")
+        #expect((curls.folded, curls.turnedOver, curls.touching) == (0, 0, 0))
+    }
+
+    private struct Curls {
         var curled: Set<Int> = [], folded = 0, turnedOver = 0, touching = 0
-        for _ in 0..<12 {
-            organism.advance(ticks: 1000)
+
+        mutating func look(at organism: Organism) {
             for m in organism.membranes {
                 let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
                 let start = min((a.closingStart ?? .infinity) - m.rangeA.start, (b.closingStart ?? .infinity) - m.rangeB.start)
@@ -222,18 +258,23 @@ import simd
                 }
             }
         }
-        #expect(curled.count > 5, "\(curled.count)")
-        #expect((folded, turnedOver, touching) == (0, 0, 0))
     }
 
     /// From its start to its free edge the two sides of a sheet never change places: seen
     /// from one, the other never lies the opposite way from where it last left the tissue.
-    @Test(arguments: [1, 2, 3, 4] as [UInt64])
-    func sidesNeverSwap(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
+    @Test(arguments: [1, 2, 3, 4])
+    func sidesNeverSwap(seed: Int) async {
+        let sides = await Self.lives.value[seed - 1].sides
+        #expect(sides.seen.count > 100, "\(sides.seen.count)")
+        #expect(sides.swapped == [])
+        #expect(sides.folded == [])
+        #expect(sides.apart == [])
+    }
+
+    private struct Sides {
         var seen: Set<Int> = [], swapped: Set<Int> = [], folded: Set<Int> = [], apart: Set<Int> = []
-        for _ in 0..<50 {
-            organism.advance(ticks: 480)
+
+        mutating func look(at organism: Organism) {
             for m in organism.membranes where m.rangeA.length > 0 {
                 let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
                 seen.insert(m.id)
@@ -253,37 +294,40 @@ import simd
                 }
             }
         }
-        #expect(seen.count > 100, "\(seen.count)")
-        #expect(swapped == [])
-        #expect(folded == [])
-        #expect(apart == [])
     }
 
     // MARK: Formation
 
     /// Whatever forms has room for its first step, and takes it in its first turn if its
     /// branches can pay for it.
-    @Test(arguments: [1, 2, 3] as [UInt64])
-    func everyMembraneGrowsFromItsFirstTurn(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
-        var idle: Set<Int> = [], newborn: [Membrane] = [], barred: Set<Int> = [], starved = 0
-        while organism.tick < 12_000 {
-            organism.step()
+    @Test(arguments: [1, 2, 3, 4])
+    func everyMembraneGrowsFromItsFirstTurn(seed: Int) async {
+        let steps = await Self.lives.value[seed - 1].firstSteps
+        #expect(steps.formed > 80)
+        #expect(steps.idle == [])
+        #expect(steps.barred == [])
+        #expect(steps.starved < 5, "\(steps.starved)")
+    }
+
+    private struct FirstSteps {
+        var idle: Set<Int> = [], barred: Set<Int> = [], starved = 0, formed = 0
+        private var newborn: [Membrane] = []
+
+        /// To be called after every step.
+        mutating func look(at organism: Organism) {
             for m in organism.membranes where m.age > 0 && m.rangeA.length == 0 { idle.insert(m.id) }
-            let present = Set(organism.membranes.map(\.id))
-            for m in newborn where !present.contains(m.id) {
+            for m in newborn where organism.membrane(id: m.id) == nil {
                 // The stores of both may run out in that very turn, at the end of the yolk.
                 let isPoor = [m.branchA, m.branchB].allSatisfy { id in
-                    organism.branch(id: id).map { $0.energy < (Organism.sheetReserve + 0.01) * $0.capacity(organism.config) } ?? true
+                    organism.branch(id: id).map {
+                        $0.energy < (Organism.sheetReserve + 0.01) * $0.capacity(organism.config)
+                    } ?? true
                 }
                 if isPoor { starved += 1 } else { barred.insert(m.id) }
             }
             newborn = organism.membranes.filter { $0.rangeA.length == 0 }
+            formed = organism.economy.membranes.formed
         }
-        #expect(organism.economy.membranes.formed > 80)
-        #expect(idle == [])
-        #expect(barred == [])
-        #expect(starved < 5, "\(starved)")
     }
 
     /// One whose first step is barred after all is lost in that turn, without ever showing.
@@ -306,89 +350,106 @@ import simd
         #expect(organism.economy.membranes.lost > lost)
     }
 
-    @Test func onlyAFewNeighboursConnectAndThoseInClusters() {
-        var made = 0, open = 0, nearMade = 0, nearOpen = 0
-        var inclination = (made: 0.0, open: 0.0), dispersion = 0.0, regions = 0.0
-        for seed in 1...4 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 600, seed: seed)
-            for _ in 0..<8 {
-                organism.advance(ticks: 1000)
-                let pairs = organism.branches.flatMap { organism.membraneSites(of: $0) }
-                open += pairs.count
-                nearOpen += pairs.filter { !$0.a.membranes.isEmpty || !$0.b.membranes.isEmpty }.count
-                made += organism.membranes.count
-                nearMade += organism.membranes.filter { m in
-                    organism.branch(id: m.branchA)!.membranes.count + organism.branch(id: m.branchB)!.membranes.count > 2
-                }.count
-
-                // By regions of 12 units: how much their shares differ, relative to chance.
-                var cells: [SIMD3<Int>: (made: Double, all: Double)] = [:]
-                func count(_ a: Branch, _ s: Double, _ b: Branch, made: Double) {
-                    let cell = (a.sample(at: s).position / 12).rounded(.down)
-                    cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z)), default: (0, 0)].made += made
-                    cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z))]!.all += 1
-                    let affinity = (a.membraneAffinity + b.membraneAffinity) / 2
-                    if made > 0 { inclination.made += affinity } else { inclination.open += affinity }
-                }
-                for pair in pairs { count(pair.a, pair.startA, pair.b, made: 0) }
-                for m in organism.membranes {
-                    count(organism.branch(id: m.branchA)!, m.rangeA.start, organism.branch(id: m.branchB)!, made: 1)
-                }
-                let share = Double(organism.membranes.count) / Double(organism.membranes.count + pairs.count)
-                for cell in cells.values where cell.all >= 8 && share > 0 {
-                    let expected = cell.all * share
-                    dispersion += (cell.made - expected) * (cell.made - expected) / (expected * (1 - share))
-                    regions += 1
-                }
-            }
-        }
-        let share = Double(made) / Double(made + open)
+    @Test func onlyAFewNeighboursConnectAndThoseInClusters() async {
+        let all = await Self.lives.value.reduce(into: Clusters()) { $0.add($1.clusters) }
+        let share = Double(all.made) / Double(all.made + all.open)
         #expect(share > 0.03 && share < 0.2, "\(share)")
         // Next to one membrane there is likely another.
-        #expect(Double(nearMade) / Double(nearMade + nearOpen) > 2 * share)
+        #expect(Double(all.nearMade) / Double(all.nearMade + all.nearOpen) > 2 * share)
         // Were they spread at random, this would be 1.
-        #expect(dispersion / regions > 2, "\(dispersion / regions)")
+        #expect(all.dispersion / all.regions > 2, "\(all.dispersion / all.regions)")
         // Families differ in their inclination, whose deviation is 1.
-        let excess = inclination.made / Double(made) - inclination.open / Double(open)
+        let excess = all.inclination.made / Double(all.made) - all.inclination.open / Double(all.open)
         #expect(excess > 0.5, "\(excess)")
     }
 
-    /// Great limbs are thick for their scale, settled and old, and bear webs to match.
-    @Test func greatLimbsBearGreatWebs() {
-        var samples = 0, great = 0, settled = 0, fanned = 0, fine: [Double] = []
-        var longest = 0.0, widest = 0.0
-        for seed in 1...4 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 1000, seed: seed)
-            for _ in 0..<6 {
-                organism.advance(ticks: 2000)
-                samples += 1
-                for m in organism.membranes {
-                    let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
-                    if min(a.generation, b.generation) > 4 { fine.append(m.bulk) }
-                    let radius = min(a.surfaceRadius(at: m.rangeA.start), b.surfaceRadius(at: m.rangeB.start))
-                    guard max(a.generation, b.generation) <= 2, radius > 0.8, m.vitality > 0.2 else { continue }
-                    var length = 0.0, width = 0.0
-                    for k in 1...20 {
-                        let place = m.places(at: Double(k) / 20)
-                        let gap = membraneGap(a, place.a, b, place.b).width
-                        if gap > 0 { length += m.rangeA.length / 20 }
-                        width = max(width, gap)
-                    }
-                    // Both comparable to the thickness of the limbs.
-                    guard length > radius, width > 0.7 * radius else { continue }
-                    great += 1
-                    if m.kind == .frill { fanned += 1 }
-                    if !a.isGrowing && !b.isGrowing { settled += 1 }
-                    longest = max(longest, length)
-                    widest = max(widest, width)
-                }
+    private struct Clusters {
+        var made = 0, open = 0, nearMade = 0, nearOpen = 0
+        var inclination = (made: 0.0, open: 0.0), dispersion = 0.0, regions = 0.0
+
+        mutating func look(at organism: Organism) {
+            let pairs = organism.branches.flatMap { organism.membraneSites(of: $0) }
+            open += pairs.count
+            nearOpen += pairs.filter { !$0.a.membranes.isEmpty || !$0.b.membranes.isEmpty }.count
+            made += organism.membranes.count
+            nearMade += organism.membranes.filter { m in
+                organism.branch(id: m.branchA)!.membranes.count + organism.branch(id: m.branchB)!.membranes.count > 2
+            }.count
+
+            // By regions of 12 units: how much their shares differ, relative to chance.
+            var cells: [SIMD3<Int>: (made: Double, all: Double)] = [:]
+            func count(_ a: Branch, _ s: Double, _ b: Branch, made: Double) {
+                let cell = (a.sample(at: s).position / 12).rounded(.down)
+                cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z)), default: (0, 0)].made += made
+                cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z))]!.all += 1
+                let affinity = (a.membraneAffinity + b.membraneAffinity) / 2
+                if made > 0 { inclination.made += affinity } else { inclination.open += affinity }
+            }
+            for pair in pairs { count(pair.a, pair.startA, pair.b, made: 0) }
+            for m in organism.membranes {
+                count(organism.branch(id: m.branchA)!, m.rangeA.start, organism.branch(id: m.branchB)!, made: 1)
+            }
+            let share = Double(organism.membranes.count) / Double(organism.membranes.count + pairs.count)
+            for cell in cells.values where cell.all >= 8 && share > 0 {
+                let expected = cell.all * share
+                dispersion += (cell.made - expected) * (cell.made - expected) / (expected * (1 - share))
+                regions += 1
             }
         }
-        #expect(Double(great) / Double(samples) > 4, "\(great) in \(samples)")
-        #expect(settled > great / 3 && fanned > 0, "\(settled) settled, \(fanned) frills")
-        #expect(longest > 10 && widest > 6, "\(longest) by \(widest)")
+
+        mutating func add(_ other: Clusters) {
+            (made, open) = (made + other.made, open + other.open)
+            (nearMade, nearOpen) = (nearMade + other.nearMade, nearOpen + other.nearOpen)
+            inclination.made += other.inclination.made
+            inclination.open += other.inclination.open
+            (dispersion, regions) = (dispersion + other.dispersion, regions + other.regions)
+        }
+    }
+
+    /// Great limbs are thick for their scale, settled and old, and bear webs to match.
+    @Test func greatLimbsBearGreatWebs() async {
+        let all = await Self.lives.value.reduce(into: GreatWebs()) { $0.add($1.great) }
+        #expect(Double(all.great) / Double(all.samples) > 4, "\(all.great) in \(all.samples)")
+        #expect(all.settled > all.great / 3 && all.fanned > 0, "\(all.settled) settled, \(all.fanned) frills")
+        #expect(all.longest > 10 && all.widest > 6, "\(all.longest) by \(all.widest)")
         // On twigs they go by scale, as thickness hardly matters there.
-        #expect(fine.count > 100 && fine.sorted()[fine.count / 2] < 1.3)
+        #expect(all.fine.count > 100 && all.fine.sorted()[all.fine.count / 2] < 1.3)
+    }
+
+    private struct GreatWebs {
+        var samples = 0, great = 0, settled = 0, fanned = 0, fine: [Double] = []
+        var longest = 0.0, widest = 0.0
+
+        mutating func look(at organism: Organism) {
+            samples += 1
+            for m in organism.membranes {
+                let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                if min(a.generation, b.generation) > 4 { fine.append(m.bulk) }
+                let radius = min(a.surfaceRadius(at: m.rangeA.start), b.surfaceRadius(at: m.rangeB.start))
+                guard max(a.generation, b.generation) <= 2, radius > 0.8, m.vitality > 0.2 else { continue }
+                var length = 0.0, width = 0.0
+                for k in 1...20 {
+                    let place = m.places(at: Double(k) / 20)
+                    let gap = membraneGap(a, place.a, b, place.b).width
+                    if gap > 0 { length += m.rangeA.length / 20 }
+                    width = max(width, gap)
+                }
+                // Both comparable to the thickness of the limbs.
+                guard length > radius, width > 0.7 * radius else { continue }
+                great += 1
+                if m.kind == .frill { fanned += 1 }
+                if !a.isGrowing && !b.isGrowing { settled += 1 }
+                longest = max(longest, length)
+                widest = max(widest, width)
+            }
+        }
+
+        mutating func add(_ other: GreatWebs) {
+            (samples, great) = (samples + other.samples, great + other.great)
+            (settled, fanned) = (settled + other.settled, fanned + other.fanned)
+            fine += other.fine
+            (longest, widest) = (max(longest, other.longest), max(widest, other.widest))
+        }
     }
 
     @Test func theCountIsCappedAndDensityZeroPreventsThem() {
@@ -428,25 +489,27 @@ import simd
     }
 
     /// Growth and youth are what twigs need. Great limbs may be settled and mature.
-    @Test func maturityDoesNotKeepGreatLimbsFromWebs() {
-        var stout = 0, slight = 0
-        for seed in 1...4 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 1400, seed: seed)
+    @Test func maturityDoesNotKeepGreatLimbsFromWebs() async {
+        let lives = await Self.lives.value
+        let stout = lives.flatMap(\.mature.stout), slight = lives.flatMap(\.mature.slight)
+        #expect(stout.allSatisfy { $0.velocity > 0.45 && $0.age > 0.2 })
+        #expect(slight.allSatisfy { $0.velocity < 0.2 && $0.age < 0.15 })
+        #expect(stout.count > 5 && slight.count > 5, "\(stout.count), \(slight.count)")
+    }
+
+    /// The scores of places between limbs that are settled and mature.
+    private struct Mature {
+        var stout: [MembraneScore] = [], slight: [MembraneScore] = []
+
+        mutating func look(at organism: Organism) {
             for site in organism.branches.flatMap({ organism.membraneSites(of: $0) })
             where !site.a.isGrowing && !site.b.isGrowing {
                 let score = organism.score(site)
                 let age = max(site.a.senescence(at: organism.time), site.b.senescence(at: organism.time))
                 guard age > 0.7, age < 1 else { continue }
-                if site.bulk > 2 {
-                    stout += 1
-                    #expect(score.velocity > 0.45 && score.age > 0.2)
-                } else if site.bulk < 1.2 {
-                    slight += 1
-                    #expect(score.velocity < 0.2 && score.age < 0.15)
-                }
+                if site.bulk > 2 { stout.append(score) } else if site.bulk < 1.2 { slight.append(score) }
             }
         }
-        #expect(stout > 5 && slight > 5, "\(stout), \(slight)")
     }
 
     @Test func theGenomeInclinesToMembranes() {
@@ -587,17 +650,16 @@ import simd
     }
 
     /// What a save leaves out must follow from what it holds, in a famine above all.
-    @Test(arguments: [1, 2, 3] as [UInt64])
-    func theVeilFollowsFromTheMembranes(seed: UInt64) {
+    @Test(arguments: [1, 2, 3])
+    func theVeilFollowsFromTheMembranes(seed: Int) async {
         func balls(_ organism: Organism) -> [SpatialHash.Entry] {
             organism.veil.query(.zero, reach: 1000)
         }
-        func life(rebuilding: Bool) -> (digest: UInt64, hungry: Int) {
-            let organism = Organism(seed: seed, config: Self.small)
+        func life() -> (digest: UInt64, hungry: Int) {
+            let organism = Organism(seed: UInt64(seed), config: Self.small)
             var hungry = 0
             for _ in 0..<6 {
                 organism.advance(ticks: 700)
-                guard rebuilding else { continue }
                 // Those whose branches could not pay, lately.
                 hungry += organism.membranes.filter { $0.nourishment < 0.9 && !$0.handles.isEmpty }.count
                 let before = balls(organism)
@@ -614,9 +676,10 @@ import simd
             organism.advance(ticks: 2000)
             return (organism.stateDigest(), hungry)
         }
-        let rebuilt = life(rebuilding: true)
+        // As in the life in which nobody touched it.
+        let rebuilt = life(), untouched = await Self.lives.value[seed - 1].digest
         #expect(rebuilt.hungry > 5, "\(rebuilt.hungry)")
-        #expect(rebuilt.digest == life(rebuilding: false).digest)
+        #expect(rebuilt.digest == untouched)
     }
 
     /// Tension follows the geometry at once, whereas the sheet thins gradually.

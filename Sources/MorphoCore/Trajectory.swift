@@ -30,15 +30,18 @@ struct Trajectory: Equatable {
     /// The last section, once the branch closes.
     private var closing: Closing?
 
-    /// A golden spiral wound inward: the radius of curvature shrinks to `endRadius`.
+    /// A golden spiral wound inward, whose radius of curvature shrinks to `tightRadius`; or
+    /// one that opens from there, for a limb that ends in a sweep.
     private struct Closing: Equatable {
-        var start, end, endRadius, inheritedCurvature, direction: Double
+        var isOpen = false
+        var start, end, tightRadius, inheritedCurvature, direction: Double
         /// Length over which it takes over from the last section.
         var blend: Double
 
         func bend(at s: Double, ds: Double) -> SIMD2<Double> {
             // κ = 1/(b·(distance to the pole)).
-            let toPole = max(end - s - ds / 2, 0) + endRadius / Golden.spiralB
+            let way = isOpen ? s + ds / 2 - start : max(end - s - ds / 2, 0)
+            let toPole = way + tightRadius / Golden.spiralB
             let x = blend > 0 ? min(max((s - start) / blend, 0), 1) : 1
             let own = 1 / (Golden.spiralB * toPole)
             let bend = inheritedCurvature + (own - inheritedCurvature) * x * x * (3 - 2 * x)
@@ -72,11 +75,17 @@ struct Trajectory: Equatable {
 
     /// Arc length at which the closing section starts, once there is one.
     var closingStart: Double? { closing?.start }
+    /// Whether that section is an open sweep and not a fiddlehead.
+    var endsOpen: Bool { closing?.isOpen ?? false }
 
     /// Guidance fades by this factor per cell once a branch closes.
     static let steeringFade = 0.8
     /// A closing spiral winds once to twice. Plans keep a little inside of that.
     private static let closingTurns = 1.02...1.95
+    /// The same for an open sweep.
+    private static let sweepTurns = 0.12...0.35
+    /// The most by which an open sweep goes on after the last child, at size 1.
+    private static let sweepLength = 8.0
 
     init(scale: Double, sense: Double, config: SimConfig, random: inout RandomStream) {
         self.scale = scale
@@ -104,7 +113,7 @@ struct Trajectory: Equatable {
         let direction = direction(at: s, config: config)
         func spiral(to end: Double, heart: Double) -> Closing {
             // It takes over early enough to leave most of the way to itself.
-            Closing(start: s, end: end, endRadius: heart, inheritedCurvature: present, direction: direction,
+            Closing(start: s, end: end, tightRadius: heart, inheritedCurvature: present, direction: direction,
                     blend: min(config.sectionBlend * scale, (end - s) / 4))
         }
         func turns(to end: Double, heart: Double) -> Double { spiral(to: end, heart: heart).turns(from: tip) }
@@ -136,6 +145,34 @@ struct Trajectory: Equatable {
         // A long way to go makes for a wide curl, not for more turns.
         while turns(to: end, heart: heart) > Self.closingTurns.upperBound { heart *= 1.03 }
         closing = spiral(to: end, heart: heart)
+        return end
+    }
+
+    /// Plans an open end instead: a golden spiral that unwinds by well under a turn, on which
+    /// the limb runs out. Returns the length at which the branch ends. It bears the same
+    /// children as with a fiddlehead, but does not go on for long after the last, whose load
+    /// keeps it stout up to there.
+    mutating func sweep(from tip: ClosingTip, milestones: (Int) -> Double, config: SimConfig) -> Double {
+        let s = tip.length, present = curvature(at: s, config: config), direction = direction(at: s, config: config)
+        let furthest = close(at: tip, milestones: milestones, config: config)
+        var last = s, index = 0
+        while milestones(index) <= furthest {
+            last = milestones(index)
+            index += 1
+        }
+        let stoutness = min(0.5 * config.expectedRadius(scale: scale), 0.8 * tip.radius)
+        let end = min(furthest, last + Self.sweepLength * (scale * scale + stoutness * stoutness).squareRoot())
+        func sweep(_ radius: Double) -> Closing {
+            Closing(isOpen: true, start: s, end: end, tightRadius: radius, inheritedCurvature: present,
+                    direction: direction, blend: min(config.sectionBlend * scale, (end - s) / 4))
+        }
+        // It carries on as the limb curves now, or as near to that as the turns allow.
+        var radius = 1 / present
+        while sweep(radius).turns(from: tip) > Self.sweepTurns.upperBound, radius < 1000 * scale { radius *= 1.05 }
+        while sweep(radius).turns(from: tip) < Self.sweepTurns.lowerBound, radius > startRadius * scale {
+            radius /= 1.05
+        }
+        closing = sweep(radius)
         return end
     }
 
@@ -187,11 +224,13 @@ struct Trajectory: Equatable {
     func digest(into digest: inout StateDigest) {
         for value in [sense, firstDirection, scale, sectionStart, sectionDirection,
                       roll, torsion, endRadius, startRadius, closing?.start ?? -1, closing?.end ?? -1,
-                      closing?.endRadius ?? -1, closing?.inheritedCurvature ?? -1, closing?.direction ?? -1,
+                      closing?.tightRadius ?? -1, closing?.inheritedCurvature ?? -1, closing?.direction ?? -1,
                       closing?.blend ?? -1] {
             digest.add(value)
         }
         digest.add(inheritedCurvature ?? -1)
+        // Only where there is one, so that limbs without fans keep the digest they always had.
+        if endsOpen { digest.add(1) }
     }
 }
 

@@ -120,7 +120,7 @@ extension Organism {
     private func pace(_ branch: Branch) {
         if branch.closingLength == nil,
            branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.senescence(at: time) > 1 {
-            branch.close(config: config)
+            branch.close(config: config, open: branch.inclinesToOpen(config))
         }
         let present = (branch.velocity / branch.fullVelocity * Branch.gears).rounded()
         let wanted = branch.closingLength != nil ? 4

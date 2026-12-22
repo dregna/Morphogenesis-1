@@ -27,21 +27,80 @@ import simd
 
     // MARK: A long life, watched step by step
 
-    /// Everything a fan must keep to from one step to the next.
-    @Test(arguments: [1, 2, 3] as [UInt64])
-    func fansKeepToTheirLawsThroughoutALongLife(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small), config = organism.config
+    /// Lives of 2000 s, grown once for all tests that watch or look at them.
+    private struct Life {
+        let organism: Organism
+        /// What went against the laws, and what was seen to happen, by how often.
         var violations: [String: Int] = [:], seen: [String: Int] = [:]
+        /// In the first 1200 s: fans without a first step, those lost before it, and how many for lack of food.
+        var idle: Set<Int> = [], barred: Set<Int> = [], starved = 0
+        /// In the first 900 s: how often a rib advanced, and how often into a limb.
+        var advanced = 0, trespassed = 0
+        var sheets = Sheets()
+        /// Of the state after 860 s.
+        var digest: UInt64 = 0
+    }
+
+    private static let lives = Shared { await parallel(4) { watched(seed: UInt64($0 + 1)) } }
+
+    /// The first of these after 2000 s, for others to look at.
+    static func first() async -> Organism { await lives.value[0].organism }
+
+    @Test(arguments: [1, 2, 3, 4])
+    func fansKeepToTheirLawsThroughoutALongLife(seed: Int) async {
+        let life = await Self.lives.value[seed - 1], organism = life.organism
+        #expect(life.violations == [:])
+        for what in ["formed", "formed again", "stalled", "resumed", "uneven", "orphaned", "perforated", "thickened",
+                     "ruffled", "tearing", "healed", "fading", "recovering", "lost"] {
+            #expect(life.seen[what, default: 0] > 0, "\(what)")
+        }
+        #expect(organism.economy.fans.formed == organism.economy.fans.lost + organism.fans.count)
+        #expect(organism.veil.count == organism.membranes.reduce(0) { $0 + $1.handles.count }
+                    + organism.fans.reduce(0) { $0 + $1.handles.count })
+        #expect(organism.stats.fans == organism.fans.count)
+    }
+
+    /// Everything a fan must keep to from one step to the next.
+    private static func watched(seed: UInt64) -> Life {
+        let organism = Organism(seed: seed, config: small), config = organism.config
+        var life = Life(organism: organism), violations: [String: Int] = [:], seen: [String: Int] = [:]
         func check(_ holds: Bool, _ what: @autoclosure () -> String) {
             if !holds { violations[what(), default: 0] += 1 }
         }
+        var newborn: [Fan] = []
         var known: [Int: Fan] = [:], reported: [Int: Fan] = [:], largestID = 0, wasLoose: Set<Int> = []
         var former: Set<BranchID> = []
         let turn = Double(config.economyInterval) * config.timeStep
 
+        func lookAtNewborns() {
+            for f in organism.fans where f.age > 0 && f.reach == 0 { life.idle.insert(f.id) }
+            for f in newborn where organism.fan(id: f.id) == nil {
+                let isPoor = organism.branch(id: f.branch).map {
+                    $0.energy < (Organism.sheetReserve + 0.01) * $0.capacity(organism.config)
+                } ?? true
+                if isPoor { life.starved += 1 } else { life.barred.insert(f.id) }
+            }
+            newborn = organism.fans.filter { $0.reach == 0 }
+        }
+        /// Whether the ribs that have grown did so into clear space.
+        func lookAhead(of f: Fan, _ before: Fan, _ limb: Branch) {
+            for k in f.ribs.indices where f.ribs[k].reach > before.ribs[k].reach {
+                let u = Double(k) / 12, tip = f.point(along: u, out: 1, on: limb)
+                guard f.ribs[k].reach > 1.05 * limb.surfaceRadius(at: f.arcLength(at: u)) else { continue }
+                life.advanced += 1
+                for ball in organism.tissue.query(tip, reach: 0)
+                where ball.branch != f.branch && Double(ball.radius) > organism.config.fanIndifference * f.gauge {
+                    life.trespassed += 1
+                }
+            }
+        }
+
         for _ in 0..<20_000 {
             let revision = organism.revision
             organism.step()
+            if organism.tick <= 12_000 { lookAtNewborns() }
+            if organism.tick <= 16_000, organism.tick % 2000 == 0 { life.sheets.look(at: organism) }
+            if organism.tick == 8600 { life.digest = organism.stateDigest() }
             let changed = Set(organism.changedFans(since: revision))
             guard organism.tick % 4 == 3 else {
                 check(changed.isEmpty && organism.fans.count == known.count, "they change only on their steps")
@@ -57,7 +116,9 @@ import simd
                     continue
                 }
                 check(limb.fans.contains(f.id) && limb.fans.count <= Organism.fansPerLimb, "the limb knows of it")
-                check(f.root.start > 0 && f.root.start < f.root.end && f.root.end < limb.length, "the root is on the limb")
+                check(f.root.start > 0 && f.root.start < f.root.end
+                        && (f.place == .end ? f.root.end == limb.length : f.root.end < limb.length),
+                      "the root is on the limb")
                 check([f.perforation, f.ruffle, f.vitality, f.tear, f.tension / 2, f.nourishment]
                         .allSatisfy { $0 >= 0 && $0 <= 1 }, "attributes are bounded")
                 check(f.thickness >= 0 && f.thickness <= config.membraneThickness * f.size, "thickness is bounded")
@@ -85,13 +146,15 @@ import simd
                     check(f == before, "they change only in their turn")
                     continue
                 }
+                if organism.tick <= 9000 { lookAhead(of: f, before, limb) }
                 check(f.size >= before.size && f.size - before.size < 0.05 * f.size, "size only rises, gradually")
                 check(f.root == before.root && f.azimuth == before.azimuth && f.ribs.map(\.course) == before.ribs.map(\.course),
                       "what is laid stays")
                 var steps: [Double] = []
                 for (now, then) in zip(f.ribs, before.ribs) {
                     let step = now.reach - then.reach
-                    check(step >= 0 && step <= config.fanGrowth * limb.fullVelocity * turn * Double(Organism.fanRhythm) + 1e-9, "ribs grow at a finite pace")
+                    check(step >= 0 && step <= config.fanGrowth * limb.fullVelocity * turn * Double(Organism.fanRhythm) + 1e-9,
+                          "ribs grow at a finite pace")
                     steps.append(step)
                     if now.isStalled { check(step == 0, "a stalled rib stays") }
                     if now.isStalled, now.reach > 0 { seen["stalled", default: 0] += 1 }
@@ -143,28 +206,23 @@ import simd
             }
             known = present
         }
-        #expect(violations == [:])
-        for what in ["formed", "formed again", "stalled", "resumed", "uneven", "orphaned", "perforated", "thickened",
-                     "ruffled", "tearing", "healed", "fading", "recovering", "lost"] {
-            #expect(seen[what, default: 0] > 0, "\(what)")
-        }
-        #expect(organism.economy.fans.formed == organism.economy.fans.lost + organism.fans.count)
-        #expect(organism.veil.count == organism.membranes.reduce(0) { $0 + $1.handles.count }
-                    + organism.fans.reduce(0) { $0 + $1.handles.count })
-        #expect(organism.stats.fans == organism.fans.count)
+        (life.violations, life.seen) = (violations, seen)
+        return life
     }
 
     // MARK: Form
 
-    @Test func pointsRunFromTheLimbToTheMargin() throws {
+    @Test func pointsRunFromTheLimbToTheMargin() async throws {
         var checked = 0
-        for seed in 1...3 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 700, seed: seed)
+        for organism in await Self.lives.value.map(\.organism) {
             for f in organism.fans where f.reach > f.size {
                 checked += 1
                 let limb = organism.branch(id: f.branch)!
                 for step in 0...60 {
-                    let u = Double(step) / 60, s = min(f.root.start + u * f.root.length, f.root.end)
+                    let u = Double(step) / 60
+                    // Along a side; around an end out to the tip and back.
+                    let s = f.place == .side ? min(f.root.start + u * f.root.length, f.root.end)
+                        : f.root.end - f.root.length * (2 * u - 1) * (2 * u - 1)
                     // The very place on the centreline.
                     #expect(f.point(along: u, out: 0, on: limb) == limb.sample(at: s).position)
                     // The margin lies no further out than the ribs on either side.
@@ -207,31 +265,41 @@ import simd
     }
 
     /// Ribs keep apart, and no part of a sheet passes through another.
-    @Test(arguments: [1, 2, 3, 4] as [UInt64])
-    func sheetsDoNotPassThroughThemselves(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
-        var seen: Set<Int> = [], crossed: Set<Int> = [], folded: Set<Int> = []
-        for _ in 0..<8 {
-            organism.advance(ticks: 2000)
-            for f in organism.fans where f.reach > 2 * f.size {
-                seen.insert(f.id)
+    @Test(arguments: [1, 2, 3, 4])
+    func sheetsDoNotPassThroughThemselves(seed: Int) async {
+        let sheets = await Self.lives.value[seed - 1].sheets
+        #expect(sheets.seen.count > 40, "\(sheets.seen.count)")
+        #expect(sheets.crossed == [])
+        #expect(sheets.folded == [])
+    }
+
+    /// The form of the fans of a life, looked at every 200 s.
+    private struct Sheets {
+        /// The reaches at the last look: a fan that has not grown since needs no other.
+        var seen: [Int: [Double]] = [:]
+        var crossed: Set<Int> = [], folded: Set<Int> = []
+
+        mutating func look(at organism: Organism) {
+            for f in organism.fans where f.reach > 2 * f.size && seen[f.id] != f.ribs.map(\.reach) {
+                seen[f.id] = f.ribs.map(\.reach)
                 let limb = organism.branch(id: f.branch)!, columns = 36, rows = 10
                 let grid = (0...columns).map { i in
                     (0...rows).map { f.point(along: Double(i) / Double(columns), out: Double($0) / Double(rows), on: limb) }
                 }
-                if Self.crossesItself(grid) { crossed.insert(f.id) }
+                if FanTests.crossesItself(grid) { crossed.insert(f.id) }
                 // Where it faces never turns over from one cell to the next.
                 func normal(_ i: Int, _ j: Int) -> SIMD3<Double> {
-                    simd_cross(grid[i + 1][j] - grid[i][j], grid[i][j + 1] - grid[i][j])
+                    // At the very tip the root and the middle rib run in one line, so by the diagonals.
+                    if f.place == .end {
+                        return simd_cross(grid[i + 1][j + 1] - grid[i][j], grid[i][j + 1] - grid[i + 1][j])
+                    }
+                    return simd_cross(grid[i + 1][j] - grid[i][j], grid[i][j + 1] - grid[i][j])
                 }
                 for i in 1..<columns {
                     for j in 0..<rows where simd_dot(normal(i, j), normal(i - 1, j)) < 0 { folded.insert(f.id) }
                 }
             }
         }
-        #expect(seen.count > 40, "\(seen.count)")
-        #expect(crossed == [])
-        #expect(folded == [])
     }
 
     /// Ribs that lean toward each other are stopped before they meet. Those of real fans
@@ -283,9 +351,13 @@ import simd
                 }
             }
         }
+        // In order of where they begin, so that those that begin too far on need no look.
+        triangles.sort { $0.low.x < $1.low.x }
         for t in triangles {
             let u = t.b - t.a, v = t.c - t.a, n = simd_cross(u, v)
-            for other in triangles where abs(other.i - t.i) > 1 || abs(other.j - t.j) > 1 {
+            for other in triangles {
+                if other.low.x > t.high.x { break }
+                guard abs(other.i - t.i) > 1 || abs(other.j - t.j) > 1 else { continue }
                 if any(other.low .> t.high) || any(other.high .< t.low) { continue }
                 for (p, q) in [(other.a, other.b), (other.b, other.c), (other.c, other.a)] {
                     let from = simd_dot(n, p - t.a), to = simd_dot(n, q - t.a)
@@ -300,12 +372,11 @@ import simd
     }
 
     /// The root lies on the outer side of the bend, and the sheet widens from it.
-    @Test func fansOpenOnTheOutsideOfTheBend() {
+    @Test func fansOpenOnTheOutsideOfTheBend() async {
         var outward = 0.0, count = 0.0, widened = 0, outside = 0
         var forms: Set<[Int]> = []
-        for seed in 1...4 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 1000, seed: seed)
-            for f in organism.fans where f.reach > 3 * f.size {
+        for organism in await Self.lives.value.map(\.organism) {
+            for f in organism.fans where f.place == .side && f.reach > 3 * f.size {
                 let limb = organism.branch(id: f.branch)!
                 var bend = SIMD2<Double>.zero
                 for step in 0...20 { bend += limb.line.bend(at: f.root.start + f.root.length * Double(step) / 20) }
@@ -330,31 +401,11 @@ import simd
     // MARK: Space
 
     /// Ribs only ever advance to places that are clear of limbs.
-    @Test(arguments: [1, 2] as [UInt64])
-    func newGroundIsClear(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
-        var known: [Int: Fan] = [:], advanced = 0, trespassed = 0
-        while organism.tick < 9000 {
-            organism.step()
-            guard organism.tick % 4 == 3 else { continue }
-            for f in organism.fans {
-                if let before = known[f.id], f.age > before.age {
-                    let limb = organism.branch(id: f.branch)!
-                    for k in f.ribs.indices where f.ribs[k].reach > before.ribs[k].reach {
-                        let u = Double(k) / 12, tip = f.point(along: u, out: 1, on: limb)
-                        guard f.ribs[k].reach > 1.05 * limb.surfaceRadius(at: f.root.start + u * f.root.length) else { continue }
-                        advanced += 1
-                        for ball in organism.tissue.query(tip, reach: 0)
-                        where ball.branch != f.branch && Double(ball.radius) > organism.config.fanIndifference * f.gauge {
-                            trespassed += 1
-                        }
-                    }
-                }
-                known[f.id] = f
-            }
-        }
-        #expect(advanced > 5000, "\(advanced)")
-        #expect(trespassed == 0)
+    @Test(arguments: [1, 2, 3, 4])
+    func newGroundIsClear(seed: Int) async {
+        let life = await Self.lives.value[seed - 1]
+        #expect(life.advanced > 5000, "\(life.advanced)")
+        #expect(life.trespassed == 0)
     }
 
     /// A wall in front of a growing fan stops the ribs that meet it, but not for ever.
@@ -415,13 +466,12 @@ import simd
     }
 
     /// What a save leaves out must follow from what it holds.
-    @Test(arguments: [1, 2, 3] as [UInt64])
-    func theVeilFollowsFromTheFans(seed: UInt64) {
-        func life(rebuilding: Bool) -> UInt64 {
-            let organism = Organism(seed: seed, config: Self.small)
+    @Test(arguments: [1, 2, 3])
+    func theVeilFollowsFromTheFans(seed: Int) async {
+        func rebuilt() -> UInt64 {
+            let organism = Organism(seed: UInt64(seed), config: Self.small)
             for _ in 0..<6 {
                 organism.advance(ticks: 1100)
-                guard rebuilding else { continue }
                 let before = organism.veil.query(.zero, reach: 1000)
                 #expect(before.contains { $0.branch < 0 })
                 organism.veil = SpatialHash()
@@ -443,66 +493,180 @@ import simd
             organism.advance(ticks: 2000)
             return organism.stateDigest()
         }
-        #expect(life(rebuilding: true) == life(rebuilding: false))
+        // As in the life in which nobody touched it.
+        let untouched = await Self.lives.value[seed - 1].digest
+        #expect(rebuilt() == untouched)
     }
 
     // MARK: Formation
 
-    /// Pooled over seeds and time, as single ones vary widely.
-    @Test func greatLimbsBearGreatFans() {
-        typealias Sample = (great: Int, limbs: Int, bearing: Int, furthest: Double)
-        let samples = UnsafeMutableBufferPointer<Sample>.allocate(capacity: 16)
-        samples.initialize(repeating: (0, 0, 0, 0))
-        defer { samples.deallocate() }
-        // Each life on a thread of its own.
-        DispatchQueue.concurrentPerform(iterations: 4) { index in
-            let organism = Self.grown(seconds: 800, seed: UInt64(index + 1), .standard)
-            for round in 0..<4 {
-                organism.advance(ticks: 2000)
-                let main = organism.branches.filter { $0.isLiving && $0.generation <= 3 }
-                var sample: Sample = (0, main.count, main.filter { !$0.fans.isEmpty }.count, 0)
-                for f in organism.fans where f.vitality > 0.2 {
-                    let limb = organism.branch(id: f.branch)!
-                    let radius = limb.surfaceRadius(at: (f.root.start + f.root.end) / 2)
-                    let ends = Self.ends(f, on: limb)
-                    let reach = ends.map { simd_distance($0.root, $0.tip) }.max()! / radius
-                    let width = ends.flatMap { a in ends.map { simd_distance(a.tip, $0.tip) } }.max()! / radius
-                    guard limb.generation <= 3, radius > 0.8, reach >= 3, width >= 3 else { continue }
-                    sample.great += 1
-                    sample.furthest = max(sample.furthest, reach * radius)
+    /// What four lives of the standard configuration show between 1000 and 1600 s. Pooled, as
+    /// single ones vary widely, and grown once for all tests that ask about it.
+    fileprivate struct Pool {
+        var great = 0, limbs = 0, bearing = 0, samples = 0, furthest = 0.0
+        /// Distinct fans by where they are rooted.
+        var outer: Set<[Int]> = [], closing: Set<[Int]> = [], ends: [[Int]: End] = [:]
+        /// Turns of the closing sections of limbs of generation 0 to 3 that have come to rest.
+        var closed: [[Int]: Double] = [:]
+
+        /// A fan at the end of a resting limb, in units of its `gauge`.
+        struct End {
+            /// How far it goes beyond the tip, along the limb's direction there.
+            var ahead: Double
+            /// How far ribs go to either side of the limb where they leave it; the lesser and the greater.
+            var narrow, wide: Double
+            /// Between the longest rib and that direction, in radians.
+            var angle: Double
+            /// Of the longest rib.
+            var reach: Double
+            var isGreat: Bool
+        }
+
+        mutating func look(at organism: Organism, seed: Int) {
+            samples += 1
+            let main = organism.branches.filter { $0.isLiving && $0.generation <= 3 }
+            limbs += main.count
+            bearing += main.filter { !$0.fans.isEmpty }.count
+            for limb in organism.branches where limb.generation <= 3 && limb.isAtRest {
+                guard let start = limb.closingStart, limb.length == limb.closingLength else { continue }
+                closed[[seed, limb.id]] = FanTests.turns(of: limb, from: start)
+            }
+            for f in organism.fans where f.vitality > 0.2 {
+                let limb = organism.branch(id: f.branch)!, id = [seed, f.id]
+                // A limb runs out within the sheet at its end, whose scale goes by where that begins.
+                let isEnd = limb.isAtRest && f.root.end > limb.length - 0.6 * f.gauge
+                let radius = limb.surfaceRadius(at: isEnd ? f.root.start : (f.root.start + f.root.end) / 2)
+                let ribs = FanTests.ends(f, on: limb)
+                let reach = ribs.map { simd_distance($0.root, $0.tip) }.max()!
+                let width = ribs.flatMap { a in ribs.map { simd_distance(a.tip, $0.tip) } }.max()!
+                let isGreat = limb.generation <= 3 && radius > 0.8 && reach >= 3 * radius && width >= 3 * radius
+                if isGreat {
+                    great += 1
+                    furthest = max(furthest, reach)
                 }
-                samples[4 * index + round] = sample
+                guard f.reach > 3 * f.gauge else { continue }
+                if isEnd {
+                    let tip = limb.sample(at: limb.length), ahead = tip.frame.tangent
+                    let outward = ribs.enumerated().map { k, rib in
+                        simd_dot(rib.tip - rib.root, f.base(at: Double(k) / Double(ribs.count - 1), on: limb).outside)
+                    }
+                    let sides = [outward.max()!, -outward.min()!]
+                    let longest = f.ribs.indices.max { f.ribs[$0].reach < f.ribs[$1].reach }!
+                    let way = simd_normalize(ribs[longest].tip - ribs[longest].root)
+                    ends[id] = End(ahead: ribs.map { simd_dot($0.tip - tip.position, ahead) }.max()! / f.gauge,
+                                   narrow: sides.min()! / f.gauge, wide: sides.max()! / f.gauge,
+                                   angle: acos(min(1, simd_dot(way, ahead))), reach: f.reach / f.gauge, isGreat: isGreat)
+                } else if let start = limb.closingStart, f.root.end > start, FanTests.turns(of: limb, from: start) > 1 {
+                    closing.insert(id)
+                } else if f.root.end < limb.length - 2 * f.gauge {
+                    outer.insert(id)
+                }
             }
         }
-        let great = samples.reduce(0) { $0 + $1.great }, limbs = samples.reduce(0) { $0 + $1.limbs }
-        let bearing = samples.reduce(0) { $0 + $1.bearing }, furthest = samples.map(\.furthest).max()!
-        let mean = Double(great) / Double(samples.count), share = Double(bearing) / Double(limbs)
+
+        mutating func add(_ other: Pool) {
+            great += other.great
+            limbs += other.limbs
+            bearing += other.bearing
+            samples += other.samples
+            furthest = max(furthest, other.furthest)
+            outer.formUnion(other.outer)
+            closing.formUnion(other.closing)
+            ends.merge(other.ends) { $1 }
+            closed.merge(other.closed) { $1 }
+        }
+    }
+
+    private static let pool = Shared {
+        await StandardLife.all.value.reduce(into: Pool()) { $0.add($1.pool) }
+    }
+
+    /// The first 1600 s of seeds 1 to 4 in the standard configuration, grown once for all.
+    struct StandardLife {
+        /// As it was at the end. `LongevityTests` goes on from there with the first.
+        let organism: Organism
+        /// From one look to the next: every second for 700 s, then up to 40 s.
+        var history: [(time: Double, yolk: Double, stats: OrganismStats)] = []
+        /// Its limbs of the first generation at 1000 s.
+        var greatLimbs: Set<BranchID> = []
+        fileprivate var pool = Pool()
+
+        static let all = Shared { await parallel(4) { StandardLife(seed: $0 + 1) } }
+
+        private init(seed: Int) {
+            organism = Organism(seed: UInt64(seed), config: .standard)
+            while organism.tick < 16_000 {
+                organism.advance(ticks: organism.tick < 7000 ? 10 : organism.tick < 7200 ? 200 : 400)
+                history.append((organism.time, organism.economy.yolk, organism.stats))
+                if organism.tick == 10_000 {
+                    greatLimbs = Set(organism.branches.filter { $0.generation == 1 }.map(\.id))
+                }
+                if organism.tick >= 10_000, organism.tick % 2000 == 0 { pool.look(at: organism, seed: seed) }
+            }
+        }
+    }
+
+    /// How often the tangent goes round between `start` and the tip.
+    private static func turns(of limb: Branch, from start: Double) -> Double {
+        var angle = 0.0, s = start
+        while s < limb.length {
+            let next = min(((s / limb.spacing + 1e-9).rounded(.down) + 1) * limb.spacing, limb.length)
+            angle += simd_length(limb.line.bend(at: s)) * (next - s)
+            s = next
+        }
+        return angle / (2 * .pi)
+    }
+
+    @Test func greatLimbsBearGreatFans() async {
+        let pool = await Self.pool.value
+        let mean = Double(pool.great) / Double(pool.samples), share = Double(pool.bearing) / Double(pool.limbs)
         #expect(mean > 5 && mean < 20, "\(mean)")
-        #expect(furthest > 15, "\(furthest)")
+        #expect(pool.furthest > 15, "\(pool.furthest)")
         // And most limbs go without.
         #expect(share > 0.05 && share < 0.35, "\(share)")
     }
 
-    /// Whatever forms takes its first step in its first turn, unless its limb has just run out.
-    @Test(arguments: [1, 2, 3] as [UInt64])
-    func everyFanGrowsFromItsFirstTurn(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small)
-        var idle: Set<Int> = [], barred: Set<Int> = [], newborn: [Fan] = [], starved = 0
-        while organism.tick < 12_000 {
-            organism.step()
-            for f in organism.fans where f.age > 0 && f.reach == 0 { idle.insert(f.id) }
-            for f in newborn where organism.fan(id: f.id) == nil {
-                let isPoor = organism.branch(id: f.branch).map {
-                    $0.energy < (Organism.sheetReserve + 0.01) * $0.capacity(organism.config)
-                } ?? true
-                if isPoor { starved += 1 } else { barred.insert(f.id) }
-            }
-            newborn = organism.fans.filter { $0.reach == 0 }
+    /// Along the outer stretch of a limb, on its closing spiral, and around its end.
+    @Test func fansTakeAllThreePlaces() async {
+        let pool = await Self.pool.value
+        #expect(pool.outer.count > 10, "\(pool.outer.count)")
+        #expect(pool.closing.count > 5, "\(pool.closing.count)")
+        let around = pool.ends.values.filter { $0.narrow > 1 }
+        #expect(around.count > 20, "\(around.count) of \(pool.ends.count)")
+        #expect(around.filter(\.isGreat).count > 3, "\(around.filter(\.isGreat).count)")
+    }
+
+    /// The limb runs out into the sheet, which carries on well past the tip and on both sides.
+    @Test func endFansOpenAroundTheTip() async {
+        let ends = await Self.pool.value.ends.values
+        #expect(ends.count > 20, "\(ends.count)")
+        func share(_ holds: (Pool.End) -> Bool) -> Double {
+            Double(ends.filter(holds).count) / Double(max(1, ends.count))
         }
-        #expect(organism.economy.fans.formed > 30)
-        #expect(idle == [])
-        #expect(barred == [])
-        #expect(starved < 5, "\(starved)")
+        #expect(share { $0.ahead > 2 } > 0.9, "\(share { $0.ahead > 2 })")
+        let both = share { $0.narrow > 1 && $0.narrow > 0.25 * $0.wide }
+        #expect(both > 0.8, "\(both)")
+        #expect(share { $0.angle < 0.7 } > 0.8, "\(share { $0.angle < 0.7 })")
+    }
+
+    /// Some limbs of the first generations end in an open sweep. Most still curl up.
+    @Test func fiddleheadsRemainTheCommonEnd() async {
+        let turns = await Self.pool.value.closed.values
+        let open = Double(turns.filter { $0 < 0.6 }.count) / Double(turns.count)
+        #expect(turns.count > 100, "\(turns.count)")
+        #expect(open > 0.15 && open < 0.5, "\(open)")
+        // Nothing in between.
+        #expect(turns.allSatisfy { $0 < 0.6 || $0 >= 1 - 1e-9 })
+    }
+
+    /// Whatever forms takes its first step in its first turn, unless its limb has just run out.
+    @Test(arguments: [1, 2, 3, 4])
+    func everyFanGrowsFromItsFirstTurn(seed: Int) async {
+        let life = await Self.lives.value[seed - 1]
+        #expect(life.seen["formed", default: 0] > 30)
+        #expect(life.idle == [])
+        #expect(life.barred == [])
+        #expect(life.starved < 5, "\(life.starved)")
     }
 
     @Test func theCountIsBoundedAndEitherDensityPreventsThem() {
@@ -519,16 +683,19 @@ import simd
         let bare = Self.grown(seconds: 300, config)
         #expect(bare.economy.fans.formed == 0 && bare.veil.count == 0)
         #expect(Self.grown(seconds: 150, .referenceLaw).fans.isEmpty)
+        // Nor do limbs run out for fans that cannot come.
+        func inclined(_ config: SimConfig) -> Int { few.branches.filter { $0.inclinesToOpen(config) }.count }
+        #expect(inclined(few.config) > 10, "\(inclined(few.config))")
+        #expect(inclined(none.config) == 0 && inclined(bare.config) == 0)
     }
 
-    @Test func everyFactorTellsPlacesApartAndFamiliesDiffer() {
+    @Test func everyFactorTellsPlacesApartAndFamiliesDiffer() async {
         let factors: [KeyPath<MembraneScore, Double>] = [
             \.proximity, \.ancestry, \.curvature, \.tension, \.velocity, \.age, \.energy, \.space,
         ]
         var values = [[Double]](repeating: [], count: factors.count)
         var inclined = (sum: 0.0, count: 0.0), all = (sum: 0.0, count: 0.0)
-        for seed in 1...4 as ClosedRange<UInt64> {
-            let organism = Self.grown(seconds: 900, seed: seed)
+        for organism in await Self.lives.value.map(\.organism) {
             for site in organism.branches.flatMap({ organism.fanSites(on: $0) }) {
                 let score = organism.score(organism.settled(site))
                 for (k, factor) in factors.enumerated() { values[k].append(score[keyPath: factor]) }
@@ -713,6 +880,15 @@ import simd
         for (name, field) in fields { #expect(isNoticed { $0[keyPath: field] += 1e-9 }, "\(name)") }
         #expect(isNoticed { $0.isTorn.toggle() })
         #expect(isNoticed { $0.ribs[3].isStalled.toggle() })
+        func digest(_ place: Fan.Place) -> UInt64 {
+            let fan = organism.fans[index]
+            let site = FanSite(branch: organism.branch(id: fan.branch)!, place: place, root: fan.root, azimuth: fan.azimuth,
+                               size: fan.size, radius: 1, turning: 0)
+            var digest = StateDigest()
+            Fan(id: fan.id, site: site, ribs: fan.ribs, seed: fan.seed).digest(into: &digest)
+            return digest.value
+        }
+        #expect(digest(.side) != digest(.end))
         // What only observers use is left out.
         #expect(!isNoticed { $0.revision += 1 })
         #expect(!isNoticed { $0.reported[0] += 1 })
@@ -729,9 +905,9 @@ import simd
         #expect(organism.stateDigest() != original)
     }
 
-    @Test func fansSurviveCoding() throws {
-        let fans = Self.grown(seconds: 700).fans
-        #expect(fans.count > 5)
+    @Test func fansSurviveCoding() async throws {
+        let fans = await Self.lives.value.flatMap(\.organism.fans)
+        #expect(Set(fans.map(\.place)).count == 2)
         for var fan in fans {
             let copy = try JSONDecoder().decode(Fan.self, from: JSONEncoder().encode(fan))
             // Observers' notes, and what `hang` puts back.

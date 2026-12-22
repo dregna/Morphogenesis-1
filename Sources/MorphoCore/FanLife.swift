@@ -2,10 +2,10 @@ import Foundation
 import simd
 
 extension Organism {
-    /// A fan grows once in this many turns, half of all at a time.
-    static let fanRhythm = 2
-    /// A rib that something blocks looks again once in this many turns.
-    private static let fanPatience = 8
+    /// A fan grows once in this many turns, a third of all at a time.
+    static let fanRhythm = 3
+    /// A rib that something blocks looks again once in this many turns: a multiple of the above.
+    private static let fanPatience = 9
     /// How much longer a margin takes to widen than a web, which has two limbs to feed it.
     private static let marginDelay = 3.0
     /// The most by which a fan gains in size in one turn, relative to what it has.
@@ -42,9 +42,8 @@ extension Organism {
     private func tend(_ fan: inout Fan, _ branch: Branch, for duration: Double) {
         let holders = SheetHolders(a: branch, b: nil, accounts: \.fans)
         fan.age += duration
-        let middle = (fan.root.start + fan.root.end) / 2
         // A limb may stouten at once when it bears a new load; the fan follows gradually.
-        let size = fanSize(branch, radius: branch.surfaceRadius(at: middle))
+        let size = fanSize(branch, radius: branch.surfaceRadius(at: fan.measuredAt))
         fan.size = max(fan.size, min(size, fan.size * (1 + Self.fanSwelling)))
         let age = senescence(of: fan)
         let (supply, left) = feed(&fan, by: holders, for: duration)
@@ -99,7 +98,6 @@ extension Organism {
         let pace = config.fanGrowth * branch.fullVelocity * duration * fan.nourishment
         let near = 0.5 * fan.gauge, nearest = 0.15 * fan.gauge
         var lines = [(base: Fan.Base, course: Fan.Course)?](repeating: nil, count: 2 * last + 1)
-        var buffer: [SpatialHash.Entry] = []
         /// At a rib, or halfway to the next.
         func point(_ half: Int, _ distance: Double) -> SIMD3<Double> {
             let u = Double(half) / Double(2 * last)
@@ -107,6 +105,7 @@ extension Organism {
             lines[half] = (base, course)
             return base.point(on: course, distance: distance)
         }
+        var advances: [(rib: Int, step: Double, line: [SIMD3<Double>])] = []
         for k in fan.ribs.indices {
             let rib = fan.ribs[k]
             // The tissue holds together: none runs far ahead of the ribs beside it, so that a
@@ -116,49 +115,74 @@ extension Organism {
             guard goal - rib.reach > 0.02 * fan.gauge, !rib.isStalled || isLooking else { continue }
             // The margin of a young fan spreads fast and slows down as it nears its goal.
             let ease = min(1, 0.25 + 2 * (1 - rib.reach / goal))
-            let step = min(goal - rib.reach, pace * rib.share * ease)
+            // Never so far at once that something fine could lie in between unnoticed.
+            let step = min(goal - rib.reach, pace * rib.share * ease, near)
             let distance = rib.reach + step
             // Tissue follows on both sides as far as the next ribs, which may lag behind.
             let line = (max(0, 2 * k - 2)...min(2 * last, 2 * k + 2)).map { point($0, distance) }
-            let radius = lines[2 * k]!.base.radius
-            let room = room(about: line, on: branch, size: fan.gauge, distance: distance, radius: radius,
-                            within: near, except: fan.id, buffer: &buffer)
-            fan.ribs[k].isStalled = room < nearest
-            if room >= nearest { reaches[k] = rib.reach + step * min(1, room / near) }
+            advances.append((k, step, line))
+        }
+        // Neighbours have much the same surroundings, and looking for those is dear.
+        var around = Surroundings()
+        for first in stride(from: 0, to: advances.count, by: 3) {
+            let group = advances[first..<min(first + 3, advances.count)]
+            look(around: group.flatMap(\.line), within: near, size: fan.gauge, except: fan.id, into: &around)
+            for (k, step, line) in group {
+                let radius = lines[2 * k]!.base.radius
+                let room = room(about: line, in: around, on: branch, distance: fan.ribs[k].reach + step, radius: radius,
+                                own: fan.ownStretch(radius: radius), within: near)
+                fan.ribs[k].isStalled = room < nearest
+                if room >= nearest { reaches[k] = fan.ribs[k].reach + step * min(1, room / near) }
+            }
         }
         return reaches
+    }
+
+    /// Balls that may be in the way of a sheet: of limbs, and of other sheets.
+    struct Surroundings {
+        var limbs: [SpatialHash.Entry] = [], sheets: [SpatialHash.Entry] = []
+    }
+
+    /// Finds what lies within `within` of any line through `points`, and more, for a sheet of
+    /// a given size. Twigs are no obstacle: the sheet grows around them.
+    func look(around points: [SIMD3<Double>], within: Double, size: Double, except own: Int?,
+              into result: inout Surroundings) {
+        let middle = points.reduce(.zero, +) / Double(points.count)
+        let reach = points.reduce(0) { max($0, simd_distance($1, middle)) } + within + 1e-4 * size
+        let finest = config.fanIndifference * size
+        tissue.collect(around: middle, reach: reach, finest: finest, into: &result.limbs)
+        result.limbs.removeAll { Double($0.radius) <= finest }
+        guard veil.count > 0 else { return result.sheets.removeAll() }
+        veil.collect(around: middle, reach: reach, finest: finest, into: &result.sheets)
+        result.sheets.removeAll { Double($0.radius) <= finest || $0.branch == own.map { -$0 } }
     }
 
     /// How far the nearest obstacle is from a line across a sheet, if closer than `within`.
     /// `distance` is how far out on its ribs the line lies, and `radius` the limb's there.
     ///
-    /// Within the limb nothing is in its way, and the limb itself only where the sheet would
-    /// come back to it. Twigs are no obstacle: the sheet grows around them.
-    func room(about line: [SIMD3<Double>], on branch: Branch, size: Double, distance: Double, radius: Double,
-              within: Double, except own: Int?, buffer: inout [SpatialHash.Entry]) -> Double {
+    /// Within the limb nothing is in its way, and the limb itself only past `stretch`, where
+    /// the sheet would come back to it.
+    func room(about line: [SIMD3<Double>], in around: Surroundings, on branch: Branch, distance: Double, radius: Double,
+              own stretch: Double, within: Double) -> Double {
         guard distance > radius else { return .infinity }
         let middle = line[line.count / 2], extent = line.reduce(0) { max($0, simd_distance($1, middle)) }
-        let finest = config.fanIndifference * size
         var room = Double.infinity
         func look(_ entry: SpatialHash.Entry) {
             let place = entry.position
+            // Most are further away than what counts, wherever on the line that is taken.
+            let beyond = min(room, within) + Double(entry.radius) + extent
+            guard beyond > 0, simd_distance_squared(place, middle) < beyond * beyond else { return }
             var square = simd_distance_squared(place, line[0])
-            for (from, to) in zip(line, line.dropFirst()) {
-                let way = to - from, length = simd_length_squared(way)
+            for k in 1..<max(1, line.count) {
+                let from = line[k - 1], way = line[k] - from, length = simd_length_squared(way)
                 let x = length > 0 ? min(max(simd_dot(place - from, way) / length, 0), 1) : 0
                 square = min(square, simd_distance_squared(place, from + x * way))
             }
             let gap = square.squareRoot() - Double(entry.radius)
             if gap < within { room = min(room, gap) }
         }
-        tissue.collect(around: middle, reach: extent + within, finest: finest, into: &buffer)
-        for entry in buffer where Double(entry.radius) > finest {
-            if entry.branch == branch.id, distance < 4 * radius { continue }
-            look(entry)
-        }
-        guard veil.count > 0 else { return room }
-        veil.collect(around: middle, reach: extent + within, finest: finest, into: &buffer)
-        for entry in buffer where Double(entry.radius) > finest && entry.branch != own.map({ -$0 }) { look(entry) }
+        for entry in around.limbs where entry.branch != branch.id || distance >= stretch { look(entry) }
+        around.sheets.forEach(look)
         return room
     }
 

@@ -578,7 +578,9 @@ import simd
     }
 
     private static let pool = Shared {
-        await StandardLife.all.value.reduce(into: Pool()) { $0.add($1.pool) }
+        var pool = Pool()
+        for life in StandardLife.all { pool.add(await life.value.pool) }
+        return pool
     }
 
     /// The first 1600 s of seeds 1 to 4 in the standard configuration, grown once for all.
@@ -591,7 +593,8 @@ import simd
         var greatLimbs: Set<BranchID> = []
         fileprivate var pool = Pool()
 
-        static let all = Shared { await parallel(4) { StandardLife(seed: $0 + 1) } }
+        /// Each by itself, so that nobody waits for more of them than needed.
+        static let all = (1...4).map { seed in Shared { StandardLife(seed: seed) } }
 
         private init(seed: Int) {
             organism = Organism(seed: UInt64(seed), config: .standard)

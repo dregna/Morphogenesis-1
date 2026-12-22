@@ -175,6 +175,38 @@ import simd
         }.sorted()
     }
 
+    /// Two limbs may agree in every number of their closing sections and yet bend differently,
+    /// so the digest must tell an open sweep from a fiddlehead by itself.
+    @Test func theDigestTellsAnOpenEndFromAFiddlehead() throws {
+        var random = RandomStream(seed: 1, label: "trajectory")
+        let config = SimConfig.standard
+        var open = Trajectory(scale: 1, sense: 1, config: config, random: &random)
+        let tip = Trajectory.ClosingTip(length: 0, radius: 0.2, bend: .zero, nextNode: 0, spacing: config.latticeSpacing,
+                                        steering: .zero)
+        _ = open.sweep(from: tip, milestones: { _ in .infinity }, config: config)
+        #expect(open.endsOpen)
+
+        // The same with nothing but that flag turned, which is private: the one byte that
+        // makes it a fiddlehead and leaves all else as it was.
+        try #require(_isPOD(Trajectory.self))
+        let variants = (0..<MemoryLayout<Trajectory>.size).compactMap { offset -> Trajectory? in
+            var copy = open
+            let isSet = withUnsafeMutableBytes(of: &copy) { bytes in
+                guard bytes[offset] == 1 else { return false }
+                bytes[offset] = 0
+                return true
+            }
+            return isSet && !copy.endsOpen && copy.closingStart == open.closingStart ? copy : nil
+        }
+        try #require(variants.count == 1)
+        func digest(_ trajectory: Trajectory) -> UInt64 {
+            var digest = StateDigest()
+            trajectory.digest(into: &digest)
+            return digest.value
+        }
+        #expect(digest(open) != digest(variants[0]))
+    }
+
     @Test(arguments: [SimConfig.referenceLaw, .standard], [1, 2, 3] as [UInt64])
     func growthSpansThreeDimensions(config: SimConfig, seed: UInt64) {
         let organism = grown(config, to: 45, seed: seed)

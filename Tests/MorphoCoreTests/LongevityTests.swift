@@ -9,7 +9,7 @@ import simd
     @Test(arguments: [1, 2, 3, 4])
     func theFirstBurstOfGrowthKeepsToTheBudgets(seed: Int) async {
         let config = SimConfig.standard
-        let history = await FanTests.StandardLife.all.value[seed - 1].history.filter { $0.time < 700.5 }
+        let history = await FanTests.StandardLife.all[seed - 1].value.history.filter { $0.time < 700.5 }
         #expect(history.count == 700)
         var most = (tips: 0, living: 0, retained: 0)
         for (_, _, stats) in history {
@@ -22,14 +22,20 @@ import simd
         #expect(most.retained <= config.maxRetained)
     }
 
-    /// Goes on with the first of the shared lives, which nobody else does.
-    @Test func theStandardOrganismLivesWithinItsBudgets() async {
-        let config = SimConfig.standard, life = await FanTests.StandardLife.all.value[0], organism = life.organism
+    /// The first of the shared lives as soon as it is there, which goes on to 2600 s, and its
+    /// history until then. This takes longest of all, so it goes ahead. Nobody else goes on with it.
+    private static let elder = Shared {
+        let life = await FanTests.StandardLife.all[0].value
         var history = life.history.map(\.stats)
-        while organism.tick < 26_000 {
-            organism.advance(ticks: 400)
-            history.append(organism.stats)
+        while life.organism.tick < 26_000 {
+            life.organism.advance(ticks: 400)
+            history.append(life.organism.stats)
         }
+        return (life: life, history: history)
+    }
+
+    @Test func theStandardOrganismLivesWithinItsBudgets() async {
+        let config = SimConfig.standard, (life, history) = await Self.elder.value, organism = life.organism
         for stats in history where stats.age > 1000.5 {
             #expect(stats.living < config.maxLiving)
             #expect(stats.retained < config.maxRetained)

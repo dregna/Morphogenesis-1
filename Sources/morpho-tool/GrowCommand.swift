@@ -5,14 +5,11 @@ import simd
 
 /// `grow`: one organism, and a table of its populations by age.
 struct GrowCommand {
-    struct UsageError: Error, CustomStringConvertible {
-        let description: String
-    }
-
     private var seed: UInt64 = 1
     private var duration = 3600.0
     private var rows = 20
     private var config = SimConfig.standard
+    private var destination: URL?
 
     init(arguments: [String]) throws {
         var rest = arguments[...]
@@ -32,13 +29,15 @@ struct GrowCommand {
                 rows = number
             case "--config":
                 config = try SimConfig.load(from: URL(fileURLWithPath: value))
+            case "--save":
+                destination = URL(fileURLWithPath: value)
             default:
                 throw UsageError(description: "unknown option \(option)")
             }
         }
     }
 
-    func run() {
+    func run() throws {
         let organism = Organism(seed: seed, config: config)
         let baseline = Self.footprint()
         let ticks = Int((duration / config.timeStep).rounded())
@@ -80,6 +79,7 @@ struct GrowCommand {
             + "\(before.deaths) deaths, \(before.collapses) collapses, \(before.fused) fused now, "
             + "generation \(before.deepestLivingGeneration), \(before.activeLineages) lineages, "
             + "digest \(String(organism.stateDigest(), radix: 16))")
+        if let destination { try SaveFile(organism: organism, life: UUID()).encode().write(to: destination) }
     }
 
     /// Largest distance of any tip from the origin.

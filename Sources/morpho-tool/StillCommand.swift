@@ -1,0 +1,108 @@
+import Foundation
+import ImageIO
+import Metal
+import MorphoCamera
+import MorphoCore
+import MorphoRender
+import UniformTypeIdentifiers
+
+/// `still`: pictures of one organism, and what they cost.
+struct StillCommand {
+    private var seed: UInt64 = 1
+    private var age = 600.0
+    private var file: URL?
+    private var profile = RenderProfile.interactive
+    /// Every `--out` belongs to the latest `--pose`.
+    private var pictures: [(pose: StillPose, name: String, out: URL)] = []
+    private var repeats = 0
+
+    static let usage = """
+        morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
+                          [--size WxH] [--time FRAMES] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
+        """
+
+    init(arguments: [String]) throws {
+        var rest = arguments[...]
+        var pose = (StillPose.whole, "whole")
+        while let option = rest.popFirst() {
+            guard let value = rest.popFirst() else { throw UsageError(description: "\(option) needs a value") }
+            func fail() -> UsageError { UsageError(description: "invalid value \(value) for \(option)") }
+            switch option {
+            case "--seed":
+                guard let number = UInt64(value) else { throw fail() }
+                seed = number
+            case "--age":
+                guard let number = Double(value), number >= 0, number.isFinite else { throw fail() }
+                age = number
+            case "--load":
+                file = URL(fileURLWithPath: value)
+            case "--profile":
+                guard let kind = RenderProfile.Kind(rawValue: value) else { throw fail() }
+                profile = .named(kind)
+            case "--size":
+                let numbers = value.split(separator: "x").compactMap { Int($0) }
+                guard numbers.count == 2, numbers.allSatisfy({ 1...5120 ~= $0 }) else { throw fail() }
+                (profile.width, profile.height) = (numbers[0], numbers[1])
+            case "--time":
+                guard let number = Int(value), number > 0 else { throw fail() }
+                repeats = number
+            case "--pose":
+                guard let found = StillPose(value) else { throw fail() }
+                pose = (found, value)
+            case "--out":
+                pictures.append((pose.0, pose.1, URL(fileURLWithPath: value)))
+            default:
+                throw UsageError(description: "unknown option \(option)")
+            }
+        }
+        if pictures.isEmpty { throw UsageError(description: "--out is missing") }
+    }
+
+    func run() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
+        let organism: Organism
+        if let file {
+            organism = try SaveFile.decode(Data(contentsOf: file)).organism
+        } else {
+            organism = Organism(seed: seed, config: .standard)
+            organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
+        }
+        let renderer = try Renderer(device: device)
+        renderer.profile = profile
+        let start = Date()
+        let delta = SceneBuilder().delta(from: organism)
+        let built = Date()
+        try renderer.apply(delta)
+        print(String(format: "seed %d at %.0f s: %d limbs, %d nodes; scene built in %.0f ms, applied in %.0f ms",
+                     organism.config.seed, organism.time, delta.changedLimbs, delta.changedNodes,
+                     built.timeIntervalSince(start) * 1e3, Date().timeIntervalSince(built) * 1e3))
+
+        for (pose, name, out) in pictures {
+            let view = pose.pose(in: organism, aspect: Double(profile.width) / Double(profile.height))
+            let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+            try Self.write(image, to: out)
+            var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
+            for _ in 0..<repeats {
+                _ = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+                times.append(renderer.stats.gpuTime)
+                cullTimes.append(renderer.stats.cullTime)
+            }
+            let stats = renderer.stats
+            func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] * 1e3 }
+            print(String(format: "%@ %dx%d: GPU %.2f ms, culling %.2f ms, %d triangles, %d pieces, %d draw calls, %d of %d limbs, geometry %.1f MB, targets %.0f MB",
+                         name, profile.width, profile.height, median(times), median(cullTimes), stats.triangles, stats.pieces,
+                         stats.drawCalls, stats.visibleLimbs, stats.limbs, Double(stats.geometryBytes) / 1_048_576,
+                         Double(stats.targetBytes) / 1_048_576))
+            let eye = view.position, target = view.position + view.forward * view.focusDistance
+            print(String(format: "  %.5f,%.5f,%.5f,%.5f,%.5f,%.5f", eye.x, eye.y, eye.z, target.x, target.y, target.z))
+        }
+    }
+
+    private static func write(_ image: CGImage, to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            throw RenderError.failed("cannot write to \(url.path)")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw RenderError.failed("cannot write to \(url.path)") }
+    }
+}

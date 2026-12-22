@@ -1,0 +1,145 @@
+import simd
+
+// The types that Swift and the shaders share. Each has one definition here and one in
+// `Shaders/Common.metal`; `GPUTypesTests` compares sizes, names and offsets of the two.
+// Positions along a limb are given as `u`, in units of its node spacing.
+
+/// A node of a centreline. It never changes once its limb has grown past it.
+struct NodeShape: Equatable {
+    /// Relative to the origin of the node's page, see `NodeStore`.
+    var x: Float, y: Float, z: Float
+    /// Octahedral, two signed 16-bit fractions.
+    var normal: UInt32
+    /// Simulation time at which the tip passed.
+    var birth: Float
+}
+
+/// The radius at a node. The limb's `girthTick` and `girthTicks` say when the one gives way to the other.
+struct NodeGirth: Equatable {
+    var before: Float
+    var now: Float
+}
+
+/// Where a limb rises from its host, see `Rooting`. No collar where `width` is 0.
+struct LimbRoot: Equatable {
+    /// Where its axis leaves the host, and where its collar ends and plain tube begins, along the limb.
+    var exit: Float = 0
+    var end: Float = 0
+    /// The place of the host next to `exit`, along the host.
+    var seat: Float = 0
+    /// How far down the host's skin the collar flares out beyond the limb's own girth. In units of the world.
+    var width: Float = 0
+}
+
+/// Everything about one limb.
+struct LimbRecord: Equatable {
+    /// Slot of the node before the first one. The limb's nodes follow it, then the node ahead of
+    /// the tip, then one more.
+    var firstNode: UInt32 = 0
+    var nodeCount: UInt32 = 0
+    /// Index of the limb on whose skin its collar rests, or `noLimb`.
+    var host: UInt32 = LimbRecord.noLimb
+    var spacing: Float = 0
+
+    /// Length at the previous and at the latest update, and the ticks in between.
+    var lengthBefore: Float = 0
+    var length: Float = 0
+    var lengthTick: Int32 = 0
+    var lengthTicks: Float = 0
+
+    /// When `NodeGirth.before` gives way to `now`, and `rootBefore` to `root`, and how many ticks that takes.
+    var girthTick: Int32 = 0
+    var girthTicks: Float = 0
+    var rootTick: Int32 = 0
+    var rootTicks: Float = 0
+
+    var rootBefore = LimbRoot()
+    var root = LimbRoot()
+
+    /// The radius is multiplied by `endScale` at the tip, and by a factor rising to 1 over the last
+    /// `endLength`. For limbs that run out into sheets; no effect at length 0.
+    var endScale: Float = 1
+    var endLength: Float = 0
+
+    // Not used by the geometry.
+    var bornAt: Float = 0
+    var pathDistance: Float = 0
+
+    var scale: Float = 0
+    var state: UInt32 = 0
+    var glow: Float = 0
+    var vigor: Float = 0
+
+    var damage: Float = 0
+    var porosity: Float = 0
+    var decay: Float = 0
+    var generation: UInt32 = 0
+
+    /// Of its energy pulses in radians, at the time `lengthTick`.
+    var pulsePhase: Float = 0
+    var pulseVelocity: Float = 0
+
+    static let noLimb = UInt32.max
+}
+
+/// One line of a collar, from its upper ring down to the host's skin, as the GPU works it out for
+/// every frame: a cubic Bézier curve. All relative to the eye.
+struct CollarColumn {
+    var top: PackedVector, topHandle: PackedVector
+    var rimHandle: PackedVector, rim: PackedVector
+    /// Along the surface and across the curve, at its two ends.
+    var topAcross: PackedVector, rimAcross: PackedVector
+    /// See `LimbRoot`.
+    var width: Float
+}
+
+struct PackedVector {
+    var x: Float, y: Float, z: Float
+}
+
+/// One piece of surface to draw.
+struct SurfacePiece: Equatable {
+    var limb: UInt32
+    var kind: UInt32
+    var from: Float
+    var to: Float
+
+    /// The tube between `from` and `to`.
+    static let tube: UInt32 = 0
+    /// The rounded end at `from`, which looks back along the limb if `to` is less.
+    static let cap: UInt32 = 1
+    /// The collar that ends at `to`.
+    static let collar: UInt32 = 2
+}
+
+/// The grid that a draw call bends into its pieces.
+struct PieceGrid {
+    /// Around the limb: 2 to this power.
+    var level: UInt32
+    /// Intervals along the limb.
+    var rows: UInt32
+}
+
+/// What is the same for a whole frame. All distances in the shaders are relative to the eye.
+struct FrameUniforms {
+    var clipFromEye = matrix_identity_float4x4
+    /// The point of the grid of `NodeStore.originGrid` next to the eye, and the eye relative to it.
+    var eyeCell = SIMD4<Float>.zero
+    var eyeOffset = SIMD4<Float>.zero
+    /// Direction toward the light.
+    var light = SIMD4<Float>.zero
+    var clay = SIMD4<Float>.zero
+    var background = SIMD4<Float>.zero
+    var ambient: Float = 0
+    /// Pixels per unit at distance 1.
+    var focalPixels: Float = 0
+    /// Largest distance in pixels between a limb's outline and its polygon.
+    var tolerance: Float = 0
+    /// In pixels. Finer limbs are drawn this stout and fade instead.
+    var minimumRadius: Float = 0
+    /// Simulation time: a tick, and the fraction of the step that follows.
+    var tick: Int32 = 0
+    var tickFraction: Float = 0
+    var exposure: Float = 1
+    var padding: Float = 0
+}

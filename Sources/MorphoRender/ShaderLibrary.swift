@@ -1,0 +1,46 @@
+import Foundation
+import Metal
+
+/// The shaders, compiled from their sources when they are needed: there is no offline compiler.
+enum ShaderLibrary {
+    /// In the order in which they build on each other.
+    static let files = ["Common", "Ring", "Collar", "Tube", "Post"]
+
+    struct CompileError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// All sources as one. `#line` makes the compiler name the file and line of an error.
+    static func source() throws -> String {
+        var source = """
+            #define nodesPerPage \(NodeStore.nodesPerPage)u
+            #define longestFoot \(Rooting.longestFoot)f
+
+            """
+        for file in files {
+            source += "#line 1 \"\(file).metal\"\n"
+            source += try String(contentsOf: directory().appendingPathComponent("\(file).metal"), encoding: .utf8)
+        }
+        return source
+    }
+
+    /// Within an application the resources lie beside its other ones, where the accessor that
+    /// the package manager generates does not look.
+    private static func directory() -> URL {
+        let name = "Morphogenesis_MorphoRender.bundle/Shaders"
+        if let url = Bundle.main.resourceURL?.appendingPathComponent(name),
+           FileManager.default.fileExists(atPath: url.path) { return url }
+        return Bundle.module.bundleURL.appendingPathComponent("Shaders")
+    }
+
+    static func make(device: MTLDevice, appending extra: String = "") throws -> MTLLibrary {
+        let options = MTLCompileOptions()
+        // The rings that neighbouring pieces share must come out the same to the bit.
+        options.preserveInvariance = true
+        do {
+            return try device.makeLibrary(source: source() + extra, options: options)
+        } catch let error as NSError where error.domain == MTLLibraryErrorDomain {
+            throw CompileError(description: "the shaders do not compile:\n\(error.localizedDescription)")
+        }
+    }
+}

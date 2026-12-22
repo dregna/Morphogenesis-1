@@ -1,19 +1,28 @@
 import Foundation
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-switch arguments.first {
-case "grow":
-    do {
-        try GrowCommand(arguments: Array(arguments.dropFirst())).run()
-    } catch {
-        FileHandle.standardError.write(Data("morpho-tool grow: \(error)\n".utf8))
-        exit(1)
-    }
-default:
-    print("""
-        usage: morpho-tool grow [--seed N] [--duration SECONDS] [--rows N] [--config FILE]
+struct UsageError: Error, CustomStringConvertible {
+    let description: String
+}
 
-        grow   Develops an organism without display and prints how it fares by simulated age.
-        """)
-    exit(arguments.isEmpty ? 0 : 1)
+let arguments = Array(CommandLine.arguments.dropFirst())
+do {
+    switch arguments.first {
+    case "grow":
+        try GrowCommand(arguments: Array(arguments.dropFirst())).run()
+    case "still":
+        try StillCommand(arguments: Array(arguments.dropFirst())).run()
+    default:
+        print("""
+            usage: morpho-tool grow [--seed N] [--duration SECONDS] [--rows N] [--config FILE] [--save FILE]
+                   \(StillCommand.usage.split(separator: "\n").joined(separator: "\n       "))
+
+            grow   Develops an organism without display and prints how it fares by simulated age.
+            still  Draws pictures of one organism and prints what they cost the GPU.
+                   POSE is \(StillPose.names).
+            """)
+        exit(arguments.isEmpty ? 0 : 1)
+    }
+} catch {
+    FileHandle.standardError.write(Data("morpho-tool \(arguments[0]): \(error)\n".utf8))
+    exit(1)
 }

@@ -64,7 +64,8 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    const device SurfacePiece *pieces [[buffer(5)]],
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
-                                   const device CollarPlace *places [[buffer(8)]]) {
+                                   const device CollarPlace *places [[buffer(8)]],
+                                   const device LimbFlow *flows [[buffer(9)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
@@ -82,10 +83,10 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.hostAge = point.hostAge;
     out.hostShare = point.hostShare;
     out.limb = piece.limb;
-    Flow flow = flowAt(records, piece.limb, point.skin.along, frame);
+    Flow flow = flowAt(flows[piece.limb], point.skin.along);
     out.flow = float2(flow.path, flow.power);
     if (point.hostShare > 0 && records[piece.limb].host != noLimb) {
-        flow = flowAt(records, records[piece.limb].host, point.hostSkin.along, frame);
+        flow = flowAt(flows[records[piece.limb].host], point.hostSkin.along);
         out.hostFlow = float2(flow.path, flow.power);
     } else {
         // So that nothing leaps where this begins.

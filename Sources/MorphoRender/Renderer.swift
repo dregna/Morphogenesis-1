@@ -47,7 +47,7 @@ public struct RenderStats: Equatable {
     public var drawCalls = 0
     public var visibleLimbs = 0
     public var limbs = 0
-    /// Seconds in which the processor chose what to draw.
+    /// Seconds in which the processor chose what to draw, and worked out the energy in the limbs.
     public var cullTime = 0.0
     /// Copied to the GPU for it.
     public var uploadedBytes = 0
@@ -104,6 +104,8 @@ public final class Renderer {
     private let airPipeline: MTLRenderPipelineState
     private let hairPipeline: MTLRenderPipelineState
     private var surfacePipelines: [SurfaceParts: MTLRenderPipelineState] = [:]
+    /// `LimbFlow`s of all limbs, for each frame in flight.
+    private var flowBuffers: [MTLBuffer]
     private let columnPipeline: MTLComputePipelineState
     private let placePipeline: MTLComputePipelineState
     /// The first finds what is in front, the second draws just that and what is empty, and the third all that lies before it.
@@ -139,6 +141,7 @@ public final class Renderer {
         store = try NodeStore(device: device)
         picture = try LimbView(device: device, framesInFlight: Self.framesInFlight, hasCollars: true)
         indexBuffers = try LimbView.indexBuffers(device)
+        flowBuffers = try (0..<Self.framesInFlight).map { _ in try Self.flowBuffer(device, count: 1 << 12) }
         library = try ShaderLibrary.make(device: device)
         shadows = try ShadowPass(device: device, library: library, framesInFlight: Self.framesInFlight)
         occlusion = try OcclusionPass(device: device, library: library)
@@ -152,6 +155,14 @@ public final class Renderer {
         // The far end is at 0, where floats are finest.
         depthStates = (Self.depthState(device, .greater, writes: true), Self.depthState(device, .equal, writes: false),
                        Self.depthState(device, .greater, writes: false))
+    }
+
+    private static func flowBuffer(_ device: MTLDevice, count: Int) throws -> MTLBuffer {
+        guard let buffer = device.makeBuffer(length: count * MemoryLayout<LimbFlow>.stride, options: .storageModeShared) else {
+            throw RenderError.outOfMemory("the energy of limbs")
+        }
+        buffer.label = "flows"
+        return buffer
     }
 
     static func depthState(_ device: MTLDevice, _ comparison: MTLCompareFunction, writes: Bool) -> MTLDepthStencilState {
@@ -210,7 +221,7 @@ public final class Renderer {
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
-        stats.geometryBytes = store.bufferBytes + picture.bytes + shadows.geometryBytes + indexBuffers.reduce(0) { $0 + $1.length }
+        stats.geometryBytes = store.bufferBytes + picture.bytes + shadows.geometryBytes + (indexBuffers + flowBuffers).reduce(0) { $0 + $1.length }
         stats.targetBytes = (targets?.bytes ?? 0) + shadows.bytes + occlusion.bytes + post.bytes
         stats.stagingBytes = store.staging.allocatedBytes
         stats.gpuTime = gpuTime.value
@@ -269,7 +280,7 @@ public final class Renderer {
     /// seconds: between the last two deltas everything moves smoothly from the one to the other.
     /// If it throws, nothing was added and nothing is lost.
     ///
-    /// `light` is the direction toward the key light in the world. It is for the caller to choose, and
+    /// `light` is the direction toward the key light in the world, `usualLight` if it is none. It is for the caller to choose, and
     /// does not follow the eye unless the caller has it do so.
     ///
     /// A picture larger than `largestTile` is drawn in parts, which takes less memory but more time.
@@ -286,7 +297,7 @@ public final class Renderer {
         if hasOcclusion { try occlusion.prepare(width: width, height: height) }
         if hasShadows { try shadows.prepareMaps(size: profile.shadowSize) }
 
-        let toLight = SIMD3<Float>(simd_normalize(light)), uniforms = self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime)
+        let toLight = Self.direction(light), uniforms = self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime)
         var lamp = ShadowUniforms()
         if hasShadows {
             lamp = shadows.aim(for: space, light: toLight, lamp: max(look.sound(\.light.lampSize), 1e-3), bounds: bounds()) {
@@ -304,6 +315,7 @@ public final class Renderer {
                 shadows.choose(index - 1, from: limbs)
             }
         }
+        let flows = store.flows(at: uniforms)
         latest.cullTime = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
 
         // From here on `slot` is this frame's, but until one of those in flight is complete its memory is not.
@@ -311,6 +323,9 @@ public final class Renderer {
         if let error = injected.preparation { throw error }
         try picture.prepare(slot: slot)
         if hasShadows { try shadows.prepare(slot: slot) }
+        if flowBuffers[slot].length < flows.count * MemoryLayout<LimbFlow>.stride {
+            flowBuffers[slot] = try Self.flowBuffer(device, count: flows.count * 3 / 2)
+        }
         latest.triangles = picture.culling.triangleCount
         latest.pieces = picture.culling.pieceCount
         latest.drawCalls = picture.batches.count
@@ -340,6 +355,7 @@ public final class Renderer {
         }
         latestFrame = (commands, hasUploads, finish)
         picture.fill(slot: slot)
+        flows.withUnsafeBytes { if let bytes = $0.baseAddress { flowBuffers[slot].contents().copyMemory(from: bytes, byteCount: $0.count) } }
         if picture.hasCollarsToShape {
             let encoder = commands.makeComputeCommandEncoder()!
             encoder.label = "collars"
@@ -372,6 +388,16 @@ public final class Renderer {
         }
         post.encode(color: targets.color, depth: targets.depth, to: target.texture, frame: uniforms, look: lookUniforms, widestBlur: look.sound(\.film.widestBlur),
                     taps: profile.lensTaps, parts: parts, into: commands, timer: timer)
+    }
+
+    /// Toward the key light if nobody says anything else: from above, and to the left of the front.
+    public static let usualLight = simd_normalize(SIMD3(-0.55, 0.72, 0.42))
+
+    static func direction(_ light: SIMD3<Double>) -> SIMD3<Float> {
+        let largest = simd_abs(light).max()
+        guard light.x.isFinite, light.y.isFinite, light.z.isFinite, largest > 0 else { return SIMD3<Float>(usualLight) }
+        // Not by the square of what may be huge or tiny.
+        return SIMD3<Float>(simd_normalize(light / largest))
     }
 
     /// Everything about the limbs, for shaders that call for `Limbs`.
@@ -433,6 +459,7 @@ public final class Renderer {
         encoder.setFragmentBytes(&lamp, length: MemoryLayout<ShadowUniforms>.stride, index: 3)
         for (index, map) in shadows.maps.enumerated() { encoder.setFragmentTexture(map, index: index) }
         encoder.setFragmentTexture(profile.occlusionTaps > 0 ? occlusion.result : nil, index: 2)
+        encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 9)
         picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline }
 
         // The air, wherever there is nothing else.
@@ -487,9 +514,16 @@ public final class Renderer {
         uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))
         uniforms.timeStep = Float(timeStep)
-        let beats = simTime * Double(look.sound(\.glow.crestSpeed) / max(look.sound(\.glow.crestSpacing), 1e-3)), beat = beats.rounded(.down)
-        (uniforms.beat, uniforms.beatPart) = (Int32(truncatingIfNeeded: Int(beat)), Float(beats - beat))
+        (uniforms.beat, uniforms.beatPart) = Self.beat(at: simTime, look)
         return uniforms
+    }
+
+    /// See `FrameUniforms.beat`.
+    static func beat(at simTime: Double, _ look: LookConfig) -> (Int32, Float) {
+        // Fast enough to be a flicker, and not backward.
+        let speed = min(max(look.sound(\.glow.crestSpeed), 0), 1000)
+        let beats = simTime * Double(speed / LookUniforms(look).crestSpacing), beat = beats.rounded(.down)
+        return (Int32(truncatingIfNeeded: Int(beat)), Float(beats - beat))
     }
 
     // MARK: Memory

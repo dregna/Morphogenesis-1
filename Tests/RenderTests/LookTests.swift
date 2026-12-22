@@ -93,15 +93,16 @@ extension RenderTests {
     // MARK: The weave
 
     /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`. It may use
-    /// `frame`, and `records` if there is a renderer that has some.
-    private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil) throws
+    /// `frame`, and `records` and `flows` if there is a renderer that has some limbs.
+    private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
         -> [SIMD2<Float>] {
         let device = try renderer?.device ?? #require(MTLCreateSystemDefaultDevice())
         let library = try ShaderLibrary.make(device: device, appending: """
 
             kernel void workOut(uint id [[thread_position_in_grid]], const device float4 *inputs [[buffer(0)]],
                                 constant LookUniforms &look [[buffer(1)]], device float2 *result [[buffer(2)]],
-                                constant FrameUniforms &frame [[buffer(3)]], const device LimbRecord *records [[buffer(4)]]) {
+                                constant FrameUniforms &frame [[buffer(3)]], const device LimbRecord *records [[buffer(4)]],
+                                const device LimbFlow *flows [[buffer(5)]]) {
                 float4 p = inputs[id];
                 float2 found;
                 \(code)
@@ -109,7 +110,7 @@ extension RenderTests {
             }
             """)
         let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "workOut")!)
-        var look = LookUniforms(LookConfig()), frame = frame
+        var look = LookUniforms(look), frame = frame
         let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!
         let commands = (renderer?.queue ?? device.makeCommandQueue()!).makeCommandBuffer()!
         renderer?.store.staging.flush(into: commands)
@@ -120,6 +121,8 @@ extension RenderTests {
         encoder.setBuffer(output, offset: 0, index: 2)
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 3)
         encoder.setBuffer(renderer?.store.records.buffer ?? output, offset: 0, index: 4)
+        let flows = renderer?.store.flows(at: frame) ?? [LimbFlow()]
+        encoder.setBuffer(device.makeBuffer(bytes: flows, length: MemoryLayout<LimbFlow>.stride * max(flows.count, 1)), offset: 0, index: 5)
         encoder.dispatchThreads(MTLSize(width: inputs.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         encoder.endEncoding()
         commands.commit()
@@ -150,6 +153,33 @@ extension RenderTests {
         #expect(open > lines * steps / 100)
         // The change of direction from step to step. About 1 at the rims, which move aside; an angle at a pore's end makes 45.
         #expect(sharpest < 2, "\(sharpest)")
+    }
+
+    /// A strand that runs aslant crosses the middle of a pore somewhere, and from the one side to the other the
+    /// pattern stands still. That may be only where the pore is clearly wider than a strand, or a strand would
+    /// be seen to end and go on beside itself.
+    @Test(.enabled(if: hasGPU, noGPU)) func strandsCrossShallowPoresWithoutALeap() throws {
+        let lines = 1500, steps = 4000, strands: Float = 6, step = 1 / Float(steps)
+        let places = (0..<lines).flatMap { line in (0..<steps).map { SIMD4(Float($0) * step / 4, Float(line) * 0.0137, 0, 0) } }
+        let found = try work(out: "Pores pores = poresAt(p.x, p.y, 1, 16, \(strands), 0.9f, 12345, look); found = float2(pores.shift, pores.hollow);", for: places)
+        var narrowest = Float.infinity
+        for line in 0..<lines {
+            // Stretches where the pattern stands still from left to right: all of it is one place of a strand.
+            // Not of a pore that reaches in from beyond the first place.
+            var width: Float = 0, isWhole = false
+            for index in 1..<steps {
+                let turn = 16 * step / 4, rate = 1 + (found[line * steps + index].x - found[line * steps + index - 1].x) / turn
+                // It is over only when the pattern clearly moves on, or rounding would cut it into pieces.
+                if rate < (width > 0 ? 0.1 : 0.05) {
+                    width += turn * strands
+                } else {
+                    if width > 0, isWhole { narrowest = min(narrowest, width) }
+                    (width, isWhole) = (0, true)
+                }
+            }
+        }
+        // In widths of a strand.
+        #expect(narrowest > 1.2 && narrowest < .infinity, "\(narrowest)")
     }
 
     /// A pore narrower than a strand would be a cut in the skin.
@@ -269,7 +299,7 @@ extension RenderTests {
         let limbs = renderer.store.limbs.filter { $0.record.host != LimbRecord.noLimb }, records = renderer.store.limbs.map(\.record)
         #expect(limbs.count > 50)
         func flows(_ places: [SIMD4<Float>]) throws -> [SIMD2<Float>] {
-            try work(out: "Flow flow = flowAt(records, uint(p.x), p.y, frame); found = float2(flow.path, flow.power);", for: places, frame: frame, of: renderer)
+            try work(out: "Flow flow = flowAt(flows[uint(p.x)], p.y); found = float2(flow.path, flow.power);", for: places, frame: frame, of: renderer)
         }
         let begins = try flows(limbs.map { SIMD4(Float($0.index), $0.root(at: frame).exit * $0.record.spacing, 0, 0) })
         let hosts = try flows(limbs.map { limb in
@@ -283,6 +313,75 @@ extension RenderTests {
         let trunk = limbs.max { $0.record.length < $1.record.length }!, steps = 500
         let way = try flows((0...steps).map { SIMD4(Float(trunk.index), trunk.record.length * Float($0) / Float(steps), 0, 0) })
         #expect(zip(way, way.dropFirst()).allSatisfy { $0.x <= $1.x })
+        // The processor does the same sum.
+        let flow = renderer.store.flows(at: frame)[trunk.index]
+        for index in [0, 100, 400] {
+            let here = flow.at(trunk.record.length * Float(index) / Float(steps))
+            #expect(abs(here.path - way[index].x) < 1e-3 && abs(here.power * flow.fade - way[index].y) < 1e-4)
+        }
+    }
+
+    /// When a limb changes to another host its energy goes over from the one to the other, and so does that
+    /// of all that grows on it. After that nothing is left of the change, as if the organism had just been loaded.
+    @Test(.enabled(if: hasGPU, noGPU)) func energyDoesNotLeapToAnotherHost() throws {
+        let store = try NodeStore(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 200), builder = SceneBuilder()
+        try store.apply(builder.delta(from: organism))
+        func shown(_ store: NodeStore, at tick: Int) -> [BranchID: (path: Float, power: Float)] {
+            var frame = FrameUniforms()
+            frame.tick = Int32(tick)
+            let flows = store.flows(at: frame)
+            return Dictionary(uniqueKeysWithValues: store.limbs.map {
+                let flow = flows[$0.index], here = flow.at(flow.exit + 0.5 * $0.record.scale)
+                return ($0.id, (here.path, here.power * flow.fade))
+            })
+        }
+        func hosts() -> [BranchID: BranchID?] {
+            let ids = Dictionary(uniqueKeysWithValues: store.limbs.map { (UInt32($0.index), $0.id) })
+            return Dictionary(uniqueKeysWithValues: store.limbs.map { ($0.id, ids[$0.record.host]) })
+        }
+        var changes = 0
+        for _ in 0..<1500 {
+            let tick = organism.tick, before = shown(store, at: tick), old = hosts()
+            organism.advance(ticks: 1)
+            try store.apply(builder.delta(from: organism))
+            let now = shown(store, at: tick)
+            for (id, host) in hosts() where old[id].map({ $0 != host }) ?? false {
+                changes += 1
+                #expect(abs(now[id]!.path - before[id]!.path) < 1e-2 && abs(now[id]!.power - before[id]!.power) < 1e-3)
+            }
+        }
+        #expect(changes > 10)
+
+        let later = organism.tick + 40, fresh = try NodeStore(device: #require(MTLCreateSystemDefaultDevice()))
+        try fresh.apply(SceneBuilder().delta(from: organism))
+        let settled = shown(store, at: later), loaded = shown(fresh, at: later)
+        // Life is told in steps, so power is only nearly the same, see `NodeStore.Settled.agrees`.
+        #expect(settled.allSatisfy { abs($0.value.path - loaded[$0.key]!.path) < 0.01 && abs($0.value.power - loaded[$0.key]!.power) < 0.25 })
+    }
+
+    /// However far crests have to go to be where another host has them, no light races along the limb or flashes.
+    @Test(.enabled(if: hasGPU, noGPU)) func crestsDoNotRaceToAnotherHost() throws {
+        let steps = 600, beats = 40
+        for distance in [Float(0.3), 1, 2, 5, 34] {
+            let old = LimbFlow(start: 60, exit: 1, ahead: 2, power: 1, own: 0.8, reach: 6)
+            var new = old
+            (new.ahead, new.power) = (old.ahead - distance, 0.3)
+            #expect(new.following(old, 0) == old && new.following(old, 1) == new)
+            let places = (0..<beats).flatMap { beat in
+                (0...steps).map { step -> SIMD4<Float> in
+                    let t = Float(step) / Float(steps), flow = new.following(old, t), here = flow.at(2)
+                    // Crests go on meanwhile, at their usual pace: 3 seconds of the 28 between two of them.
+                    return SIMD4(here.path, Float(beat) / Float(beats) * 8 + t * 3 / 28, here.power * flow.fade, 0)
+                }
+            }
+            let light = try work(out: "found.x = crestAt(p.x, int(p.y), fract(p.y), look) * p.z;", for: places).map(\.x)
+            // Two seconds' worth of change is what a crest makes that passes by at its usual pace.
+            var fastest: Float = 0
+            for beat in 0..<beats {
+                for step in 1...steps { fastest = max(fastest, abs(light[beat * (steps + 1) + step] - light[beat * (steps + 1) + step - 1])) }
+            }
+            #expect(fastest * Float(steps) / 3 < 1.5, "\(distance): \(fastest * Float(steps) / 3) per second")
+        }
     }
 
     /// Crests glide along the body and through time, also from one beat to the next.
@@ -297,6 +396,31 @@ extension RenderTests {
             #expect(crests.max()! > 0.3)
             #expect(crests.filter { $0 > 0.15 }.count < steps / 8)
         }
+    }
+
+    /// Crests run outward everywhere, however far apart a look wants them, and whatever speed it asks for.
+    @Test(.enabled(if: hasGPU, noGPU)) func crestsAlwaysRunOutward() throws {
+        for spacing in [Float(1), 42, 200, 2000] {
+            var look = LookConfig()
+            look.glow.crestSpacing = spacing
+            let phase = try work(out: "found.x = crestPhase(p.x, 0, look);", for: (0..<20_000).map { SIMD4(Float($0) * 0.02, 0, 0, 0) }, look: look).map(\.x)
+            #expect(zip(phase, phase.dropFirst()).allSatisfy { $0 >= $1 })
+        }
+        var look = LookConfig()
+        for (speed, spacing) in [(Float(1e20), Float(0)), (.greatestFiniteMagnitude, -1), (-5, 42), (.nan, .infinity), (1.5, 42)] {
+            (look.glow.crestSpeed, look.glow.crestSpacing) = (speed, spacing)
+            for time in [0, 12.3, 1e9] {
+                let (beat, part) = Renderer.beat(at: time, look)
+                #expect((0...1).contains(part) && (time > 0 || beat == 0))
+            }
+        }
+    }
+
+    /// A light that comes from nowhere is no light.
+    @Test func thereIsAlwaysAKeyLight() {
+        let usual = SIMD3<Float>(Renderer.usualLight)
+        for wrong in [SIMD3<Double>.zero, SIMD3(.nan, 1, 0), SIMD3(0, .infinity, 0)] { #expect(Renderer.direction(wrong) == usual) }
+        for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
     }
 
     /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.

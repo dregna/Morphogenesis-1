@@ -1,5 +1,6 @@
 import MorphoCamera
 import MorphoCore
+import MorphoRender
 import simd
 
 /// A place to look from, found in the organism itself. The stand-in for the director.
@@ -24,10 +25,10 @@ enum StillPose {
     /// Diameter of the lens as a share of the distance in focus. The same share gives the same blur at every scale.
     private static let lens = 0.016
 
-    /// Toward the key light in the world: from above, and to the left of the front. A view that would have
+    /// Toward the key light in the world: the usual one. A view that would have
     /// it in its face names one of its own, which is as near as can be. Films keep that of their first frame.
     static func light(for view: CameraPose) -> SIMD3<Double> {
-        let usual = simd_normalize(SIMD3(-0.55, 0.72, 0.42)), back = -simd_normalize(view.forward)
+        let usual = Renderer.usualLight, back = -simd_normalize(view.forward)
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 

@@ -94,38 +94,27 @@ struct Flow {
 };
 
 /// Path and power go over from host to limb without a leap where the one comes out of the other. So
-/// a limb begins with what its host has there, and comes into its own over its first stretch.
-Flow flowAt(const device LimbRecord *records, uint index, float along, constant FrameUniforms &frame) {
-    Flow flow = { records[index].pathDistance + along, 0 };
-    float pathShare = 1, powerShare = 1;
-    for (int i = 0; i < 10; i++) {
-        const device LimbRecord &limb = records[index];
-        LimbLife life = lifeOf(limb, frame);
-        float own = smoothstep(0.15f, 0.8f, life.glow) * saturate(1.5f * life.vigor) * smoothstep(0.12f, 0.7f, limb.scale);
-        float t = progress(frame, limb.rootTick, limb.rootTicks);
-        float exit = mix(limb.rootBefore.exit, limb.root.exit, t) * limb.spacing, since = max(along - exit, 0.0f);
-        float share = limb.host == noLimb || i == 9 ? 0 : powerShare * exp(-since / (6 * limb.scale));
-        flow.power += (powerShare - share) * own;
-        powerShare = share;
-        if (limb.host == noLimb) break;
-        const device LimbRecord &host = records[limb.host];
-        along = mix(limb.rootBefore.seat, limb.root.seat, t) * host.spacing;
-        // Its axis has come this much further than the skin of the host from which it rises.
-        float ahead = limb.pathDistance + exit - host.pathDistance - along;
-        pathShare *= exp(-since / (4 * abs(ahead) + 1e-3f));
-        flow.path -= pathShare * ahead;
-        if (powerShare < 0.004f && pathShare < 0.004f) break;
-        index = limb.host;
-    }
-    return flow;
+/// a limb begins with what its host has there, and comes into its own over its first stretch. See
+/// `EnergyFlow.swift`, where this is done as well.
+Flow flowAt(LimbFlow limb, float along) {
+    float since = max(along - limb.exit, 0.0f);
+    return { limb.start + along - exp(-since / (4 * abs(limb.ahead) + 1e-3f)) * limb.ahead,
+             mix(limb.own, limb.power, exp(-since / limb.reach)) * limb.fade };
+}
+
+/// How many crests have passed a place since the beat began, less how many have yet to get there.
+float crestPhase(float path, float beatPart, constant LookUniforms &look) {
+    // They hasten in some stretches of the body and linger in others. The slopes of these waves add up to
+    // less than 0.5, so that crests never turn, however far apart they are.
+    float way = path + 4.2f * sin(0.057f * path) + 1.68f * sin(0.131f * path + 2);
+    return beatPart - way / look.crestSpacing;
 }
 
 /// A crest of energy, where one passes. They set out from the root one after another, most of them
 /// faint, and all limbs see the same ones, each when it gets there.
 /// `beat` and `beatPart` are those of `FrameUniforms`.
 float crestAt(float path, int beat, float beatPart, constant LookUniforms &look) {
-    // They hasten in some stretches of the body and linger in others, but never turn.
-    float way = path / look.crestSpacing, phase = beatPart - way - 0.1f * sin(0.057f * path) - 0.04f * sin(0.131f * path + 2);
+    float phase = crestPhase(path, beatPart, look);
     float whole = floor(phase), behind = (phase - whole) * look.crestSpacing;
     float chance = fractions(scatter(uint(beat) + uint(int(whole)), 31)).x, strength = 0.12f + 0.88f * chance * chance * chance;
     // A soft head, and a tail that dies away before the next one comes.

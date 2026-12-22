@@ -61,6 +61,10 @@ struct LimbRecord {
     uint seed;
 };
 
+struct LimbFlow {
+    float start, exit, ahead, power, own, reach, fade;
+};
+
 struct CollarColumn {
     packed_float3 top, topHandle, rimHandle, rim, topAcross, rimAcross;
     float width, rimPlace;

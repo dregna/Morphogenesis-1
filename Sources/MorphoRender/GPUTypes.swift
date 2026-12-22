@@ -62,9 +62,10 @@ struct LimbLife: Equatable {
     var growing: Float = 0
 
     func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
-        func mix(_ value: KeyPath<LimbLife, Float>) -> Float { self[keyPath: value] + (other[keyPath: value] - self[keyPath: value]) * share }
-        return LimbLife(glow: mix(\.glow), vigor: mix(\.vigor), damage: mix(\.damage), porosity: mix(\.porosity), decay: mix(\.decay),
-                        growing: mix(\.growing))
+        // Without key paths, which take long: this is done for every limb in every frame.
+        func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }
+        return LimbLife(glow: mix(glow, other.glow), vigor: mix(vigor, other.vigor), damage: mix(damage, other.damage),
+                        porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing))
     }
 }
 

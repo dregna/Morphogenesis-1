@@ -27,6 +27,9 @@ final class NodeStore {
         var record: LimbRecord
         var bounds: LimbBounds
         var collar: Collar
+        /// The limb whose energy it takes over, see `EnergyFlow.swift`, and how that was before it changed.
+        fileprivate var hostID: BranchID?
+        fileprivate(set) var former: FormerFlow?
         /// How many slots it asked for.
         fileprivate var nodeSlots = 0
 
@@ -46,6 +49,12 @@ final class NodeStore {
     private var indices: [BranchID: Int] = [:]
     private var vacantIndices: [Int] = []
     private var usedIndices = 0
+    /// Places in `limbs`, every host before what rises from it.
+    private(set) var fromTheRoot: [Int] = []
+    /// Node spacings of all limbs, by their indices.
+    private(set) var spacings: [Float] = []
+    /// Of the latest delta.
+    private var tick: Int32 = 0
     /// All indices of limbs are below this.
     var indexCount: Int { usedIndices }
     private(set) var nodeSlots = SlotPool(smallest: NodeStore.nodesPerPage, capacity: 1 << 15)
@@ -76,6 +85,23 @@ final class NodeStore {
 
     func apply(_ delta: SceneDelta) throws {
         if delta.base == nil { removeAll() }
+        // Also after a failure half way, for the limbs that are there then may still be drawn.
+        defer {
+            tick = SceneClock.tick(delta.tick)
+            // A host is always an ancestor.
+            fromTheRoot = limbs.indices.sorted { (limbs[$0].record.generation, $0) < (limbs[$1].record.generation, $1) }
+            spacings = [Float](repeating: 1, count: usedIndices)
+            for limb in limbs { spacings[limb.index] = limb.record.spacing }
+        }
+        // How those are shown that change to another host. Afterwards this one may be gone.
+        let leaving = delta.limbs.filter { update in limb(update.id).map { $0.hostID != update.host } ?? false }
+        var formerFlows: [BranchID: FormerFlow] = [:]
+        if !leaving.isEmpty {
+            var frame = FrameUniforms()
+            frame.tick = tick
+            let flows = flows(at: frame)
+            for update in leaving { formerFlows[update.id] = FormerFlow(flow: flows[indices[update.id]!], tick: tick) }
+        }
         if !delta.removed.isEmpty {
             let removed = Set(delta.removed)
             for limb in limbs where removed.contains(limb.id) { vacate(limb) }
@@ -97,6 +123,7 @@ final class NodeStore {
         for update in delta.limbs {
             while limbs[place].id != update.id { place += 1 }
             try take(update, into: &limbs[place])
+            if let former = formerFlows[update.id] { limbs[place].former = former }
         }
         assert(zip(limbs, limbs.dropFirst()).allSatisfy { $0.id < $1.id })
     }
@@ -105,6 +132,7 @@ final class NodeStore {
         let old = limb.record
         limb.record = update.record
         limb.record.host = update.host.map { UInt32(indices[$0]!) } ?? LimbRecord.noLimb
+        limb.hostID = update.host
         limb.collar = update.collar
         if let bounds = update.bounds { limb.bounds = bounds }
 
@@ -152,6 +180,7 @@ final class NodeStore {
         nodeSlots = SlotPool(smallest: Self.nodesPerPage, capacity: nodeSlots.capacity)
         indices = [:]
         limbs = []
+        (fromTheRoot, spacings) = ([], [])
         vacantIndices = []
         usedIndices = 0
     }

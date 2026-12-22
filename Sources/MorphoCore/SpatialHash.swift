@@ -90,8 +90,9 @@ struct SpatialHash {
     /// the history of the hash, so nothing biological may follow from it.
     ///
     /// With `opaque`, the search goes from the thickest tissue to the finest and ends at
-    /// the first level at which one ball contains everything within reach.
-    func collect(around point: SIMD3<Double>, reach: Double, opaque: Bool = false,
+    /// the first level at which one ball contains everything within reach. Levels that hold
+    /// nothing thicker than `finest` are passed over; the result may still contain finer balls.
+    func collect(around point: SIMD3<Double>, reach: Double, opaque: Bool = false, finest: Double = 0,
                  into result: inout [Entry]) {
         result.removeAll(keepingCapacity: true)
         let centre = SIMD3<Float>(point)
@@ -110,6 +111,7 @@ struct SpatialHash {
                 for level in population.indices.reversed() where population[level] > 0 {
                     if opaque && engulfed { return }
                     let size = cellSize * Double(1 << level)
+                    if size / 2 <= finest { return }
                     // No ball at this level is wider than its cells.
                     let margin = max(0, reach + size / 2) + 1e-3
                     let low = ((point - margin) / size).rounded(.down)

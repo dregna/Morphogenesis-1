@@ -138,7 +138,8 @@ extension Branch {
         if veil.count > 0 {
             veil.collect(around: tip.position, reach: range + tip.radius, into: &buffer)
             // Those that hang on this branch follow its tip and are not in its way.
-            for entry in buffer where entry.radius > 0 && !membranes.contains(entry.branch) {
+            for entry in buffer where entry.radius > 0
+                && !(entry.branch < 0 ? fans.contains(-entry.branch) : membranes.contains(entry.branch)) {
                 let offset = entry.position - tip.position
                 let distance = simd_length(offset)
                 guard distance > 1e-9 else { continue }

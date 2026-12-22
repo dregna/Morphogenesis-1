@@ -22,7 +22,11 @@ public final class Organism {
     /// In ascending ID order.
     public internal(set) var membranes: [Membrane] = []
     private var nextMembraneID = 1
-    /// Where membranes are, for steering alone. An entry's `branch` is the membrane's ID.
+    /// In ascending ID order.
+    public internal(set) var fans: [Fan] = []
+    private var nextFanID = 1
+    /// Where membranes and fans are, for steering and for the growth of fans. An entry's
+    /// `branch` is the membrane's ID, or the fan's with a minus sign.
     var veil = SpatialHash()
     private(set) var nextID: BranchID = 1
     /// The living economy; idle unless `config.energyLimited`.
@@ -93,6 +97,8 @@ public final class Organism {
         // They have faded by now: a sheet lets go long before a dead limb is gone.
         let orphans = retired.flatMap(\.membranes)
         if !orphans.isEmpty { loseMembranes(Set(orphans).sorted()) }
+        let bared = retired.flatMap(\.fans)
+        if !bared.isEmpty { loseFans(bared.sorted()) }
         let ids = Set(retired.map(\.id))
         for branch in retired {
             branch.tissueHandles.forEach { tissue.remove($0) }
@@ -270,6 +276,51 @@ public final class Organism {
         revision += 1
     }
 
+    // MARK: Fans
+
+    public func fan(id: Int) -> Fan? {
+        fanIndex(id: id).map { fans[$0] }
+    }
+
+    private func fanIndex(id: Int) -> Int? {
+        let index = fans.partitioningIndex { $0.id >= id }
+        return index < fans.count && fans[index].id == id ? index : nil
+    }
+
+    /// The fans that changed after `revision`, ascending. Those that are gone are not among
+    /// them: they are no longer in `fans`, and `revision` has risen.
+    ///
+    /// Reported in the step in which they happen: formation, and any growth of a rib. The
+    /// attributes that fans share with membranes are reported as `changedMembranes` says.
+    public func changedFans(since revision: Int) -> [Int] {
+        fans.lazy.filter { $0.revision > revision }.map(\.id)
+    }
+
+    func addFan(_ site: FanSite, ribs: [Fan.Rib], seed: UInt32) -> Int {
+        var fan = Fan(id: nextFanID, site: site, ribs: ribs, seed: seed)
+        nextFanID += 1
+        revision += 1
+        fan.revision = revision
+        fans.append(fan)
+        site.branch.fans.append(fan.id)
+        return fan.id
+    }
+
+    func markFansChanged(_ indices: [Int]) {
+        revision += 1
+        for index in indices { fans[index].revision = revision }
+    }
+
+    /// `ids` must be of present fans.
+    func removeFans(_ ids: [Int]) {
+        for id in ids {
+            let fan = fans.remove(at: fanIndex(id: id)!)
+            fan.handles.forEach { veil.remove($0) }
+            branch(id: fan.branch)?.fans.removeAll { $0 == id }
+        }
+        revision += 1
+    }
+
     /// Every mutation on the way from the founder to this branch, oldest first.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
@@ -282,7 +333,8 @@ public final class Organism {
     }
 
     /// The branch surface nearest to `point`, if any is within `limit`. The distance is
-    /// negative inside the tissue. Equal distances go to the lower ID. Membranes do not count.
+    /// negative inside the tissue. Equal distances go to the lower ID. Membranes and
+    /// fans do not count.
     public func nearestSurface(to point: SIMD3<Double>, within limit: Double)
         -> (distance: Double, branch: BranchID)? {
         // Search outward, so that the cost depends on how near the surface is.
@@ -348,6 +400,13 @@ public final class Organism {
         digest.add(nextMembraneID)
         digest.add(membranes.count)
         membranes.forEach { $0.digest(into: &digest) }
+        digest.add(nextFanID)
+        digest.add(fans.count)
+        fans.forEach { $0.digest(into: &digest) }
+        for branch in branches {
+            digest.add(branch.fanCount)
+            digest.add(branch.fanRestUntil)
+        }
         economy.digest(into: &digest)
         events.digest(into: &digest)
         digest.add(archive.total)

@@ -133,7 +133,7 @@ public struct SimConfig: Codable, Equatable {
     /// Radius of curvature in the heart of a closed fiddlehead, at scale 1.
     public var closingRadius: Double = 0.35
 
-    // Membranes, see `Membrane`. `membraneDensity` scales their score; zero prevents them.
+    // Membranes, see `Membrane`. `membraneDensity` scales their score and that of fans; zero prevents both.
     /// Widest gap between the surfaces of two branches that a membrane spans, at size 1, see `Membrane.size`.
     public var membraneSpan: Double = 5
     /// Longest stretch of a branch that one membrane takes up, at size 1.
@@ -178,6 +178,27 @@ public struct SimConfig: Codable, Equatable {
     public var membraneAgeWeight: Double = 0.75
     public var membraneEnergyWeight: Double = 0.5
     public var membraneSpaceWeight: Double = 1
+
+    // Fans, see `Fan`. Upkeep, thickness, elasticity and lifespan are as for membranes, and so
+    // are the weights and the clustering in the score.
+    /// Scales the score of fans on top of `membraneDensity`. Zero prevents fans alone.
+    public var fanDensity: Double = 1
+    /// Score, 0 to 1, that a limb needs to form a fan.
+    public var fanThreshold: Double = 0.62
+    /// What the threshold rises by for each fan per living branch, on twigs. The stouter the limb, the less it rises.
+    public var fanRestraint: Double = 6
+    /// How far the longest ribs reach from the centreline, at size 1, see `Fan.size`.
+    public var fanReach: Double = 8
+    /// Length of the stretch of a limb that a fan takes up, at size 1.
+    public var fanRoot: Double = 7
+    /// Speed at which ribs grow, relative to the limb's own in full vigour.
+    public var fanGrowth: Double = 0.8
+    /// Radius of the finest tissue that stops a rib, relative to the size of the fan.
+    public var fanIndifference: Double = 0.15
+    /// Energy bound in a fan per unit area, at scale 1. Finer ones take more per area.
+    public var fanCost: Double = 0.03
+    /// Fans that may exist at once.
+    public var maxFans: Int = 200
 
     public static let standard = SimConfig()
 
@@ -283,6 +304,15 @@ public struct SimConfig: Codable, Equatable {
         try read(.membraneAgeWeight, into: &membraneAgeWeight)
         try read(.membraneEnergyWeight, into: &membraneEnergyWeight)
         try read(.membraneSpaceWeight, into: &membraneSpaceWeight)
+        try read(.fanDensity, into: &fanDensity)
+        try read(.fanThreshold, into: &fanThreshold)
+        try read(.fanRestraint, into: &fanRestraint)
+        try read(.fanReach, into: &fanReach)
+        try read(.fanRoot, into: &fanRoot)
+        try read(.fanGrowth, into: &fanGrowth)
+        try read(.fanIndifference, into: &fanIndifference)
+        try read(.fanCost, into: &fanCost)
+        try read(.maxFans, into: &maxFans)
     }
 
     func digest(into digest: inout StateDigest) {

@@ -121,7 +121,11 @@ public final class Branch {
     /// How many it has ever had, and until when it forms no other.
     var membraneCount = 0
     var membraneRestUntil = 0.0
-    /// Inherited inclination to form membranes. Follows from the identities of the branch
+    /// The same for fans, whose record is `Organism.fans`.
+    var fans: [Int] = []
+    var fanCount = 0
+    var fanRestUntil = 0.0
+    /// Inherited inclination to form membranes and fans. Follows from the identities of the branch
     /// and its ancestors.
     let membraneAffinity: Double
     /// What the branch has lately been able to collect, relative to the richest

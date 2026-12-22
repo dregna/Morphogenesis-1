@@ -4,7 +4,8 @@ import simd
 @testable import MorphoCore
 
 @Suite struct MembraneTests {
-    /// As in `BiologyTests`: past its yolk after some 190 s.
+    /// As in `BiologyTests`: past its yolk after some 190 s. Without fans, which `FanTests`
+    /// looks at: they have their own steps and accounts, and share the veil.
     static let small: SimConfig = {
         var config = SimConfig.standard
         config.yolk = 170
@@ -12,6 +13,7 @@ import simd
         config.maxLiving = 1200
         config.maxActiveTips = 300
         config.maxRetained = 2400
+        config.fanDensity = 0
         return config
     }()
 
@@ -272,7 +274,7 @@ import simd
             for m in newborn where !present.contains(m.id) {
                 // The stores of both may run out in that very turn, at the end of the yolk.
                 let isPoor = [m.branchA, m.branchB].allSatisfy { id in
-                    organism.branch(id: id).map { $0.energy < (Organism.membraneReserve + 0.01) * $0.capacity(organism.config) } ?? true
+                    organism.branch(id: id).map { $0.energy < (Organism.sheetReserve + 0.01) * $0.capacity(organism.config) } ?? true
                 }
                 if isPoor { starved += 1 } else { barred.insert(m.id) }
             }

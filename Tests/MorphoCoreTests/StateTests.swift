@@ -175,7 +175,7 @@ import simd
             if key == "energyLimited" {
                 changed[key] = false
             } else if ["firstThresholdIndex", "structureInterval", "economyInterval", "maxLiving", "maxActiveTips",
-                       "maxRetained", "maxMembranes"].contains(key) {
+                       "maxRetained", "maxMembranes", "maxFans"].contains(key) {
                 changed[key] = (value as! NSNumber).intValue + 1
             } else {
                 changed[key] = (value as! NSNumber).doubleValue * 1.001 + 0.0001

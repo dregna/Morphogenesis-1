@@ -70,7 +70,8 @@ struct Economy {
     var income = 0.0
     var deaths = 0
     var mutations = 0
-    var membranes = MembraneAccounts()
+    var membranes = SheetAccounts()
+    var fans = SheetAccounts()
 
     init(config: SimConfig) {
         environment = Environment(config: config)
@@ -82,6 +83,7 @@ struct Economy {
         for value in [yolk, pressure.living, pressure.tips, pressure.retained, time, income] { digest.add(value) }
         for value in [turns, deaths, mutations] { digest.add(value) }
         membranes.digest(into: &digest)
+        fans.digest(into: &digest)
         random.digest(into: &digest)
         environment.digest(into: &digest)
     }
@@ -137,7 +139,10 @@ extension Organism {
                 report()
             }
         }
-        if economy.turns > 0 { runMembranes() }
+        if economy.turns > 0 {
+            runMembranes()
+            runFans()
+        }
     }
 
     private func settleAccounts(for duration: Double) {

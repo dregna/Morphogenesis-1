@@ -231,10 +231,11 @@ private typealias GeneticTrait = MorphoCore.Trait
     @Test func theYolkPaysEveryCostOnce() {
         let organism = Organism(seed: 1, config: .standard)
         func stores() -> Double { organism.branches.reduce(0) { $0 + $1.energy } }
-        /// What membranes hold, and what they have used up or let go.
+        /// What membranes and fans hold, and what they have used up or let go.
         func sheets() -> Double {
-            let accounts = organism.economy.membranes
-            return organism.membranes.reduce(0) { $0 + $1.energy } + accounts.burned + accounts.shed
+            let webs = organism.economy.membranes, fans = organism.economy.fans
+            return organism.membranes.reduce(0) { $0 + $1.energy } + webs.burned + webs.shed
+                + organism.fans.reduce(0) { $0 + $1.energy } + fans.burned + fans.shed
         }
         let provided = organism.economy.yolk + stores()
         var spent = 0.0, turns = 0
@@ -482,6 +483,8 @@ private typealias GeneticTrait = MorphoCore.Trait
                 let mother = branch.mother!
                 #expect(mother.isLiving)
                 #expect(branch.lineage == branch.id)
+                // Asked at once: the log keeps only the latest events.
+                #expect(organism.events.recent.contains { $0.kind == .regeneration && $0.branch == branch.id })
                 #expect(branch.generation == mother.generation + 1)
                 #expect(mother.children.filter { $0 == branch.id }.count == 1)
                 #expect(simd_distance(branch.base.position, mother.sample(at: branch.attachS).position) < 1e-9)
@@ -491,7 +494,6 @@ private typealias GeneticTrait = MorphoCore.Trait
             }
         }
         #expect(found > 10)
-        #expect(organism.events.recent.contains { $0.kind == .regeneration })
         #expect(organism.events.count(of: .lineage) == organism.stats.regenerations)
     }
 

@@ -24,6 +24,8 @@ public struct OrganismStats: Codable, Equatable {
     public var fused = 0
     /// Membranes present.
     public var membranes = 0
+    /// Fans present.
+    public var fans = 0
     public var deepestLivingGeneration = 0
     public var activeLineages = 0
 
@@ -61,6 +63,7 @@ extension Organism {
         stats.deaths = economy.deaths
         stats.mutations = economy.mutations
         stats.membranes = membranes.count
+        stats.fans = fans.count
         stats.income = economy.income
         stats.yolk = economy.yolk
         var lineages: Set<BranchID> = []

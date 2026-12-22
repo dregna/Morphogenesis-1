@@ -45,7 +45,7 @@ struct GrowCommand {
         print("seed \(seed), \(duration) s simulated; births, deaths and regenerations are per row, "
             + "births include regenerations")
         print(Self.line(["age", "births", "deaths", "regen", "collapse", "living", "active", "dormant", "dead",
-                         "retained", "engulf%", "extent", "trunkL", "trunkR", "energy", "income", "vigor", "membr",
+                         "retained", "engulf%", "extent", "trunkL", "trunkR", "energy", "income", "vigor", "membr", "fans",
                          "ms/step", "max ms", "MB"]))
         var before = organism.stats
         for row in 1...rows {
@@ -70,8 +70,8 @@ struct GrowCommand {
                 whole(now.living), whole(now.active), whole(now.dormant), whole(now.dead), whole(now.retained),
                 decimal(100 * Double(now.engulfed) / Double(max(now.living, 1)), 0), decimal(Self.extent(organism), 1),
                 decimal(organism.root.length, 1), decimal(organism.root.radius, 2), decimal(now.totalEnergy, 0),
-                decimal(now.income, 1), decimal(now.meanVigor, 2), whole(now.membranes), decimal(total / Double(steps), 2),
-                decimal(slowest, 1), decimal(Double(Self.footprint() - baseline) / 1_048_576, 0),
+                decimal(now.income, 1), decimal(now.meanVigor, 2), whole(now.membranes), whole(now.fans),
+                decimal(total / Double(steps), 2), decimal(slowest, 1), decimal(Double(Self.footprint() - baseline) / 1_048_576, 0),
             ]))
             fflush(stdout)
             before = now

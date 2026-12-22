@@ -63,8 +63,8 @@ extension Organism {
         // less so, as most membranes are on twigs and none of their concern.
         let living = max(1, economy.pressure.living * Double(config.maxLiving))
         let crowd = config.membraneRestraint * Double(membranes.count) / living
-        let turn = UInt64(economy.turns % cycle * Self.membraneLots + lot)
-        for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.membraneLots) == turn {
+        let turn = UInt64(economy.turns % cycle * Self.sheetLots + lot)
+        for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.sheetLots) == turn {
             guard membranes.count < config.maxMembranes else { return }
             guard canCourt(branch) else { continue }
             var best: (site: MembraneSite, excess: Double)?
@@ -82,8 +82,7 @@ extension Organism {
 
     /// Whether a branch is fit to start a membrane: well supplied, now and lately.
     private func canCourt(_ branch: Branch) -> Bool {
-        branch.bearsMembranes && branch.vigor > 0.75 && branch.energy > 0.6 * branch.capacity(config)
-            && time >= branch.membraneRestUntil
+        isFlourishing(branch) && time >= branch.membraneRestUntil
     }
 
     /// The places where `branch` could join a relative, if it is not joined to it yet: its
@@ -200,7 +199,7 @@ extension Organism {
         // lowest digits also say when in the turn it is tended, so that it is with this lot.
         let identity = RandomStream.identity(ofChild: a.membraneCount << 16 | b.membraneCount,
                                              of: a.identity ^ b.identity &* 0x9E37_79B9_7F4A_7C15)
-        let seed = UInt32(truncatingIfNeeded: identity) / UInt32(Self.membraneLots) * UInt32(Self.membraneLots)
+        let seed = UInt32(truncatingIfNeeded: identity) / UInt32(Self.sheetLots) * UInt32(Self.sheetLots)
             + UInt32(lot)
         a.membraneCount += 1
         b.membraneCount += 1

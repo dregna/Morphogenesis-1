@@ -8,7 +8,7 @@ import simd
 /// the branches gives both. The start of the ranges is the crotch from which it grew; the
 /// chord between their ends is its free edge. Ranges are equally long, and only their
 /// ends ever move, outward.
-public struct Membrane: Codable, Equatable {
+public struct Membrane: Codable, Equatable, Sheet {
     public enum Kind: Int, Codable, CaseIterable {
         /// In a crotch, or between relatives that run side by side.
         case web
@@ -94,10 +94,6 @@ public struct Membrane: Codable, Equatable {
     /// Width at size 1 of the slack fold with which a membrane begins.
     private static let initialWidth = 1.0
 
-    /// How much stouter its branches are than their scale alone would make them: about 1
-    /// on fine growth, 3 to 8 between great limbs. Stout webs live more slowly.
-    var bulk: Double { size / scale }
-
     /// Arc lengths on the two branches that face each other at fraction `u` of the ranges,
     /// from 0 at the crotch to 1 at the free edge.
     public func places(at u: Double) -> (a: Double, b: Double) {
@@ -115,27 +111,6 @@ public struct Membrane: Codable, Equatable {
                       ruffle, age, vitality, tear, energy, span, restWidth, nourishment] {
             digest.add(value)
         }
-    }
-}
-
-/// Energy that has passed through all membranes since the beginning:
-/// `paid` = Σ `Membrane.energy` + `burned` + `returned` + `shed`.
-struct MembraneAccounts: Codable, Equatable {
-    /// By the attached branches.
-    var paid = 0.0
-    /// Used up by upkeep, by healing, and in breaking tissue down.
-    var burned = 0.0
-    /// Given back to attached branches.
-    var returned = 0.0
-    /// Released into the surroundings, where no living branch could take it.
-    var shed = 0.0
-    var formed = 0
-    var lost = 0
-
-    func digest(into digest: inout StateDigest) {
-        for value in [paid, burned, returned, shed] { digest.add(value) }
-        digest.add(formed)
-        digest.add(lost)
     }
 }
 

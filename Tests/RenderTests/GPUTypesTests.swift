@@ -18,7 +18,7 @@ struct GPUTypesTests {
 
     private static var layouts: [Layout] {
         [
-            Layout(NodeShape.self, [("place", \.x), ("normal", \.normal), ("birth", \.birth)]),
+            Layout(NodeShape.self, [("place", \.x), ("normal", \.normal), ("birthTick", \.birthTick)]),
             Layout(NodeGirth.self, [("before", \.before), ("now", \.now)]),
             Layout(LimbRoot.self, [("exit", \.exit), ("end", \.end), ("seat", \.seat), ("width", \.width)]),
             Layout(LimbRecord.self, [
@@ -26,7 +26,7 @@ struct GPUTypesTests {
                 ("lengthBefore", \.lengthBefore), ("length", \.length), ("lengthTick", \.lengthTick), ("lengthTicks", \.lengthTicks),
                 ("girthTick", \.girthTick), ("girthTicks", \.girthTicks), ("rootTick", \.rootTick), ("rootTicks", \.rootTicks),
                 ("rootBefore", \.rootBefore), ("root", \.root), ("endScale", \.endScale), ("endLength", \.endLength),
-                ("bornAt", \.bornAt), ("pathDistance", \.pathDistance), ("scale", \.scale), ("state", \.state),
+                ("bornTick", \.bornTick), ("pathDistance", \.pathDistance), ("scale", \.scale), ("state", \.state),
                 ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
                 ("generation", \.generation), ("pulsePhase", \.pulsePhase), ("pulseVelocity", \.pulseVelocity),
             ]),

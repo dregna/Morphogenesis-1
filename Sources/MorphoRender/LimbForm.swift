@@ -9,6 +9,7 @@ final class LimbForm {
     /// In ascending order.
     var children: [BranchID] = []
     let spacing: Double
+    private let timeStep: Double
     /// Node of the mother at or before the attachment.
     let attachNode: Int
 
@@ -45,8 +46,9 @@ final class LimbForm {
     /// Over this many ticks at least a limb takes on new radii, and a new collar, which change in steps.
     private static let ease = 16
 
-    init(_ branch: Branch) {
+    init(_ branch: Branch, timeStep: Double) {
         id = branch.id
+        self.timeStep = timeStep
         mother = branch.parent
         spacing = branch.nodeSpacing
         attachNode = branch.attachNode
@@ -118,7 +120,7 @@ final class LimbForm {
                                        origins[index / page].z.asDouble)
             let local = SIMD3<Float>(positions[index] - origin)
             shapes.append(NodeShape(x: local.x, y: local.y, z: local.z, normal: Octahedral.pack(frame.normal),
-                                    birth: Float(births[index - start])))
+                                    birthTick: SceneClock.tick(at: births[index - start], timeStep: timeStep)))
         }
     }
 
@@ -247,15 +249,16 @@ final class LimbForm {
         record.spacing = Float(spacing)
         record.lengthBefore = Float(lengthBefore)
         record.length = Float(length)
-        record.lengthTick = Int32(tick - lengthTicks)
-        record.lengthTicks = Float(lengthTicks)
-        record.girthTick = Int32(girthTick)
-        record.girthTicks = Float(girthTicks)
-        record.rootTick = Int32(rootTick)
-        record.rootTicks = Float(rootTicks)
+        // What is long over takes no time, for its beginning gets out of reach of the GPU's clock.
+        func change(since start: Int, over ticks: Int) -> (Int32, Float) {
+            tick - start < 1 << 30 ? (SceneClock.tick(start), Float(ticks)) : (0, 0)
+        }
+        (record.lengthTick, record.lengthTicks) = change(since: tick - lengthTicks, over: lengthTicks)
+        (record.girthTick, record.girthTicks) = change(since: girthTick, over: girthTicks)
+        (record.rootTick, record.rootTicks) = change(since: rootTick, over: rootTicks)
         record.rootBefore = rootBefore
         record.root = rooting.shape
-        record.bornAt = Float(branch.bornAt)
+        record.bornTick = SceneClock.tick(at: branch.bornAt, timeStep: timeStep)
         record.pathDistance = Float(branch.pathDistanceAtBase)
         record.scale = Float(branch.scale)
         record.state = UInt32(branch.state.rawValue)

@@ -8,14 +8,18 @@ public enum RenderError: Error, CustomStringConvertible {
     case noDevice
     case outOfMemory(String)
     /// A delta that does not follow on the one before.
-    case missedDelta(expected: Int, got: Int)
+    case missedDelta(expected: Int?, got: Int)
+    /// Updates did not reach the GPU. It needs a delta that replaces everything, from a new `SceneBuilder`.
+    case lostScene
     case failed(String)
 
     public var description: String {
         switch self {
         case .noDevice: return "there is no Metal device"
         case .outOfMemory(let what): return "the GPU has no memory for \(what)"
-        case .missedDelta(let expected, let got): return "expected a change since revision \(expected), got one since \(got)"
+        case .missedDelta(let expected, let got):
+            return "expected \(expected.map { "a change since revision \($0)" } ?? "a whole scene"), got a change since revision \(got)"
+        case .lostScene: return "the scene on the GPU is lost"
         case .failed(let what): return what
         }
     }
@@ -23,7 +27,8 @@ public enum RenderError: Error, CustomStringConvertible {
 
 /// Where a frame goes.
 public struct FrameTarget {
-    /// From `Renderer.queue`. The caller commits it.
+    /// From `Renderer.queue`. The caller commits it before it calls the renderer again; if not, it
+    /// must never do so, for the renderer takes the frame for dropped.
     public let commands: MTLCommandBuffer
     /// In `Renderer.outputFormat`, of any size that is the profile's or a tile of it.
     public let texture: MTLTexture
@@ -60,7 +65,8 @@ public struct RenderStats: Equatable {
 
 /// Draws the organism as `SceneDelta`s describe it. It never sees the living one.
 ///
-/// Use it from one thread at a time.
+/// Use it from one thread at a time. If a frame fails or is dropped the updates that went with it
+/// are lost. `revision` is nil from then on, and the caller has to begin with a new `SceneBuilder`.
 public final class Renderer {
     public static let outputFormat = MTLPixelFormat.bgra8Unorm_srgb
     static let colorFormat = MTLPixelFormat.rgba16Float
@@ -72,8 +78,15 @@ public final class Renderer {
     public let queue: MTLCommandQueue
     public var profile = RenderProfile.interactive
     public var look = LookConfig()
-    /// Of the scene as last applied.
-    public private(set) var revision: Int?
+    /// Of the scene as last applied. Nil if there is none, or if it is lost: then only a delta that
+    /// replaces everything will do. Ask before each frame.
+    public var revision: Int? { isLost ? nil : applied }
+    private var applied: Int?
+    /// Counts the deltas that replaced everything, and which of these scenes was lost last. A frame
+    /// that fails late does not spoil the scene that came after its own.
+    private var scene = 0
+    private let lostScene = Locked(-1)
+    private var isLost: Bool { lostScene.value >= scene }
     private var timeStep = 0.1
 
     let store: NodeStore
@@ -92,6 +105,15 @@ public final class Renderer {
     private var columns: GPUBuffer<CollarColumn>
     private var places: GPUBuffer<PackedVector>
     private var targets: Targets?
+
+    /// The latest frame, which the caller has to commit, and what to do if that does not happen.
+    private var latestFrame: (commands: MTLCommandBuffer, hasUploads: Bool, finish: Once)?
+    /// Failures for tests to try.
+    var injected: (preparation: Error?, execution: Error?)
+
+    /// More than this is not left waiting for the next frame, which may be long in coming.
+    private static let mostPending = 16 << 20
+    private var uploadedAlone = 0
 
     private var frame = 0
     private let available = DispatchSemaphore(value: framesInFlight)
@@ -149,37 +171,86 @@ public final class Renderer {
         return stats
     }
 
-    /// Takes over a change of the organism. It reaches the GPU with the next frame.
+    deinit { settleLatestFrame() }
+
+    /// Takes over a change of the organism. It reaches the GPU with the next frame, or before.
     public func apply(_ delta: SceneDelta) throws {
-        if let base = delta.base, base != revision { throw RenderError.missedDelta(expected: revision ?? 0, got: base) }
+        settleLatestFrame()
+        if let base = delta.base, base != revision { throw RenderError.missedDelta(expected: revision, got: base) }
+        if delta.base == nil { scene += 1 }
         timeStep = delta.timeStep
-        // If this fails half way, only a whole scene will do.
-        revision = nil
-        try store.apply(delta)
-        revision = delta.revision
+        do {
+            try store.apply(delta)
+            if store.staging.pendingBytes > Self.mostPending { try upload() }
+        } catch {
+            // Done by half.
+            lostScene.value = scene
+            throw error
+        }
+        applied = delta.revision
+    }
+
+    /// Brings to the GPU what is pending. All frames before are committed, so it keeps its turn.
+    private func upload() throws {
+        guard let commands = queue.makeCommandBuffer() else { throw RenderError.outOfMemory("uploads") }
+        commands.label = "uploads"
+        uploadedAlone += store.staging.pendingBytes
+        store.staging.flush(into: commands)
+        commands.addCompletedHandler { [scene, lostScene] commands in
+            if commands.error != nil { lostScene.update { $0 = max($0, scene) } }
+        }
+        commands.commit()
+    }
+
+    /// If the caller has not committed the latest frame, it was dropped.
+    private func settleLatestFrame() {
+        guard let latestFrame else { return }
+        self.latestFrame = nil
+        guard latestFrame.commands.status == .notEnqueued || latestFrame.commands.status == .enqueued else { return }
+        latestFrame.finish()
+        // The others in flight have the other places.
+        frame -= 1
+        if latestFrame.hasUploads { lostScene.value = scene }
     }
 
     /// Adds a frame to the target's command buffer. `simTime` is the moment to show, in simulated
     /// seconds: between the last two deltas everything moves smoothly from the one to the other.
+    /// If it throws, nothing was added and nothing is lost.
     public func encode(pose: CameraPose, simTime: Double, into target: FrameTarget) throws {
+        settleLatestFrame()
+        if isLost { throw RenderError.lostScene }
         let targets = try self.targets(width: target.texture.width, height: target.texture.height)
         let (uniforms, frustum) = view(pose, simTime: simTime, x: target.x, y: target.y, width: target.texture.width,
                                        height: target.texture.height)
-        latest.uploadedBytes = store.staging.pendingBytes
         let start = DispatchTime.now().uptimeNanoseconds
         culling.choose(from: store.limbs, frustum: frustum, frame: uniforms, profile: profile)
         latest.cullTime = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
 
-        available.wait()
+        // From here on `slot` is this frame's, but until one of those in flight is complete its memory is not.
         let slot = frame % Self.framesInFlight
+        try prepareBatches(slot: slot)
+
+        // Nothing throws after this.
+        available.wait()
         frame += 1
-        let commands = target.commands
-        commands.addCompletedHandler { [available, gpuTime] commands in
-            gpuTime.value = commands.gpuEndTime - commands.gpuStartTime
+        let commands = target.commands, hasUploads = !store.staging.isEmpty
+        latest.uploadedBytes = store.staging.pendingBytes + uploadedAlone
+        uploadedAlone = 0
+        let returnStaging = store.staging.flush(into: commands)
+        let finish = Once { [available] in
             available.signal()
+            returnStaging()
         }
-        store.staging.flush(into: commands)
-        try fillPieces(slot: slot)
+        commands.addCompletedHandler { [gpuTime, scene, lostScene, failure = injected.execution] commands in
+            if commands.error ?? failure != nil {
+                lostScene.update { $0 = max($0, scene) }
+            } else {
+                gpuTime.value = commands.gpuEndTime - commands.gpuStartTime
+            }
+            finish()
+        }
+        latestFrame = (commands, hasUploads, finish)
+        fillPieces(slot: slot)
         shapeCollars(uniforms, slot: slot, into: commands)
         drawLimbs(uniforms, slot: slot, targets: targets, into: commands)
         drawScreen(uniforms, from: targets.color, to: target.texture, into: commands)
@@ -202,7 +273,9 @@ public final class Renderer {
 
     private var batches: [Batch] = []
 
-    private func fillPieces(slot: Int) throws {
+    /// Decides on the draw calls and makes room for all they need.
+    private func prepareBatches(slot: Int) throws {
+        if let error = injected.preparation { throw error }
         let needed = culling.pieceCount
         if pieceBuffers[slot].length < needed * MemoryLayout<SurfacePiece>.stride {
             pieceBuffers[slot] = try Self.pieceBuffer(device, count: needed * 3 / 2)
@@ -210,18 +283,15 @@ public final class Renderer {
         batches = []
         var first = 0, columnCount = 0, placeCount = 0
         for (index, grid) in Culling.grids.enumerated() where !culling.pieces[index].isEmpty {
-            let pieces = culling.pieces[index], offset = first * MemoryLayout<SurfacePiece>.stride
-            pieces.withUnsafeBytes {
-                pieceBuffers[slot].contents().advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
-            }
-            first += pieces.count
+            let count = culling.pieces[index].count, offset = first * MemoryLayout<SurfacePiece>.stride
+            first += count
             let isCollar = index >= Culling.levels.count
-            batches.append(Batch(index: index, grid: grid, count: pieces.count, pieces: offset,
+            batches.append(Batch(index: index, grid: grid, count: count, pieces: offset,
                                  collars: isCollar ? Collars(columns: columnCount * MemoryLayout<CollarColumn>.stride,
                                                              places: placeCount * MemoryLayout<PackedVector>.stride) : nil))
             guard isCollar else { continue }
-            columnCount += pieces.count << grid.level
-            placeCount += pieces.count * grid.rows << grid.level
+            columnCount += count << grid.level
+            placeCount += count * grid.rows << grid.level
         }
         try columns.reserve(columnCount)
         try places.reserve(placeCount)
@@ -229,6 +299,14 @@ public final class Renderer {
         latest.pieces = needed
         latest.drawCalls = batches.count
         latest.visibleLimbs = culling.visibleLimbs
+    }
+
+    private func fillPieces(slot: Int) {
+        for batch in batches {
+            culling.pieces[batch.index].withUnsafeBytes {
+                pieceBuffers[slot].contents().advanced(by: batch.pieces).copyMemory(from: $0.baseAddress!, byteCount: $0.count)
+            }
+        }
     }
 
     /// Everything about the limbs, for shaders that call for `Limbs`.
@@ -354,7 +432,7 @@ public final class Renderer {
         uniforms.tolerance = profile.tolerance
         uniforms.minimumRadius = profile.minimumRadius
         let ticks = simTime / timeStep, tick = (ticks + 1e-6).rounded(.down)
-        uniforms.tick = Int32(tick)
+        uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))
         return (uniforms, Frustum(eye: pose.position, right: right, up: up, forward: forward, low: low, high: high))
     }
@@ -432,4 +510,6 @@ final class Locked<Value>: @unchecked Sendable {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
     }
+
+    func update(_ change: (inout Value) -> Void) { lock.withLock { change(&stored) } }
 }

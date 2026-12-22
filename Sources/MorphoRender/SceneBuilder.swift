@@ -33,7 +33,7 @@ public final class SceneBuilder {
 
         // The forms themselves.
         for branch in changed where forms[branch.id] == nil {
-            forms[branch.id] = LimbForm(branch)
+            forms[branch.id] = LimbForm(branch, timeStep: organism.config.timeStep)
             if let mother = branch.parent { forms[mother]!.children.append(branch.id) }
         }
         let updated = withThickenedMothers(changed, in: organism)

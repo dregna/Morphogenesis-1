@@ -147,8 +147,10 @@ final class NodeStore {
         indices[limb.id] = nil
     }
 
+    /// Also what an update that failed half way has left.
     private func removeAll() {
-        limbs.forEach(vacate)
+        nodeSlots = SlotPool(smallest: Self.nodesPerPage, capacity: nodeSlots.capacity)
+        indices = [:]
         limbs = []
         vacantIndices = []
         usedIndices = 0
@@ -176,9 +178,12 @@ extension ContiguousArray {
 }
 
 extension FrameUniforms {
+    /// The shaders do the same.
+    func ticks(since tick: Int32) -> Float { Float(self.tick &- tick) + tickFraction }
+
     /// How much of a change is over that began at `tick`. The shaders do the same.
     func progress(since tick: Int32, over ticks: Float) -> Float {
-        ticks > 0 ? min(max((Float(self.tick - tick) + tickFraction) / ticks, 0), 1) : 1
+        ticks > 0 ? min(max(self.ticks(since: tick) / ticks, 0), 1) : 1
     }
 }
 

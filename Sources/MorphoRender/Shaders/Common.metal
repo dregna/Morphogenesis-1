@@ -9,7 +9,7 @@ constant uint noLimb = 0xffffffff;
 struct NodeShape {
     packed_float3 place;
     uint normal;
-    float birth;
+    int birthTick;
 };
 
 struct NodeGirth {
@@ -31,7 +31,9 @@ struct LimbRecord {
     int rootTick;
     float rootTicks;
     LimbRoot rootBefore, root;
-    float endScale, endLength, bornAt, pathDistance;
+    float endScale, endLength;
+    int bornTick;
+    float pathDistance;
     float scale;
     uint state;
     float glow, vigor;
@@ -74,9 +76,14 @@ struct Limbs {
     constant FrameUniforms &frame;
 };
 
+/// Ticks that have passed since `tick`. The counts wrap around, their difference does not, see `SceneClock`.
+float ticksSince(constant FrameUniforms &frame, int tick) {
+    return float(as_type<int>(as_type<uint>(frame.tick) - as_type<uint>(tick))) + frame.tickFraction;
+}
+
 /// How much of a change is over that began at `tick`.
 float progress(constant FrameUniforms &frame, int tick, float ticks) {
-    return ticks > 0 ? saturate((float(frame.tick - tick) + frame.tickFraction) / ticks) : 1;
+    return ticks > 0 ? saturate(ticksSince(frame, tick) / ticks) : 1;
 }
 
 /// A limb at the moment of the frame.

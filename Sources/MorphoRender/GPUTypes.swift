@@ -3,6 +3,17 @@ import simd
 // The types that Swift and the shaders share. Each has one definition here and one in
 // `Shaders/Common.metal`; `GPUTypesTests` compares sizes, names and offsets of the two.
 // Positions along a limb are given as `u`, in units of its node spacing.
+// Times are ticks, see `SceneClock`.
+
+/// Times as the GPU has them: the lower 32 bits of the count of ticks. Seconds in a float would be
+/// off by whole ticks after ten days. A difference of two such counts is exact however old the
+/// organism is, as long as it is less than 2³¹ ticks, which is 6.8 years at ten ticks per second.
+enum SceneClock {
+    static func tick(_ count: Int) -> Int32 { Int32(truncatingIfNeeded: count) }
+
+    /// The tick nearest to a time in seconds.
+    static func tick(at time: Double, timeStep: Double) -> Int32 { tick(Int((time / timeStep).rounded())) }
+}
 
 /// A node of a centreline. It never changes once its limb has grown past it.
 struct NodeShape: Equatable {
@@ -10,8 +21,8 @@ struct NodeShape: Equatable {
     var x: Float, y: Float, z: Float
     /// Octahedral, two signed 16-bit fractions.
     var normal: UInt32
-    /// Simulation time at which the tip passed.
-    var birth: Float
+    /// When the tip passed, to the nearest tick.
+    var birthTick: Int32
 }
 
 /// The radius at a node. The limb's `girthTick` and `girthTicks` say when the one gives way to the other.
@@ -62,7 +73,7 @@ struct LimbRecord: Equatable {
     var endLength: Float = 0
 
     // Not used by the geometry.
-    var bornAt: Float = 0
+    var bornTick: Int32 = 0
     var pathDistance: Float = 0
 
     var scale: Float = 0

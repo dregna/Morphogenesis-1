@@ -27,9 +27,11 @@ final class GPUBuffer<Element> {
     /// it by, and else lost.
     func reserve(_ count: Int, staging: StagingArea? = nil) throws {
         guard count > capacity else { return }
-        while capacity < count { capacity *= 2 }
+        var larger = capacity
+        while larger < count { larger *= 2 }
         let old = buffer
-        buffer = try Self.make(old.device, capacity, label)
+        buffer = try Self.make(old.device, larger, label)
+        capacity = larger
         staging?.copy(from: old, to: buffer, length: old.length)
     }
 
@@ -61,7 +63,10 @@ final class StagingArea: @unchecked Sendable {
     /// Bytes handed over since the last flush.
     private(set) var pendingBytes = 0
     /// Of all shared buffers in being.
-    private(set) var allocatedBytes = 0
+    var allocatedBytes: Int { lock.withLock { allocated } }
+    private var allocated = 0
+    /// A failure for tests to try: there is no memory for another block.
+    var injected: Error?
 
     private static let blockSize = 2 << 20
     /// What a whole organism needs is given back; ordinary updates never need as much.
@@ -92,23 +97,31 @@ final class StagingArea: @unchecked Sendable {
     }
 
     private func takeBlock(atLeast length: Int) throws {
-        offset = 0
+        if let injected { throw injected }
         let reused: MTLBuffer? = lock.withLock {
             idle.firstIndex { $0.length >= length }.map { idle.remove(at: $0) }
         }
-        if let reused { return filled.append(reused) }
+        if let reused {
+            filled.append(reused)
+            offset = 0
+            return
+        }
         let size = max(length, Self.blockSize)
         guard let block = device.makeBuffer(length: size, options: [.storageModeShared, .cpuCacheModeWriteCombined]) else {
             throw RenderError.outOfMemory("staging, \(size >> 20) MB")
         }
         block.label = "staging"
-        lock.withLock { allocatedBytes += size }
+        lock.withLock { allocated += size }
         filled.append(block)
+        offset = 0
     }
 
-    /// Encodes all pending copies, in the order in which they were asked for.
-    func flush(into commands: MTLCommandBuffer) {
-        guard !copies.isEmpty else { return }
+    var isEmpty: Bool { copies.isEmpty }
+
+    /// Encodes all pending copies, in the order in which they were asked for. The memory comes back
+    /// when they are complete, or when the result is called because they never will be.
+    @discardableResult func flush(into commands: MTLCommandBuffer) -> Once {
+        guard !copies.isEmpty else { return Once {} }
         let encoder = commands.makeBlitCommandEncoder()!
         encoder.label = "uploads"
         for copy in copies {
@@ -120,7 +133,9 @@ final class StagingArea: @unchecked Sendable {
         copies = []
         filled = []
         pendingBytes = 0
-        commands.addCompletedHandler { _ in self.takeBack(used) }
+        let finish = Once { self.takeBack(used) }
+        commands.addCompletedHandler { _ in finish() }
+        return finish
     }
 
     private func takeBack(_ blocks: [MTLBuffer]) {
@@ -129,9 +144,25 @@ final class StagingArea: @unchecked Sendable {
                 if block.length == Self.blockSize, idle.count < Self.mostIdle {
                     idle.append(block)
                 } else {
-                    allocatedBytes -= block.length
+                    allocated -= block.length
                 }
             }
         }
+    }
+}
+
+/// Work to be done one time, by whoever comes first.
+final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var work: (() -> Void)?
+
+    init(_ work: @escaping () -> Void) { self.work = work }
+
+    func callAsFunction() {
+        let work = lock.withLock {
+            defer { self.work = nil }
+            return self.work
+        }
+        work?()
     }
 }

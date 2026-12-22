@@ -301,7 +301,7 @@ import simd
 
     /// The root lies on the outer side of the bend, and the sheet widens from it.
     @Test func fansOpenOnTheOutsideOfTheBend() {
-        var outward = 0.0, count = 0.0, widened = 0
+        var outward = 0.0, count = 0.0, widened = 0, outside = 0
         var forms: Set<[Int]> = []
         for seed in 1...4 as ClosedRange<UInt64> {
             let organism = Self.grown(seconds: 1000, seed: seed)
@@ -311,12 +311,17 @@ import simd
                 for step in 0...20 { bend += limb.line.bend(at: f.root.start + f.root.length * Double(step) / 20) }
                 outward -= simd_dot(simd_normalize(bend), SIMD2(cos(f.azimuth), sin(f.azimuth)))
                 count += 1
+                // And so it lies in space: away from where the limb bends to.
+                let middle = f.point(along: 0.5, out: 0, on: limb)
+                let inward = (f.point(along: 0, out: 0, on: limb) + f.point(along: 1, out: 0, on: limb)) / 2 - middle
+                if simd_dot(f.point(along: 0.5, out: 1, on: limb) - middle, inward) < 0 { outside += 1 }
                 if f.margin > 1.3 * f.root.length { widened += 1 }
                 forms.insert(f.ribs.map { Int(20 * $0.reach / f.reach) })
             }
         }
         #expect(count > 20, "\(count)")
         #expect(outward / count > 0.8, "\(outward / count)")
+        #expect(Double(outside) > 0.9 * count, "\(outside) of \(count)")
         #expect(Double(widened) > 0.8 * count, "\(widened) of \(count)")
         // No two alike.
         #expect(Double(forms.count) == count)

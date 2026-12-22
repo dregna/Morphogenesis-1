@@ -1,8 +1,10 @@
 extension Organism {
-    /// A tip that touches another limb may join it instead of growing past. It then rests
-    /// without a closing spiral, and the two share their energy. Returns whether it did.
+    /// A tip that is losing strength may join a limb it touches; a vigorous one grows past.
+    /// It then rests without a closing spiral, and the two share their energy. Returns
+    /// whether it did.
     func fuse(_ branch: Branch, fused: Int, living: Int) -> Bool {
         guard let other = branch.contact, branch.closingLength == nil, branch.milestoneCount > 0,
+              branch.velocity < branch.fullVelocity,
               Double(fused + 1) < config.fusionShare * Double(living),
               // A limb does not end with a child at its very tip.
               branch.length - branch.previousThreshold > 2 * branch.scale,

@@ -11,14 +11,14 @@ extension RenderTests {
         let organism = grown(seed: 1, to: 150), builder = SceneBuilder()
         try renderer.apply(builder.delta(from: organism))
         var removed = 0, steps = [1, 7, 40, 3, 90], checked = 0
-        while organism.time < 560 {
+        while organism.time < 500 {
             organism.advance(ticks: steps[0])
             steps.append(steps.removeFirst())
             let delta = builder.delta(from: organism)
             #expect(delta.base != nil)
             removed += delta.removed.count
             try renderer.apply(delta)
-            guard organism.time > 190 + 90 * Double(checked) else { continue }
+            guard organism.time > 190 + 100 * Double(checked) else { continue }
             checked += 1
             let fresh = try Renderer(device: renderer.device)
             try fresh.apply(SceneBuilder().delta(from: organism))

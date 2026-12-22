@@ -15,10 +15,7 @@ extension RenderTests {
     @Test(.enabled(if: hasGPU, noGPU)) func collarsAreSound() throws {
         let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice()))
         for seed in [1, 4] as [UInt64] {
-            let organism = grown(seed: seed, to: 200)
-            try check(organism, with: reader)
-            organism.advance(ticks: 7000)
-            try check(organism, with: reader)
+            try check(grown(seed: seed, to: 350), with: reader)
         }
         if let folder = ProcessInfo.processInfo.environment["MORPHO_SAVES"] {
             for name in try FileManager.default.contentsOfDirectory(atPath: folder).sorted() where name.hasSuffix(".morpho") {

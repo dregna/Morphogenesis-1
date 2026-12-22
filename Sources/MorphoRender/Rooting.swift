@@ -20,6 +20,8 @@ struct Rooting: Equatable {
     static let spread = 2.2
     /// Up to this part of the width it reaches up the limb.
     private static let rise = 0.85
+    /// It ends before the limb has turned by more than the angle with this cosine.
+    private static let straightness = 0.6
 
     init() {}
 
@@ -54,6 +56,8 @@ struct Rooting: Equatable {
               let near = host.nearest(to: limb.positions[exit + 1], within: .infinity) else { return }
         // The end from which a host itself grows is hidden in another limb.
         guard near.u > 0 || host.mother == nil else { return }
+        // In a bend sharper than its own girth the skin of a host folds into itself, and offers no rest.
+        guard host.openness(at: near.u, toward: limb.positions[exit + 1]) > 0.3 else { return }
         let hold = host.roundedGirth(at: near.u), own = Self.spread * limb.roundedGirth(at: exit)
         var width = hold * own / (hold * hold + own * own).squareRoot()
         let start = Double(before) + Double(exit - before) * depth / (depth + max(near.distance, 0) + 1e-12)
@@ -62,13 +66,19 @@ struct Rooting: Equatable {
         // with less, so as not to follow it for long.
         let size = width + girth, usual = 1.3 * size, longest = 3 * size
         let furthest = exit + Int(longest / spacing)
-        var end: Int?, best = (node: exit, clearance: -Double.infinity)
+        var end: Int?, best = (node: exit, clearance: -Double.infinity), isStraight = true
+        let direction = limb.direction(at: exit, over: stride)
         node = exit
         while node <= min(furthest, limb.count) {
             let place = limb.positions[node + 1], girth = limb.roundedGirth(at: node)
             let late = min(max((Double(node - exit) * spacing - usual) / (longest - usual), 0), 1)
             let modest = width * (1 - 0.8 * late), wanted = girth + Self.rise * modest
             region = max(region, simd_distance(place, base) + 2 * (girth + width))
+            // The curves of a collar cannot follow a limb that turns back.
+            guard simd_dot(limb.direction(at: node, over: stride), direction) > Self.straightness else {
+                isStraight = false
+                break
+            }
             guard let near = host.nearest(to: place, within: wanted) else {
                 end = node
                 width = modest
@@ -78,7 +88,7 @@ struct Rooting: Equatable {
             node += stride
         }
         if end == nil {
-            if limb.count <= furthest {
+            if isStraight, limb.count <= furthest {
                 // Not yet long enough to tell.
                 end = max(limb.count, exit + Int((usual / spacing).rounded(.up)))
             } else {

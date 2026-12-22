@@ -192,6 +192,21 @@ final class LimbForm {
         return true
     }
 
+    /// Of the axis, taken over some nodes to either side.
+    func direction(at node: Int, over reach: Int) -> SIMD3<Double> {
+        simd_normalize(positions[min(node + reach, count) + 1] - positions[max(min(node, count) - reach, 0) + 1])
+    }
+
+    /// How much longer or shorter the skin is than the axis, on the side of `point`, because the axis
+    /// is bent: 1 where it is straight, and 0 or less where the skin folds into itself.
+    func openness(at node: Int, toward point: SIMD3<Double>) -> Double {
+        let reach = max(1, min(Int(roundedGirth(at: node) / (2 * spacing)), node, count - node))
+        guard node >= reach, node + reach <= count else { return 1 }
+        let here = positions[node + 1], length = Double(reach) * spacing
+        let bend = (positions[node - reach + 1] + positions[node + reach + 1] - 2 * here) / (length * length)
+        return 1 - simd_dot(point - here, bend)
+    }
+
     func roundedGirth(at node: Int) -> Double { Double(roundedGirths[min(max(node, 0), count)]) }
 
     /// The nearest place of the limb to `point`, by its rounded girths, and the distance from its

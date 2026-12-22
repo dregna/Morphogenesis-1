@@ -47,23 +47,6 @@ Foot footOf(Limbs limbs, Limb limb, float3 p, float u, int steps) {
     return foot;
 }
 
-/// How far from `p` a line in direction `a` leaves a limb, which counts as a straight one around
-/// the place `u`. A line that misses it has its nearest point there instead.
-float wayOut(Limbs limbs, Limb limb, float u, float3 p, float3 a) {
-    Station here = station(limbs, limb, u);
-    float3 t = normalize(here.first), o = p - here.place;
-    float3 oAcross = o - dot(o, t) * t, aAcross = a - dot(a, t) * t;
-    float aa = max(length_squared(aAcross), 1e-3f), oa = dot(oAcross, aAcross), rr = here.radius * here.radius;
-    float way = (sqrt(max(oa * oa - aa * (length_squared(oAcross) - rr), 0.0f)) - oa) / aa;
-    if (u + dot(o + way * a, t) / limb.record.spacing > limb.tip) {
-        // Through the rounded tip.
-        o = p - station(limbs, limb, limb.tip).place;
-        oa = dot(o, a);
-        way = sqrt(max(oa * oa - length_squared(o) + rr, 0.0f)) - oa;
-    }
-    return way;
-}
-
 kernel void collarColumn(uint2 id [[thread_position_in_grid]],
                          constant FrameUniforms &frame [[buffer(0)]],
                          const device LimbRecord *records [[buffer(1)]],
@@ -101,30 +84,35 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     float3 topNormal = skinNormal(high, out, radius);
 
     // The straight way from where the axis comes out of the host to the ring.
-    float3 axis = normalize(high.place - middle.place + 1e-6f * middle.normal);
+    float3 up = middle.normal, axis = normalize(high.place - middle.place + 1e-6f * up);
     // Never quite along the host's skin.
-    axis = normalize(axis + max(0.3f - dot(axis, middle.normal), 0.0f) * middle.normal);
+    axis = normalize(axis + max(0.3f - dot(axis, up), 0.0f) * up);
 
-    // The corner between limb and host. There the limb would meet the host if it were straight.
+    // The corner between limb and host, as if the limb were straight and the host's skin flat: how
+    // far it is from the middle, and in which direction.
     out = normalize(out - dot(out, axis) * axis);
-    float3 side = middle.place + radius * out;
-    float longest = longestFoot * radius;
-    float way = clamp(wayOut(limbs, host, middle.u, side, axis), -longest, longest);
-    Foot foot = footOf(limbs, host, side + way * axis, middle.u, 3);
+    float3 way = radius * (out - dot(out, up) / dot(axis, up) * axis);
+    float corner = length(way);
+    way *= min(1.0f, longestFoot * radius / corner);
+    corner = min(corner, longestFoot * radius);
+    float3 outward = normalize(way);
+    float far = corner + width;
+    // The rim does not meet itself on the other side of the host.
+    Station ground = station(limbs, host, middle.u);
+    float across = length(outward - dot(outward, normalize(ground.first)) * normalize(ground.first));
+    far = min(far, 2.4f * ground.radius / max(across, 1e-3f));
+    corner = min(corner, 0.7f * far);
 
-    // Outward from there, down the host's skin.
-    float3 outward = foot.place - middle.place;
-    outward -= dot(outward, foot.normal) * foot.normal;
-    float straight = length(outward);
-    if (straight < 1e-3f * radius) {
-        outward = out - dot(out, foot.normal) * foot.normal;
-        straight = max(length(outward), 1e-6f);
-    }
-    outward /= straight;
-    Foot rim = foot;
-    for (int i = 0; i < 3; i++) {
-        rim = footOf(limbs, host, rim.place + width / 3 * outward, rim.u, 2);
+    // There over the host's skin, always straight on. Ways that start in one point do not cross, so
+    // whatever limb and host are like the rim is not folded.
+    Foot foot = middle, rim = middle;
+    const int strides = 6;
+    for (int i = 1; i <= strides; i++) {
+        // The first half leads to the corner.
+        float stride = (i <= strides / 2 ? corner : far - corner) / (strides / 2);
+        rim = footOf(limbs, host, rim.place + stride * outward, rim.u, 2);
         outward = normalize(outward - dot(outward, rim.normal) * rim.normal);
+        if (i == strides / 2) foot = rim;
     }
 
     float span = distance(top, rim.place);

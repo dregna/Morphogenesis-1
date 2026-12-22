@@ -13,6 +13,15 @@ public struct RandomStream: Codable, Equatable {
         s3 = Self.splitmix64(&x)
     }
 
+    /// The identity of the child in place `ordinal` of a parent with identity `parent`.
+    /// A branch's identity, from which it seeds its own stream, thus depends on its
+    /// ancestry alone.
+    static func identity(ofChild ordinal: Int, of parent: UInt64) -> UInt64 {
+        var x = parent
+        x = splitmix64(&x) ^ UInt64(ordinal)
+        return splitmix64(&x)
+    }
+
     init(state: (UInt64, UInt64, UInt64, UInt64)) {
         (s0, s1, s2, s3) = state
     }

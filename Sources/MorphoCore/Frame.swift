@@ -28,11 +28,16 @@ public struct Frame: Codable, Equatable {
     public func advanced(curvature: Double, torsion: Double, ds: Double)
         -> (displacement: SIMD3<Double>, frame: Frame) {
         // The frame rotates rigidly about the Darboux vector τT + κB.
-        let darboux = torsion * tangent + curvature * binormal
-        let rate = simd_length(darboux)
+        turned(rate: torsion * tangent + curvature * binormal, ds: ds)
+    }
+
+    /// Moves along the tangent for length `ds` while the frame turns about `rate`, by the
+    /// angle `|rate|` per unit length.
+    func turned(rate vector: SIMD3<Double>, ds: Double) -> (displacement: SIMD3<Double>, frame: Frame) {
+        let rate = simd_length(vector)
         guard rate > 1e-12 else { return (tangent * ds, self) }
 
-        let axis = darboux / rate
+        let axis = vector / rate
         let angle = rate * ds
         let half = sin(angle / 2)
         let along = simd_dot(axis, tangent) * axis

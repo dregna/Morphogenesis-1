@@ -35,7 +35,8 @@ struct Trajectory: Equatable {
     }
 
     /// The bend of the cell [s, s + ds]. Cells must be requested in order.
-    /// `steering` is the curvature that guidance adds to the spiral's own.
+    /// `steering` is the curvature that guidance adds to the spiral's own. `config` is
+    /// the branch's own, as its genome expresses it, here and in `init`.
     mutating func nextBend(at s: Double, ds: Double, steering: SIMD2<Double>,
                            config: SimConfig, random: inout RandomStream) -> SIMD2<Double> {
         let startRadius = config.sectionStartRadius
@@ -49,7 +50,10 @@ struct Trajectory: Equatable {
         }
         let middle = s + ds / 2
         let angle = direction(at: middle, config: config)
-        return curvature(at: middle, config: config) * SIMD2(cos(angle), sin(angle)) + steering
+        let bend = curvature(at: middle, config: config) * SIMD2(cos(angle), sin(angle)) + steering
+        // Whatever traits and guidance ask for, tissue can only bend so far.
+        let limit = config.maximumCurvature / scale
+        return bend * min(1, limit / max(simd_length(bend), .leastNormalMagnitude))
     }
 
     private func curvature(at s: Double, config: SimConfig) -> Double {
@@ -87,11 +91,8 @@ extension Frame {
     /// the binormal) for length `ds`. The frame is parallel-transported: it never turns
     /// about its tangent.
     func bent(by bend: SIMD2<Double>, ds: Double) -> (displacement: SIMD3<Double>, frame: Frame) {
-        let curvature = simd_length(bend)
-        guard curvature > 0 else { return (tangent * ds, self) }
-        let direction = atan2(bend.y, bend.x)
-        let step = rolled(by: direction).advanced(curvature: curvature, torsion: 0, ds: ds)
-        return (step.displacement, step.frame.rolled(by: -direction))
+        // The axis of the circle is tangent × (bend.x · normal + bend.y · binormal).
+        turned(rate: bend.x * binormal - bend.y * normal, ds: ds)
     }
 }
 

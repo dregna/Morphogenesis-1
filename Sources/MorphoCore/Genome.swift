@@ -1,0 +1,147 @@
+import Foundation
+
+/// The inheritable developmental parameters, in the order of SPEC §15.
+///
+/// Every trait is a factor on the matching value of `SimConfig`: 1 is the founder's
+/// expression, 1.02 is two percent more. The mathematical constants are not among them.
+public enum Trait: Int, Codable, CaseIterable {
+    case growthVelocity
+    /// How little smaller than itself a branch makes its children.
+    case branchingTendency
+    case thresholdScale
+    /// Divides the deviation from the golden angle between successive children.
+    case goldenAngleAdherence
+    case spiralCurvature
+    case spiralOrientation
+    case torsion
+    /// Resistance to being steered off the spiral.
+    case directionalPersistence
+    case departureAngle
+    case structuralThickness
+    /// Above 1, thickness gathers toward the base; below 1, limbs stay full to near the tip.
+    case taperingCoefficient
+    /// Divides the random variation of form, so that siblings resemble each other more.
+    case symmetryTendency
+    /// How far a tip senses its surroundings.
+    case spatialSensitivity
+    case energyCollection
+    case maintenanceCost
+    case membraneFormation
+    case membraneElasticity
+    case mutationProbability
+    case regenerationTendency
+    case longevity
+
+    private static let table: [(range: ClosedRange<Double>, deviation: Double)] = [
+        (0.6...1.5, 0.02),    // growthVelocity
+        (1...1.5, 0.03),      // branchingTendency: φ is the largest reduction
+        (0.75...1.35, 0.015), // thresholdScale
+        (1...3, 0.05),        // goldenAngleAdherence: never looser than the founder
+        (0.7...1.3, 0.025),   // spiralCurvature
+        (0.4...1.6, 0.04),    // spiralOrientation
+        (0.3...2.2, 0.06),    // torsion
+        (0.5...2, 0.04),      // directionalPersistence
+        (0.65...1.4, 0.025),  // departureAngle
+        (0.7...1.4, 0.025),   // structuralThickness
+        (0.85...1.15, 0.012), // taperingCoefficient
+        (0.6...2, 0.05),      // symmetryTendency
+        (0.6...1.6, 0.04),    // spatialSensitivity
+        (0.6...1.5, 0.025),   // energyCollection
+        (0.65...1.5, 0.025),  // maintenanceCost
+        (0.3...2, 0.05),      // membraneFormation
+        (0.5...1.6, 0.04),    // membraneElasticity
+        (0.4...2, 0.05),      // mutationProbability
+        (0.4...2, 0.05),      // regenerationTendency
+        (0.5...2, 0.04),      // longevity
+    ]
+
+    /// Mutation never leaves this range.
+    public var range: ClosedRange<Double> { Self.table[rawValue].range }
+
+    /// Standard deviation of one mutation at intensity 1.
+    var mutationDeviation: Double { Self.table[rawValue].deviation }
+}
+
+/// One change of one trait, made when a branch was born.
+public struct Mutation: Codable, Equatable {
+    public let trait: Trait
+    public let from: Double
+    public let to: Double
+}
+
+public struct Genome: Codable, Equatable {
+    /// Indexed by `Trait.rawValue`; unmutated copies share storage.
+    private var values: [Double]
+
+    /// The founder's genome.
+    public init() {
+        values = Trait.allCases.map { _ in 1 }
+    }
+
+    /// Setting a trait clamps it to its range.
+    public subscript(trait: Trait) -> Double {
+        get { values[trait.rawValue] }
+        set { values[trait.rawValue] = min(max(newValue, trait.range.lowerBound), trait.range.upperBound) }
+    }
+
+    /// Probability that a given trait mutates at a birth, before the genome's own factor.
+    static let mutationProbability = 0.25
+
+    /// The genome of a child, and how it differs from this one. `intensity` scales the
+    /// size of mutations; at zero the copy is exact.
+    public func inherited(using random: inout RandomStream, intensity: Double) -> (Genome, [Mutation]) {
+        guard intensity > 0 else { return (self, []) }
+        var child = self
+        var mutations: [Mutation] = []
+        let probability = Self.mutationProbability * self[.mutationProbability]
+        for trait in Trait.allCases where random.unit() < probability {
+            let size = min(max(random.gaussian(), -3), 3) * trait.mutationDeviation * intensity
+            child[trait] = self[trait] + size
+            if child[trait] != self[trait] {
+                mutations.append(Mutation(trait: trait, from: self[trait], to: child[trait]))
+            }
+        }
+        return (child, mutations)
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let stored = try decoder.singleValueContainer().decode([Double].self)
+        guard stored.count == values.count, stored.allSatisfy(\.isFinite) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "a genome needs \(values.count) finite traits"))
+        }
+        for (trait, value) in zip(Trait.allCases, stored) { self[trait] = value }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(values)
+    }
+
+    func digest(into digest: inout StateDigest) {
+        values.forEach { digest.add($0) }
+    }
+}
+
+extension SimConfig {
+    /// The configuration as a branch with this genome lives it. This is the only place
+    /// where traits meet the values they influence.
+    func expressed(by genome: Genome) -> SimConfig {
+        var config = self
+        config.growthVelocity *= genome[.growthVelocity]
+        config.childScaleRatio = 1 + (childScaleRatio - 1) / genome[.branchingTendency]
+        config.fibonacciUnit *= genome[.thresholdScale]
+        config.goldenAngleVariation /= genome[.goldenAngleAdherence]
+        config.spiralCurvature *= genome[.spiralCurvature]
+        config.windingInclination *= genome[.spiralOrientation]
+        config.torsion *= genome[.torsion]
+        config.steeringStrength /= genome[.directionalPersistence]
+        config.departureAngle *= genome[.departureAngle]
+        config.structuralThickness *= genome[.structuralThickness]
+        config.taperExponent *= genome[.taperingCoefficient]
+        config.formVariation /= genome[.symmetryTendency]
+        config.sensingRange *= genome[.spatialSensitivity]
+        return config
+    }
+}

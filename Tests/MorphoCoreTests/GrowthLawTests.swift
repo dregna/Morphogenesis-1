@@ -96,7 +96,16 @@ struct Birth: Equatable {
         #expect(organism.branches.count == referenceCount(length))
     }
 
-    @Test(arguments: [SimConfig.referenceLaw, .standard])
+    /// The standard organism without the two influences that respond to its state at each
+    /// step, and so depend on the timestep.
+    private static let unguided: SimConfig = {
+        var config = SimConfig.standard
+        config.steeringStrength = 0
+        config.thickening = 0
+        return config
+    }()
+
+    @Test(arguments: [SimConfig.referenceLaw, unguided])
     func developmentDoesNotDependOnTheTimestep(config: SimConfig) {
         func organism(_ factor: Double) -> Organism {
             var stepped = config
@@ -176,7 +185,7 @@ struct Birth: Equatable {
         for branch in organism.branches {
             let children = branch.children.map { organism.branch(id: $0)! }
             #expect(children.map(\.childOrdinal) == Array(0..<children.count))
-            let unit = config.fibonacciUnit * branch.scale
+            let unit = config.fibonacciUnit * branch.genome[.thresholdScale] * branch.scale
             #expect(children.map(\.attachS) == children.indices.map { unit * Fibonacci.value(5 + $0) })
             #expect(branch.nextThreshold == unit * Fibonacci.value(5 + children.count))
             #expect(branch.previousThreshold <= branch.length && branch.length <= branch.nextThreshold)
@@ -262,7 +271,7 @@ struct Birth: Equatable {
             let ratio = parent.scale / child.scale
             #expect(ratio > 1 && ratio <= Golden.phi)
             #expect(child.scale > config.minimumScale)
-            #expect(child.velocity == config.growthVelocity * child.scale)
+            #expect(child.velocity == config.growthVelocity * child.genome[.growthVelocity] * child.scale)
             #expect(child.radius < parent.radius)
         }
         #expect(organism.branches.map(\.generation).max()! >= 6)

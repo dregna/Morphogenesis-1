@@ -1,7 +1,9 @@
 import simd
 
 /// The living whole: one seed and everything that has grown from it. Development is a
-/// pure function of the seed, the configuration and the number of steps.
+/// pure function of the seed, the configuration and the number of steps. Steering and
+/// structure respond to the organism as it stands at each step, so their results depend
+/// on the timestep; without them, equal times give equal organisms at any timestep.
 public final class Organism {
     public let config: SimConfig
     public private(set) var tick = 0
@@ -12,6 +14,11 @@ public final class Organism {
     /// The branches a step has to visit, in ascending ID order: those with a positive
     /// velocity, and those stopped since the latest step. The others cost nothing.
     private var growing: [Branch]
+    /// All branches by the step, modulo `structureInterval`, at which they adapt their
+    /// structure. Each list is in ascending ID order.
+    private var structureTurns: [[Branch]]
+    /// Where the organism is, for steering and for `nearestSurface`.
+    private(set) var tissue = SpatialHash()
     private var nextID: BranchID = 1
     /// Increases with every change. Remember it to ask later what has changed since.
     public private(set) var revision = 1
@@ -19,17 +26,26 @@ public final class Organism {
     public var root: Branch { branches[0] }
 
     /// `seed` takes precedence over `config.seed`.
-    public init(seed: UInt64, config: SimConfig) {
+    public init(seed: UInt64, config: SimConfig, founder: Genome = Genome()) {
         var config = config
         config.seed = seed
+        precondition(config.structureInterval > 0, "the structure interval must be positive")
         self.config = config
         let upright = Frame(tangent: SIMD3(0, 1, 0), normal: SIMD3(1, 0, 0))
-        let root = Branch(id: 0, origin: .init(lineage: 0, frame: upright,
-                                               random: RandomStream(seed: seed, label: "growth-0")),
+        let root = Branch(id: 0, origin: .init(lineage: 0, frame: upright, identity: seed, genome: founder,
+                                               random: RandomStream(seed: seed, label: "growth")),
                           config: config)
         root.revision = revision
         branches = [root]
         growing = root.velocity > 0 ? [root] : []
+        structureTurns = Array(repeating: [], count: config.structureInterval)
+        welcome(root)
+    }
+
+    private func welcome(_ branch: Branch) {
+        // By identity rather than ID, so that births elsewhere do not shift its turn.
+        structureTurns[Int(branch.identity % UInt64(structureTurns.count))].append(branch)
+        branch.settle(in: &tissue)
     }
 
     public func advance(ticks: Int) {
@@ -51,19 +67,45 @@ public final class Organism {
         if !stopped.isEmpty { growing.removeAll { $0.velocity == 0 } }
 
         while let parent = births.popFirst() {
-            let origin = parent.passMilestone(childID: nextID, seed: config.seed, config: config)
+            let origin = parent.passMilestone(childID: nextID, config: config, tissue: &tissue)
             let child = Branch(id: nextID, origin: origin, config: config)
             nextID += 1
             branches.append(child)
             growing.append(child)
+            welcome(child)
             for branch in [parent, child] where branch.nextBirthTime <= end { births.insert(branch) }
         }
 
-        for branch in growing {
-            branch.grow(to: end, config: config)
+        var sensing: [Branch] = []
+        for branch in growing where branch.grow(to: end, config: config, tissue: &tissue) {
+            sensing.append(branch)
         }
-        markChanged(growing + stopped)
         tick += 1
+        // Only now that all tissue is in place, so that no tip sees more of the step than
+        // another.
+        if config.steeringStrength > 0 {
+            var buffer: [SpatialHash.Entry] = []
+            for branch in sensing { branch.sense(tissue, config: config, buffer: &buffer) }
+        }
+        markChanged(growing)
+        if !stopped.isEmpty { markChanged(stopped) }
+        if config.thickening > 0 { adaptStructure() }
+    }
+
+    /// Lets the branches whose turn it is adapt their radii to what they carry.
+    private func adaptStructure() {
+        var changed: [Branch] = []
+        // Children before their parents.
+        for branch in structureTurns[tick % structureTurns.count].reversed() {
+            let children = branch.children.map { self.branch(id: $0)! }
+            if branch.strengthen(children: children, time: time, config: config) {
+                changed.append(branch)
+            } else if branch.velocity == 0 {
+                continue
+            }
+            branch.refresh(&tissue)
+        }
+        if !changed.isEmpty { markChanged(changed) }
     }
 
     public func branch(id: BranchID) -> Branch? {
@@ -90,9 +132,66 @@ public final class Organism {
     }
 
     /// Records a change of geometry or attributes, so that `changedBranches` reports it.
-    private func markChanged(_ branches: [Branch]) {
+    func markChanged(_ branches: [Branch]) {
         revision += 1
         for branch in branches { branch.revision = revision }
+    }
+
+    /// Every mutation on the way from the founder to this branch, oldest first.
+    public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
+        var history: [(branch: BranchID, mutation: Mutation)] = []
+        var next = branch(id: id)
+        while let current = next {
+            history += current.mutations.reversed().map { (current.id, $0) }
+            next = current.parent.flatMap { branch(id: $0) }
+        }
+        return history.reversed()
+    }
+
+    /// The branch surface nearest to `point`, if any is within `limit`. The distance is
+    /// negative inside the tissue. Equal distances go to the lower ID.
+    public func nearestSurface(to point: SIMD3<Double>, within limit: Double)
+        -> (distance: Double, branch: BranchID)? {
+        // Search outward, so that the cost depends on how near the surface is.
+        var reach = min(limit, 0.25)
+        while true {
+            if let found = nearestSurface(to: point, searching: reach), found.distance <= reach { return found }
+            if reach >= limit { return nil }
+            reach = min(limit, reach * 2)
+        }
+    }
+
+    /// Finds the nearest surface provided that it is at most `reach` away.
+    private func nearestSurface(to point: SIMD3<Double>, searching reach: Double)
+        -> (distance: Double, branch: BranchID)? {
+        // A ball stands for the tissue up to the next one, which is no thicker. Its radius
+        // may lag behind by the growth since the branch's last turn, which widens tissue
+        // by well under this share of the length grown.
+        let lag = 0.15 * config.growthVelocity * config.timeStep * Double(config.structureInterval)
+        let gap = config.latticeSpacing * Double(Branch.tissueStride)
+        var near: [SpatialHash.Entry] = []
+        tissue.collect(around: point, reach: reach + gap + lag, into: &near)
+        // No ball is nearer than the surface, which rules out most of what was found.
+        func clearance(_ entry: SpatialHash.Entry) -> Double {
+            simd_distance(entry.position, point) - Double(entry.radius)
+        }
+        let atMost = near.lazy.map(clearance).min() ?? 0
+        var candidates: [(bound: Double, branch: Branch, node: Int)] = []
+        for entry in near where clearance(entry) - gap - lag <= atMost {
+            let branch = self.branch(id: entry.branch)!
+            let bound = clearance(entry) - gap * branch.scale - lag
+            if bound <= atMost { candidates.append((bound, branch, entry.node)) }
+        }
+        candidates.sort { ($0.bound, $0.branch.id, $0.node) < ($1.bound, $1.branch.id, $1.node) }
+
+        var best: (distance: Double, branch: BranchID)?
+        for candidate in candidates {
+            if let best, candidate.bound > best.distance { break }
+            guard let distance = candidate.branch.surfaceDistance(
+                to: point, fromNode: candidate.node, limit: best?.distance ?? reach) else { continue }
+            if best == nil || (distance, candidate.branch.id) < best! { best = (distance, candidate.branch.id) }
+        }
+        return best
     }
 
     /// A hash of all biological state by exact bit patterns.

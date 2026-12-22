@@ -99,10 +99,38 @@ extension Organism {
     /// How much resting tissue collects, relative to a growing tip.
     private static let restingActivity = 0.9
 
-    /// One turn: energy is collected, spent and carried through the body (SPEC §17).
-    /// Lifecycle and regeneration then act on the outcome.
+    /// The stages of a turn, in order. They fall on different steps, so that no single
+    /// step bears the work of a whole turn.
+    enum Stage: Int, CaseIterable {
+        /// Energy is collected, spent and carried through the body (SPEC §17).
+        case accounts
+        /// Lifecycle, decay and regeneration act on the outcome.
+        case life, decay, regeneration
+    }
+
+    /// Runs the stages that are due at the present step.
     func runEconomy() {
-        let duration = time - economy.time
+        let step = tick % config.economyInterval
+        for stage in Stage.allCases where step == stage.rawValue * config.economyInterval / Stage.allCases.count {
+            // The first turn begins once there is something to account for.
+            guard economy.turns > 0 || stage == .accounts else { continue }
+            let duration = Double(config.economyInterval) * config.timeStep
+            switch stage {
+            case .accounts:
+                settleAccounts(for: duration)
+                adjustAttributes(for: duration)
+            case .life:
+                if economy.yolk <= 0 { live() }
+            case .decay:
+                if economy.yolk <= 0 { decay(for: duration) }
+            case .regeneration:
+                if economy.yolk <= 0 { regenerate(for: duration) }
+                report()
+            }
+        }
+    }
+
+    private func settleAccounts(for duration: Double) {
         economy.time = time
         economy.turns += 1
         if economy.yolk > 0 {
@@ -113,7 +141,6 @@ extension Organism {
             gather(for: duration)
             distribute()
         }
-        develop(for: duration)
     }
 
     /// Everything is provided for, and nothing outside matters yet.

@@ -59,36 +59,39 @@ extension Branch {
 }
 
 extension Organism {
-    /// Growth, rest, age, death and decay follow from each branch's vigour.
-    func develop(for duration: Double) {
+    /// Brings vigour, glow and the like up to date with the accounts.
+    func adjustAttributes(for duration: Double) {
         let onYolk = economy.yolk > 0
-        var living = 0, tips = 0, fused = 0
+        var living = 0, tips = 0
         for branch in branches where branch.isLiving {
             adjustAttributes(of: branch, for: duration, onYolk: onYolk)
             living += 1
             if branch.isGrowing { tips += 1 }
-            if branch.fusedTo != nil { fused += 1 }
         }
         economy.pressure = (Double(living) / Double(config.maxLiving), Double(tips) / Double(config.maxActiveTips),
                             Double(branches.count) / Double(config.maxRetained))
-        if !onYolk {
-            for branch in branches where branch.isLiving {
-                if branch.mother?.isCollapsing == true { branch.isCollapsing = true }
-                // A falling limb tears loose from what its twigs had joined. Otherwise they
-                // would live on by that, and the limb could never finish dying.
-                if branch.isCollapsing { branch.fusedTo = nil }
-                if branch.isAtRest {
-                    lookAround(branch)
-                    rest(branch)
-                } else {
-                    if fuse(branch, fused: fused, living: living) { fused += 1; continue }
-                    pace(branch)
-                }
-            }
-            decay(for: duration)
-            regenerate(for: duration)
+    }
+
+    /// Growth, rest, age and death follow from each branch's vigour.
+    func live() {
+        var living = 0, fused = 0
+        for branch in branches where branch.isLiving {
+            living += 1
+            if branch.fusedTo != nil { fused += 1 }
         }
-        report()
+        for branch in branches where branch.isLiving {
+            if branch.mother?.isCollapsing == true { branch.isCollapsing = true }
+            // A falling limb tears loose from what its twigs had joined. Otherwise they
+            // would live on by that, and the limb could never finish dying.
+            if branch.isCollapsing { branch.fusedTo = nil }
+            if branch.isAtRest {
+                lookAround(branch)
+                rest(branch)
+            } else {
+                if fuse(branch, fused: fused, living: living) { fused += 1; continue }
+                pace(branch)
+            }
+        }
     }
 
     private func adjustAttributes(of branch: Branch, for duration: Double, onYolk: Bool) {
@@ -186,7 +189,7 @@ extension Organism {
     }
 
     /// Dead tissue stands for a while and then withdraws, children before parents.
-    private func decay(for duration: Double) {
+    func decay(for duration: Double) {
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
         var retired: [Branch] = []
         for branch in branches.reversed() {
@@ -213,7 +216,7 @@ extension Organism {
     }
 
     /// Tells observers of the changes that they could notice.
-    private func report() {
+    func report() {
         var changed: [Branch] = []
         for branch in branches {
             let now = SIMD8<Float>(Float(branch.glow), Float(branch.vigor), Float(branch.damage),

@@ -70,6 +70,8 @@ public final class Organism {
             // It starts with what its mother can give, and in her condition.
             child.energy = min(child.energy, mother.energy / 2)
             mother.energy -= child.energy
+            // She must not die before the next accounts find the child.
+            mother.ledger.livingChildren += 1
             child.vigor = mother.vigor
             child.outlook = mother.outlook
         }
@@ -149,7 +151,7 @@ public final class Organism {
         markChanged(growing)
         if !stopped.isEmpty { markChanged(stopped) }
         if config.thickening > 0 { adaptStructure() }
-        if config.energyLimited && tick % config.economyInterval == 0 { runEconomy() }
+        if config.energyLimited { runEconomy() }
     }
 
     /// Lets the branches whose turn it is adapt their radii to what they carry.

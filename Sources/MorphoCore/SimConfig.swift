@@ -84,7 +84,7 @@ public struct SimConfig: Codable, Equatable {
     public var energyLimited: Bool = true
 
     // Living economy, active while `energyLimited`.
-    /// The economy settles accounts once in this many steps.
+    /// The economy settles accounts once in this many steps, and acts on them in between.
     public var economyInterval: Int = 16
     /// Energy laid down in the seed. While it lasts it meets every need, so the young
     /// organism grows by the law alone; after that it lives on what it collects.

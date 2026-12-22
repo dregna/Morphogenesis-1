@@ -4,7 +4,10 @@ import Foundation
 /// quality) live elsewhere and never reach the simulation.
 ///
 /// To add a field: give it its standard value here and add its line to `init(from:)`,
-/// so that older files without the key still load.
+/// so that older files without the key still load. A saved life without the key goes on with
+/// that value, so it must be the one that leaves such a life as it was: a new influence is off
+/// by default or has just the strength it had as a constant. A new default for a field that
+/// exists is no such matter, since saves hold every value.
 public struct SimConfig: Codable, Equatable {
     public var seed: UInt64 = 1
     /// Fixed simulation timestep in seconds.

@@ -145,6 +145,33 @@ import Testing
         #expect(throws: SaveError.self) { try reader.count(ofSize: 1, "things") }
     }
 
+    /// What this program does not know is left alone, however large it says it is.
+    @Test func unknownSectionsAreNotRead() async throws {
+        let (_, container) = try SaveContainer.decode(await Self.file.value), known = container.sections.count
+        let more = SaveContainer(sections: container.sections + [.init(name: SaveContainer.name("MORE"), content: [1, 2, 3])])
+        var file = more.encode()
+        #expect(failure(file) == nil)
+        file[file.count - 1] ^= 0xFF
+        #expect(failure(file) == nil)
+        #expect(throws: SaveError.self) { try SaveContainer.decode(file) }
+
+        /// Changes the length that a section says it has.
+        func claim(_ size: Int, section: Int) -> Data {
+            var claimed = file
+            let place = 24 + 28 * section + 12, table = 24 + 28 * (known + 1)
+            withUnsafeBytes(of: size.littleEndian) { claimed.replaceSubrange(place..<place + 8, with: $0) }
+            withUnsafeBytes(of: SaveContainer.checksum([UInt8](claimed[..<table])).littleEndian) {
+                claimed.replaceSubrange(table..<table + 8, with: $0)
+            }
+            return claimed
+        }
+        #expect(failure(claim(1 << 40, section: known)) == nil)
+        // The sections that are read have so much room together, not each.
+        #expect(SaveContainer.longest <= 1 << 28)
+        let last = known - 1
+        #expect(failure(claim(SaveContainer.longest, section: last)) == .corrupt("length \(SaveContainer.longest)"))
+    }
+
     /// What passes for sound is sound enough to live on.
     @Test func whatIsAcceptedCanLive() async throws {
         let content = try SaveContainer.decode(await Self.file.value).container[FrozenSave.organismName]!

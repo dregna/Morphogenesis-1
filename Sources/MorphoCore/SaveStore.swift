@@ -8,9 +8,15 @@ import Foundation
 ///     Snapshots/  a bounded number, spread over the whole past
 ///     archive.log, archive-older.log   what is left of retired branches
 ///     session.open   there while a session runs; found at a start, the last one broke off
+///     session.lock   locked while a session runs, or while something is written without one
 ///
-/// Every file is written whole or not at all. All methods may be called from any thread; they
-/// take their time and are best called away from the one that draws. Errors are `SaveError`s.
+/// Every file is written whole or not at all. Saves of all kinds are counted together, and
+/// their order is that of this count: the clock on the wall may be wrong for a while.
+///
+/// All methods may be called from any thread; they take their time, wait for one another, and
+/// are best called away from the one that draws. A directory should have one store at a time:
+/// while another has a session there, whatever would write throws `inUse`. Errors are
+/// `SaveError`s.
 public final class SaveStore: @unchecked Sendable {
     public struct Limits: Equatable, Sendable {
         public var autosaves = 5
@@ -32,6 +38,20 @@ public final class SaveStore: @unchecked Sendable {
         public let meta: Result<SaveFile.Meta, SaveError>
         /// Without the extension.
         public var name: String { url.deletingPathExtension().lastPathComponent }
+
+        /// Its place in the order in which this store has saved, if it has one that can be.
+        var sequence: Int? {
+            guard let number = (try? meta.get())?.sequence, (1...SaveStore.highest).contains(number) else { return nil }
+            return number
+        }
+
+        /// The date decides only between those without a place, which count as older than all with one.
+        func isNewer(than other: Entry) -> Bool {
+            func key(_ entry: Entry) -> (Int, Date, String) {
+                (entry.sequence ?? 0, (try? entry.meta.get())?.savedAt ?? .distantPast, entry.url.lastPathComponent)
+            }
+            return key(self) > key(other)
+        }
     }
 
     public struct Recovery {
@@ -47,6 +67,7 @@ public final class SaveStore: @unchecked Sendable {
     public let limits: Limits
     private let lock = NSLock()
     private let archive: ArchiveLog
+    private var session: FileLock?
     /// Lets a test break a write off.
     var watch: ((SafeFile.Moment) throws -> Void)?
 
@@ -63,15 +84,19 @@ public final class SaveStore: @unchecked Sendable {
     /// this throws `alreadyExists`, unless `replacing`.
     @discardableResult
     public func save(_ save: FrozenSave, named name: String, replacing: Bool = false) throws -> URL {
-        let url = try manualURL(name), data = try Self.encode(save)
-        try locked { try SafeFile.write(data, to: url, replacing: replacing, watch: watch) }
+        let url = try manualURL(name)
+        try exclusively {
+            // Said before all the work.
+            if !replacing, FileManager.default.fileExists(atPath: url.path) { throw SaveError.alreadyExists(url.lastPathComponent) }
+            try SafeFile.write(Self.encode(save, sequence: nextSequence()), to: url, replacing: replacing, watch: watch)
+        }
         return url
     }
 
     /// Adds an autosave and then lets the oldest go, if there are more than `limits.autosaves`.
     @discardableResult
     public func autosave(_ save: FrozenSave) throws -> URL {
-        try add(Self.encode(save), to: .autosave) { names in names.dropLast(max(1, limits.autosaves)) }
+        try add(save, to: .autosave) { names in names.dropLast(max(1, limits.autosaves)) }
     }
 
     /// Adds a historical snapshot. If there are more than `limits.snapshots`, one of those goes
@@ -79,10 +104,10 @@ public final class SaveStore: @unchecked Sendable {
     /// they stay spread over the whole life.
     @discardableResult
     public func snapshot(_ save: FrozenSave) throws -> URL {
-        try add(Self.encode(save), to: .snapshot) { names in
+        try add(save, to: .snapshot) { names in
             var names = names, surplus: [String] = []
             while names.count > max(2, limits.snapshots) {
-                let numbers = names.map { Self.number(of: $0)! }
+                let numbers = names.map { Self.number(of: $0, .snapshot)! }
                 func gap(_ index: Int) -> Int { numbers[index + 1] - numbers[index - 1] }
                 surplus.append(names.remove(at: (1..<names.count - 1).min { gap($0) < gap($1) }!))
             }
@@ -91,22 +116,45 @@ public final class SaveStore: @unchecked Sendable {
     }
 
     /// Better no file, and an error at once, than one that will never load.
-    private static func encode(_ save: FrozenSave) throws -> Data {
+    private static func encode(_ save: FrozenSave, sequence: Int?) throws -> Data {
         try save.organism.validate()
-        return save.encode()
+        var save = save
+        save.meta.sequence = sequence
+        let container = save.container()
+        guard container.size <= SaveContainer.longest else { throw SaveError.notWritten("\(container.size) bytes are too many") }
+        return container.encode()
     }
 
     /// `surplus` picks from the names of a kind, in the order in which they were saved, those to delete.
-    private func add(_ data: Data, to kind: Kind, surplus: ([String]) -> ArraySlice<String>) throws -> URL {
-        try locked {
-            let folder = folder(kind)
-            let next = (numbered(kind).last.flatMap { Self.number(of: $0) } ?? 0) + 1
-            let digits = String(next), padding = String(repeating: "0", count: max(0, 8 - digits.count))
-            let url = folder.appendingPathComponent("\(kind.rawValue.lowercased().dropLast())-\(padding)\(digits).\(Self.fileExtension)")
-            try SafeFile.write(data, to: url, replacing: false, watch: watch)
+    private func add(_ save: FrozenSave, to kind: Kind, surplus: ([String]) -> ArraySlice<String>) throws -> URL {
+        try exclusively {
+            let folder = folder(kind), sequence = try nextSequence()
+            let url = folder.appendingPathComponent(Self.name(kind, sequence))
+            try SafeFile.write(Self.encode(save, sequence: sequence), to: url, replacing: false, watch: watch)
             // Only now that the new one is safe.
-            for name in surplus(numbered(kind)) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+            for name in surplus(try numbered(kind)) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
             return url
+        }
+    }
+
+    /// One more than any save here has, by its name or by what it says itself. Looked up each
+    /// time, as files may come and go by other hands.
+    private func nextSequence() throws -> Int {
+        try Kind.allCases.reduce(0) { highest, kind in
+            try files(kind).reduce(highest) { max($0, Self.number(of: $1, kind) ?? 0, entry($1, kind).sequence ?? 0) }
+        } + 1
+    }
+
+    /// Decodes a file that was stored and compares it with what was to be saved, to the last
+    /// bit. Takes about as long as loading and saving together, on any thread, and touches
+    /// neither the store nor the organism. Throws what is wrong.
+    public static func verify(_ url: URL, against save: FrozenSave) throws {
+        let file = try load(url)
+        var meta = save.meta
+        meta.sequence = file.meta?.sequence
+        guard file.meta == meta, file.camera == save.camera, file.render == save.render,
+              file.organism.frozen().encode() == save.organism.encode() else {
+            throw SaveError.corrupt("not what was saved")
         }
     }
 
@@ -116,64 +164,50 @@ public final class SaveStore: @unchecked Sendable {
         try SaveFile.decode(SafeFile.read(url))
     }
 
-    /// Everything there is, newest first within each kind.
-    public func entries(_ kinds: [Kind] = Kind.allCases) -> [Entry] {
-        kinds.flatMap { kind -> [Entry] in
-            let names = kind == .manual ? files(kind) : numbered(kind)
-            let entries = names.reversed().map { name -> Entry in
-                let url = folder(kind).appendingPathComponent(name)
-                return Entry(url: url, kind: kind, meta: Self.describe(url))
+    /// All saves of these kinds, newest first within each. Files that somebody else has put
+    /// among the autosaves and snapshots are left out. Throws `unreadable` if there may be more.
+    public func entries(_ kinds: [Kind] = Kind.allCases) throws -> [Entry] {
+        try locked {
+            try kinds.flatMap { kind -> [Entry] in
+                if kind != .manual { return try numbered(kind).reversed().map { entry($0, kind) } }
+                return try files(kind).map { entry($0, kind) }.sorted { $0.isNewer(than: $1) }
             }
-            guard kind == .manual else { return entries }
-            return entries.sorted { Self.date($0) > Self.date($1) }
         }
     }
 
-    private static func describe(_ url: URL) -> Result<SaveFile.Meta, SaveError> {
-        do {
-            return .success(try SaveFile.meta(of: SafeFile.read(url, mapped: true)))
-        } catch {
-            return .failure(error as? SaveError ?? .unreadable(error.localizedDescription))
-        }
+    private func entry(_ name: String, _ kind: Kind) -> Entry {
+        let url = folder(kind).appendingPathComponent(name)
+        return Entry(url: url, kind: kind, meta: Self.result { try SaveFile.meta(of: SafeFile.read(url, mapped: true)) })
     }
 
-    private static func date(_ entry: Entry) -> Date {
-        (try? entry.meta.get().savedAt) ?? .distantPast
+    private static func result<T>(_ body: () throws -> T) -> Result<T, SaveError> {
+        Result(catching: body).mapError { $0 as? SaveError ?? .unreadable($0.localizedDescription) }
     }
 
-    /// The newest save of any kind that can be loaded; nil if nothing was ever saved here. If
-    /// there are saves and none can be loaded it throws `nothingRecoverable`: do not begin a
-    /// new life over them without asking.
+    /// The newest save of any kind that can be loaded; nil if nothing was ever saved here.
+    /// Throws `nothingRecoverable` if there are saves and none can be loaded, and `unreadable`
+    /// if it cannot be seen whether there are any: do not begin a new life then without asking.
+    ///
+    /// Files that were copied here by hand count too. Those without a place in the order, such
+    /// as imports, come after all others.
     public func recover() throws -> Recovery? {
-        var candidates: [(date: Date, entry: Entry)] = [], skipped: [(name: String, error: SaveError)] = []
-        for kind in Kind.allCases {
-            var latest = Date.distantPast
-            for entry in entries([kind]).reversed() {
-                switch entry.meta {
-                case .success(let meta):
-                    // By the clock on the wall. That may have been set back in between, but numbered
-                    // files are certainly in order, so none counts as older than those before it.
-                    latest = kind == .manual ? meta.savedAt : max(latest, meta.savedAt)
-                    candidates.append((latest, entry))
-                case .failure(let error):
-                    skipped.append((entry.url.lastPathComponent, error))
+        try locked {
+            let all = try Kind.allCases.flatMap { kind in try files(kind).map { entry($0, kind) } }
+            var skipped: [(name: String, error: SaveError)] = []
+            for entry in all {
+                if case .failure(let error) = entry.meta { skipped.append((entry.url.lastPathComponent, error)) }
+            }
+            for entry in all.filter({ (try? $0.meta.get()) != nil }).sorted(by: { $0.isNewer(than: $1) }) {
+                switch Self.result({ try Self.load(entry.url) }) {
+                case .success(let file): return Recovery(file: file, entry: entry, skipped: skipped)
+                case .failure(let error): skipped.append((entry.url.lastPathComponent, error))
                 }
             }
-        }
-        // Later in the list means newer where the dates are equal.
-        let order = candidates.enumerated().sorted { ($0.element.date, $0.offset) > ($1.element.date, $1.offset) }
-        for (_, candidate) in order {
-            do {
-                return Recovery(file: try Self.load(candidate.entry.url), entry: candidate.entry, skipped: skipped)
-            } catch {
-                skipped.append((candidate.entry.url.lastPathComponent,
-                                error as? SaveError ?? .unreadable(error.localizedDescription)))
+            guard skipped.isEmpty else {
+                throw SaveError.nothingRecoverable(Dictionary(skipped.map { ($0.name, $0.error) }) { first, _ in first })
             }
+            return nil
         }
-        guard skipped.isEmpty else {
-            throw SaveError.nothingRecoverable(Dictionary(skipped.map { ($0.name, $0.error) }) { first, _ in first })
-        }
-        return nil
     }
 
     // MARK: Export and import
@@ -185,57 +219,77 @@ public final class SaveStore: @unchecked Sendable {
         try SafeFile.write(data, to: target, replacing: replacing, watch: watch)
     }
 
-    /// Takes a file from elsewhere among the manual saves, if it can be loaded.
+    /// Takes a file from elsewhere among the manual saves, if it can be loaded. It is written
+    /// anew, in the present format, and without a place in the order of saves: that somebody has
+    /// brought it here does not make it the latest state of the life that goes on.
     @discardableResult
     public func `import`(from source: URL, named name: String, replacing: Bool = false) throws -> URL {
-        let url = try manualURL(name), data = try SafeFile.read(source)
-        _ = try SaveFile.decode(data)
-        try locked { try SafeFile.write(data, to: url, replacing: replacing, watch: watch) }
+        let url = try manualURL(name), file = try Self.load(source)
+        let save = file.frozen(savedAt: file.meta!.savedAt, note: file.meta!.note)
+        try exclusively {
+            try SafeFile.write(Self.encode(save, sequence: nil), to: url, replacing: replacing, watch: watch)
+        }
         return url
     }
 
     // MARK: Sessions
 
     private var marker: URL { directory.appendingPathComponent("session.open") }
+    private var lockFile: URL { directory.appendingPathComponent("session.lock") }
+
+    /// For all that writes: with the session's lock on the directory, or else with one for this time.
+    private func exclusively<T>(_ body: () throws -> T) throws -> T {
+        try locked {
+            try withExtendedLifetime(try session ?? FileLock(lockFile)) { try body() }
+        }
+    }
 
     /// Call at the start. Returns whether the last session broke off without `endSession`; then
     /// `recover` has the latest there is. Also clears away what broken-off writes have left.
+    ///
+    /// Until `endSession`, or until this store or its process is gone, no other can write here.
+    /// If one already has a session this throws `inUse` and changes nothing.
     public func beginSession() throws -> Bool {
         try locked {
+            guard session == nil else { throw SaveError.inUse }
+            let lock = try FileLock(lockFile)
             for folder in [directory] + Kind.allCases.map(folder) {
-                for name in SafeFile.names(in: folder) where name.hasPrefix(SafeFile.unfinished) {
+                for name in try SafeFile.names(in: folder) where name.hasPrefix(SafeFile.unfinished) {
                     try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
                 }
             }
-            let brokeOff = FileManager.default.fileExists(atPath: marker.path)
+            let brokeOff = try SafeFile.exists(marker)
             try SafeFile.write(Data(), to: marker, replacing: true)
+            session = lock
             return brokeOff
         }
     }
 
-    /// Call at an orderly end, after the last save.
+    /// Call at an orderly end, after the last save. Does nothing without a session.
     public func endSession() throws {
         try locked {
-            guard FileManager.default.fileExists(atPath: marker.path) else { return }
+            guard session != nil else { return }
+            defer { session = nil }
             do {
                 try FileManager.default.removeItem(at: marker)
             } catch {
                 throw SaveError.notWritten(error.localizedDescription)
             }
-            SafeFile.settleDirectory(directory)
+            try SafeFile.settleDirectory(directory)
         }
     }
 
     // MARK: Archive
 
-    /// Adds what `Organism.drainArchive` gave to the log. `seed` tells lives apart.
-    public func appendArchive(_ records: [ArchivedBranch], seed: UInt64) throws {
-        try locked { try archive.append(records, seed: seed) }
+    /// Adds what `Organism.drainArchive` gave to the log. `life` is that of `SaveFile`. If it throws,
+    /// the records may be given again; none is told of twice.
+    public func appendArchive(_ records: [ArchivedBranch], life: UUID) throws {
+        try exclusively { try archive.append(records, life: life) }
     }
 
     /// The retired branches of a life, oldest first, as far back as the log reaches.
-    public func archivedBranches(seed: UInt64) throws -> [ArchivedBranch] {
-        try locked { try archive.records(seed: seed) }
+    public func archivedBranches(life: UUID) throws -> [ArchivedBranch] {
+        try locked { try archive.records(life: life) }
     }
 
     // MARK: Files
@@ -248,17 +302,27 @@ public final class SaveStore: @unchecked Sendable {
 
     private func folder(_ kind: Kind) -> URL { directory.appendingPathComponent(kind.rawValue, isDirectory: true) }
 
-    private func files(_ kind: Kind) -> [String] {
-        SafeFile.names(in: folder(kind)).filter { !$0.hasPrefix(".") && $0.hasSuffix("." + Self.fileExtension) }
+    private func files(_ kind: Kind) throws -> [String] {
+        try SafeFile.names(in: folder(kind)).filter { !$0.hasPrefix(".") && $0.hasSuffix("." + Self.fileExtension) }
     }
 
-    /// Files that this store has numbered, in that order. Others are left alone.
-    private func numbered(_ kind: Kind) -> [String] {
-        files(kind).filter { Self.number(of: $0) != nil }.sorted { Self.number(of: $0)! < Self.number(of: $1)! }
+    /// Files that this store has named, in the order of their numbers. Rotation leaves others alone.
+    private func numbered(_ kind: Kind) throws -> [String] {
+        try files(kind).compactMap { name in Self.number(of: name, kind).map { ($0, name) } }.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
-    private static func number(of name: String) -> Int? {
-        name.dropLast(fileExtension.count + 1).split(separator: "-").last.flatMap { Int($0) }
+    /// Numbers above this, which no store ever reaches, are none.
+    fileprivate static let highest = 1 << 40
+
+    private static func name(_ kind: Kind, _ number: Int) -> String {
+        let digits = String(number), padding = String(repeating: "0", count: max(0, 8 - digits.count))
+        return "\(kind.rawValue.lowercased().dropLast())-\(padding)\(digits).\(fileExtension)"
+    }
+
+    private static func number(of file: String, _ kind: Kind) -> Int? {
+        guard let number = file.dropLast(fileExtension.count + 1).split(separator: "-").last.flatMap({ Int($0) }),
+              (1...highest).contains(number), name(kind, number) == file else { return nil }
+        return number
     }
 
     private func manualURL(_ name: String) throws -> URL {

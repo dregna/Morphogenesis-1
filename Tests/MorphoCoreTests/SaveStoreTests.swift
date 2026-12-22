@@ -5,6 +5,7 @@ import Testing
 /// The store is only ever given temporary directories here.
 @Suite struct SaveStoreTests {
     private struct Interruption: Error {}
+    private static let life = PersistenceTests.life, other = UUID()
 
     /// A store in a directory of its own, which goes when the test is over.
     private func withStore(_ limits: SaveStore.Limits = .init(), _ body: (SaveStore) throws -> Void) throws {
@@ -17,10 +18,11 @@ import Testing
     private func save(ticks: Int, at time: Double = 0, note: String = "", seed: UInt64 = 1) -> FrozenSave {
         let organism = Organism(seed: seed, config: .standard)
         organism.advance(ticks: ticks)
-        return SaveFile(organism: organism, savedAt: Date(timeIntervalSinceReferenceDate: time), note: note).frozen()
+        return SaveFile(organism: organism, life: Self.life)
+            .frozen(savedAt: Date(timeIntervalSinceReferenceDate: time), note: note)
     }
 
-    private func names(_ url: URL) -> [String] { SafeFile.names(in: url) }
+    private func names(_ url: URL) -> [String] { (try? SafeFile.names(in: url)) ?? [] }
 
     private func damage(_ url: URL) throws {
         var data = try Data(contentsOf: url)
@@ -59,16 +61,16 @@ import Testing
             }
             store.watch = nil
             #expect(try SaveStore.load(url).organism.tick == 30 && SaveStore.load(auto).organism.tick == 31)
-            #expect(store.entries().count == 2)
+            #expect(try store.entries().count == 2)
 
             // A program that ends in the midst of it leaves its unfinished file, which nobody takes for a save.
             let remains = auto.deletingLastPathComponent().appendingPathComponent(SafeFile.unfinished + "x.morpho")
             try Data(contentsOf: auto).prefix(1000).write(to: remains)
-            #expect(store.entries().count == 2)
+            #expect(try store.entries().count == 2)
             #expect(try store.recover()?.file.organism.tick == 31)
             _ = try store.beginSession()
             #expect(!FileManager.default.fileExists(atPath: remains.path))
-            #expect(store.entries().count == 2)
+            #expect(try store.entries().count == 2)
         }
     }
 
@@ -82,7 +84,7 @@ import Testing
             }
             #expect(isNotWritten { try store.save(save(ticks: 1), named: "a") })
             #expect(isNotWritten { try store.autosave(save(ticks: 1)) })
-            #expect(isNotWritten { try store.appendArchive(records(0..<1), seed: 1) })
+            #expect(isNotWritten { try store.appendArchive(records(0..<1), life: Self.life) })
             #expect(try Data(contentsOf: store.directory) == Data([1]))
         }
         #expect(throws: SaveError.self) { try SaveStore.load(URL(fileURLWithPath: "/nowhere/at/all.morpho")) }
@@ -96,10 +98,11 @@ import Testing
         try withStore { store in
             var config = SimConfig.standard
             config.yolk = .infinity
-            let save = SaveFile(organism: Organism(seed: 1, config: config)).frozen()
+            let save = SaveFile(organism: Organism(seed: 1, config: config), life: Self.life).frozen()
             #expect(throws: SaveError.corrupt("configuration: yolk")) { try store.save(save, named: "a") }
             #expect(throws: SaveError.corrupt("configuration: yolk")) { try store.autosave(save) }
-            #expect(store.entries().isEmpty)
+            let left = try store.entries()
+            #expect(left.isEmpty)
         }
     }
 
@@ -113,13 +116,14 @@ import Testing
                 folder = try store.autosave(save(ticks: step, at: Double(step))).deletingLastPathComponent()
                 if step == 2 { try Data([1]).write(to: folder.appendingPathComponent("mine.morpho")) }
             }
-            #expect(names(folder) == ["autosave-00000006.morpho", "autosave-00000007.morpho", "autosave-00000008.morpho",
+            #expect(names(folder) == ["autosave-00000008.morpho", "autosave-00000009.morpho", "autosave-00000010.morpho",
                                       "mine.morpho"])
-            #expect(store.entries([.autosave]).map { try? $0.meta.get().tick } == [8, 7, 6])
+            #expect(try store.entries([.autosave]).map { try? $0.meta.get().tick } == [8, 7, 6])
             #expect(FileManager.default.fileExists(atPath: manual.path) && FileManager.default.fileExists(atPath: snapshot.path))
-            // Another store in the same place, as after a restart, goes on counting.
+            // All saves are counted together, and the first two were of other kinds. Another store in
+            // the same place, as after a restart, goes on counting.
             let next = try SaveStore(directory: store.directory, limits: limits).autosave(save(ticks: 9, at: 9))
-            #expect(next.lastPathComponent == "autosave-00000009.morpho")
+            #expect(next.lastPathComponent == "autosave-00000011.morpho")
         }
     }
 
@@ -128,7 +132,7 @@ import Testing
         limits.snapshots = 6
         try withStore(limits) { store in
             for step in 1...40 { try store.snapshot(save(ticks: step, at: Double(step))) }
-            let ticks = store.entries([.snapshot]).compactMap { try? $0.meta.get().tick }.reversed().map { $0 }
+            let ticks = try store.entries([.snapshot]).compactMap { try? $0.meta.get().tick }.reversed().map { $0 }
             #expect(ticks.count == 6 && ticks.first == 1 && ticks.last == 40)
             let gaps = zip(ticks, ticks.dropFirst()).map { $1 - $0 }
             #expect(gaps.max()! <= 16, "\(ticks)")
@@ -165,6 +169,69 @@ import Testing
         }
     }
 
+    /// What cannot be looked into is not empty.
+    @Test func aStoreThatCannotBeReadIsNotAnEmptyOne() throws {
+        try withStore { store in
+            let folder = try store.autosave(save(ticks: 10)).deletingLastPathComponent()
+            for place in [folder, store.directory] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: place.path)
+                defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place.path) }
+                do {
+                    let found = try store.recover()
+                    Issue.record("no error, and \(found == nil ? "nothing" : "something") found")
+                } catch SaveError.unreadable {}
+                #expect(throws: SaveError.self) { try store.entries() }
+                #expect(throws: SaveError.self) { try store.autosave(save(ticks: 11)) }
+                if place == store.directory {
+                    #expect(throws: SaveError.self) { try store.archivedBranches(life: Self.life) }
+                }
+            }
+            #expect(try store.recover()?.file.organism.tick == 10)
+        }
+    }
+
+    @Test func recoveryLooksAtFilesWithoutANumberToo() throws {
+        try withStore { store in
+            let url = try store.autosave(save(ticks: 10))
+            let copy = url.deletingLastPathComponent().appendingPathComponent("autosave-00000001 copy.morpho")
+            try FileManager.default.moveItem(at: url, to: copy)
+            #expect(try store.recover()?.file.organism.tick == 10)
+            try damage(copy)
+            #expect(throws: SaveError.nothingRecoverable([copy.lastPathComponent: .corrupt("checksum of a section")])) {
+                try store.recover()
+            }
+        }
+    }
+
+    /// The clock on the wall was wrong for a while. That must not outlast the save it was made with.
+    @Test(arguments: [SaveStore.Kind.snapshot, .manual])
+    func aClockThatWasAheadDoesNotHoldRecoveryBack(kind: SaveStore.Kind) throws {
+        try withStore { store in
+            let early = save(ticks: 20, at: 1e9)
+            if kind == .manual { try store.save(early, named: "ahead") } else { try store.snapshot(early) }
+            #expect(try store.recover()?.file.organism.tick == 20)
+            for step in 30...37 { try store.autosave(save(ticks: step, at: Double(step))) }
+            #expect(try store.recover()?.file.organism.tick == 37)
+            try store.snapshot(save(ticks: 50, at: 50))
+            #expect(try store.recover()?.file.organism.tick == 50)
+            try store.autosave(save(ticks: 60, at: 60))
+            #expect(try store.recover()?.file.organism.tick == 60)
+            try store.save(save(ticks: 70, at: 7), named: "late")
+            #expect(try store.recover()?.file.organism.tick == 70)
+        }
+    }
+
+    @Test func enormousNumbersInNamesAreIgnored() throws {
+        try withStore { store in
+            let first = try store.autosave(save(ticks: 10, at: 1)), folder = first.deletingLastPathComponent()
+            for name in ["autosave-9223372036854775807", "autosave-99999999999999999999", "autosave-1125899906842624"] {
+                try Data([1]).write(to: folder.appendingPathComponent(name + ".morpho"))
+            }
+            #expect(try store.autosave(save(ticks: 20, at: 2)).lastPathComponent == "autosave-00000002.morpho")
+            #expect(try store.recover()?.file.organism.tick == 20)
+        }
+    }
+
     /// Never a fresh organism in place of a lost one.
     @Test func recoveryFailsAloudIfNothingIsSound() throws {
         try withStore { store in
@@ -172,19 +239,165 @@ import Testing
             try damage(a)
             try Data().write(to: b)
             #expect(throws: SaveError.nothingRecoverable(["a.morpho": .corrupt("checksum of a section"),
-                                                          "autosave-00000001.morpho": .truncated])) { try store.recover() }
+                                                          "autosave-00000002.morpho": .truncated])) { try store.recover() }
             // Their descriptions fail, or not, each by itself.
-            #expect(store.entries().count == 2)
+            #expect(try store.entries().count == 2)
         }
     }
 
     @Test func aSessionThatBrokeOffIsNoticed() throws {
         try withStore { store in
             #expect(try store.beginSession() == false)
-            #expect(try SaveStore(directory: store.directory).beginSession() == true)
+            try store.endSession()
+            // A store that is gone without having ended its session, like a program that crashed.
+            #expect(try SaveStore(directory: store.directory).beginSession() == false)
+            #expect(try store.beginSession() == true)
             try store.endSession()
             try store.endSession()
             #expect(try store.beginSession() == false)
+        }
+    }
+
+    @Test func aSecondSessionIsRefusedAndChangesNothing() throws {
+        try withStore { store in
+            _ = try store.beginSession()
+            let url = try store.autosave(save(ticks: 10)), folder = url.deletingLastPathComponent()
+            try Data([1]).write(to: folder.appendingPathComponent(SafeFile.unfinished + "x"))
+            let before = names(folder) + names(store.directory)
+            let second = SaveStore(directory: store.directory)
+            #expect(throws: SaveError.inUse) { try second.beginSession() }
+            #expect(throws: SaveError.inUse) { try store.beginSession() }
+            #expect(throws: SaveError.inUse) { try second.autosave(save(ticks: 11)) }
+            #expect(throws: SaveError.inUse) { try second.save(save(ticks: 11), named: "a") }
+            #expect(throws: SaveError.inUse) { try second.import(from: url, named: "a") }
+            #expect(throws: SaveError.inUse) { try second.appendArchive(records(1..<2), life: Self.life) }
+            // Not its session to end.
+            try second.endSession()
+            #expect(names(folder) + names(store.directory) == before)
+            #expect(try second.recover()?.file.organism.tick == 10)
+            try store.endSession()
+            #expect(try second.beginSession() == false)
+            #expect(names(folder) == [url.lastPathComponent])
+        }
+    }
+
+    /// Another process that has the lock, and then is killed.
+    @Test func theLockGoesWithItsProcess() throws {
+        try withStore { store in
+            try store.autosave(save(ticks: 10))
+            let holder = Process(), output = Pipe()
+            holder.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+            holder.arguments = ["-e", "use Fcntl ':flock'; open(F, '>>', $ARGV[0]); flock(F, LOCK_EX); $| = 1; print 'x'; sleep 60",
+                                store.directory.appendingPathComponent("session.lock").path]
+            holder.standardOutput = output
+            try holder.run()
+            defer { holder.terminate() }
+            #expect(output.fileHandleForReading.readData(ofLength: 1) == Data("x".utf8))
+            #expect(throws: SaveError.inUse) { try store.beginSession() }
+            kill(holder.processIdentifier, SIGKILL)
+            holder.waitUntilExit()
+            #expect(try store.beginSession() == false)
+        }
+    }
+
+    @Test func manyThreadsMaySaveAtOnce() throws {
+        try withStore { store in
+            let save = save(ticks: 10)
+            DispatchQueue.concurrentPerform(iterations: 24) { index in
+                if index % 3 == 0 { _ = try? store.recover() } else { _ = try? store.snapshot(save) }
+            }
+            let numbers = try store.entries().compactMap(\.sequence)
+            #expect(numbers == Array((1...16).reversed()))
+        }
+    }
+
+    /// Bringing a file here does not make it the state that the life here goes on from.
+    @Test func anImportDoesNotOvertakeTheLifeThatGoesOn() throws {
+        try withStore { store in
+            let foreign = SaveStore(directory: store.directory.appendingPathComponent("foreign"))
+            for step in 1...4 { try foreign.autosave(save(ticks: step)) }
+            let source = try foreign.save(save(ticks: 90, at: 1e9, note: "far"), named: "far")
+            #expect(try SaveStore.load(source).meta?.sequence == 5)
+            try store.autosave(save(ticks: 10, at: 1))
+            let imported = try SaveStore.load(try store.import(from: source, named: "far"))
+            #expect(imported.meta?.sequence == nil && imported.meta?.savedAt == Date(timeIntervalSinceReferenceDate: 1e9))
+            #expect(imported.life == Self.life)
+            #expect(try store.recover()?.file.organism.tick == 10)
+            try FileManager.default.removeItem(at: store.directory.appendingPathComponent("Autosaves"))
+            #expect(try store.recover()?.file.organism.tick == 90)
+        }
+    }
+
+    @Test func whatWasWrittenCanBeVerified() throws {
+        try withStore { store in
+            let kept = save(ticks: 600, at: 5, note: "kept"), url = try store.autosave(kept)
+            try SaveStore.verify(url, against: kept)
+            let organism = Organism(seed: 1, config: .standard)
+            organism.advance(ticks: 600)
+            let date = Date(timeIntervalSinceReferenceDate: 5), unlike = SaveError.corrupt("not what was saved")
+            func verify(_ file: SaveFile) throws { try SaveStore.verify(url, against: file.frozen(savedAt: date, note: "kept")) }
+            try verify(SaveFile(organism: organism, life: Self.life))
+            #expect(throws: unlike) { try verify(SaveFile(organism: organism, life: Self.other)) }
+            #expect(throws: unlike) { try verify(SaveFile(organism: organism, life: Self.life, camera: Data())) }
+            // Something that the description does not show.
+            _ = organism.drainArchive()
+            organism.economy.yolk = organism.economy.yolk.nextUp
+            #expect(throws: unlike) { try verify(SaveFile(organism: organism, life: Self.life)) }
+            try damage(url)
+            #expect(throws: SaveError.corrupt("checksum of a section")) { try SaveStore.verify(url, against: kept) }
+        }
+    }
+
+    @Test func enormousFilesAreNotRead() throws {
+        try withStore { store in
+            let url = try store.save(save(ticks: 1), named: "a"), folder = url.deletingLastPathComponent()
+            // Takes no room on the disk.
+            let size = SaveContainer.longestFile + 1, file = try FileHandle(forWritingTo: url)
+            try file.truncate(atOffset: UInt64(size))
+            try file.close()
+            #expect(throws: SaveError.corrupt("\(size) bytes long")) { try SaveStore.load(url) }
+            // Nor is a pipe, which would keep everybody waiting.
+            #expect(mkfifo(folder.appendingPathComponent("b.morpho").path, 0o644) == 0)
+            #expect(throws: SaveError.unreadable("not a file")) { try SaveStore.load(folder.appendingPathComponent("b.morpho")) }
+            #expect(throws: SaveError.self) { try store.recover() }
+            // What could not be loaded is not saved either.
+            let huge = SaveFile(organism: Organism(seed: 1, config: .standard), life: Self.life, camera: Data(count: SaveContainer.longest))
+            do { try store.autosave(huge.frozen()) } catch SaveError.notWritten {}
+            let left = try store.entries([.autosave])
+            #expect(left.isEmpty)
+        }
+    }
+
+    // MARK: On the disk
+
+    @Test func newDirectoriesAreSettledFromTheTopDown() throws {
+        try withStore { store in
+            let base = FileManager.default.temporaryDirectory.standardizedFileURL
+            let deep = store.directory.appendingPathComponent("a/b", isDirectory: true)
+            let changed = try SafeFile.makeDirectory(deep).map(\.standardizedFileURL.path)
+            #expect(changed == [base.path, store.directory.standardizedFileURL.path,
+                                store.directory.appendingPathComponent("a").standardizedFileURL.path])
+            #expect(try SafeFile.makeDirectory(deep) == [])
+        }
+    }
+
+    @Test func whatCannotBeSettledIsReported() throws {
+        #expect([ENOTSUP, ENOTTY, EINVAL].allSatisfy(SafeFile.isUnsupported))
+        #expect(![EIO, ENOSPC, EBADF, EDQUOT, EROFS].contains(where: SafeFile.isUnsupported))
+        #expect(throws: SaveError.self) { try SafeFile.settle(-1) }
+        try withStore { store in
+            func isNotSecured(_ body: () throws -> Void) -> Bool {
+                do { try body() } catch SaveError.notSecured { return true } catch {}
+                return false
+            }
+            #expect(isNotSecured { try SafeFile.settleDirectory(store.directory) })
+            // May be written to, but not be opened to settle it.
+            let url = store.directory.appendingPathComponent("file")
+            try SafeFile.makeDirectory(store.directory)
+            try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: store.directory.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path) }
+            #expect(isNotSecured { try SafeFile.write(Data([1, 2]), to: url, replacing: false) })
+            #expect(try Data(contentsOf: url) == Data([1, 2]))
         }
     }
 
@@ -198,13 +411,13 @@ import Testing
             try store.export(source, to: outside, replacing: true)
             #expect(throws: SaveError.alreadyExists("here.morpho")) { try store.import(from: outside, named: "here") }
             let back = try store.import(from: outside, named: "back")
-            #expect(try SaveStore.load(back).meta.note == "away" && SaveStore.load(back).organism.tick == 33)
+            #expect(try SaveStore.load(back).meta?.note == "away" && SaveStore.load(back).organism.tick == 33)
             // Nothing damaged is passed on, in either direction.
             try damage(outside)
             #expect(throws: SaveError.corrupt("checksum of a section")) { try store.import(from: outside, named: "bad") }
             try damage(source)
             #expect(throws: SaveError.self) { try store.export(source, to: outside, replacing: true) }
-            #expect(store.entries([.manual]).map(\.name).sorted() == ["back", "here"])
+            #expect(try store.entries([.manual]).map(\.name).sorted() == ["back", "here"])
         }
     }
 
@@ -223,40 +436,40 @@ import Testing
 
     @Test func theArchiveLogKeepsWhatItIsGiven() throws {
         try withStore { store in
-            #expect(try store.archivedBranches(seed: 1) == [])
+            #expect(try store.archivedBranches(life: Self.life) == [])
             let all = records(1..<40)
-            try store.appendArchive(Array(all[..<10]), seed: 1)
-            try store.appendArchive([], seed: 1)
-            try store.appendArchive(Array(all[10..<20]), seed: 2)
+            try store.appendArchive(Array(all[..<10]), life: Self.life)
+            try store.appendArchive([], life: Self.life)
+            try store.appendArchive(Array(all[10..<20]), life: Self.other)
             // As after going back to an earlier save, some come twice.
-            try store.appendArchive(Array(all[5..<15]), seed: 1)
+            try store.appendArchive(Array(all[5..<15]), life: Self.life)
             let again = SaveStore(directory: store.directory)
-            #expect(try again.archivedBranches(seed: 1) == Array(all[..<15]))
-            #expect(try again.archivedBranches(seed: 2) == Array(all[10..<20]))
+            #expect(try again.archivedBranches(life: Self.life) == Array(all[..<15]))
+            #expect(try again.archivedBranches(life: Self.other) == Array(all[10..<20]))
         }
     }
 
     @Test func aCutOffRecordCostsOnlyItself() throws {
         try withStore { store in
             let all = records(1..<40), log = store.directory.appendingPathComponent("archive.log")
-            try store.appendArchive(Array(all[..<10]), seed: 1)
+            try store.appendArchive(Array(all[..<10]), life: Self.life)
             let first = try Data(contentsOf: log).count
-            try store.appendArchive(Array(all[10..<20]), seed: 1)
+            try store.appendArchive(Array(all[10..<20]), life: Self.life)
             let whole = try Data(contentsOf: log)
             for length in [first + 1, first + 10, first + 30, whole.count - 1] {
                 try whole.prefix(length).write(to: log)
                 let again = SaveStore(directory: store.directory)
-                #expect(try again.archivedBranches(seed: 1) == Array(all[..<10]))
-                try again.appendArchive(Array(all[20..<30]), seed: 1)
-                #expect(try again.archivedBranches(seed: 1) == Array(all[..<10] + all[20..<30]))
+                #expect(try again.archivedBranches(life: Self.life) == Array(all[..<10]))
+                try again.appendArchive(Array(all[20..<30]), life: Self.life)
+                #expect(try again.archivedBranches(life: Self.life) == Array(all[..<10] + all[20..<30]))
             }
             // Nor does damage in the middle, wherever it is.
             for place in [0, 5, 9, 100] {
                 var damaged = whole
                 damaged[place] ^= 0xFF
                 try damaged.write(to: log)
-                try store.appendArchive(Array(all[20..<30]), seed: 1)
-                #expect(try store.archivedBranches(seed: 1) == Array(all[10..<30]))
+                try store.appendArchive(Array(all[20..<30]), life: Self.life)
+                #expect(try store.archivedBranches(life: Self.life) == Array(all[10..<30]))
             }
         }
     }
@@ -267,14 +480,45 @@ import Testing
         try withStore(limits) { store in
             let all = records(1..<1001)
             for start in stride(from: 0, to: 1000, by: 20) {
-                try store.appendArchive(Array(all[start..<start + 20]), seed: 1)
+                try store.appendArchive(Array(all[start..<start + 20]), life: Self.life)
                 let size = try names(store.directory).reduce(0) {
                     $0 + (try Data(contentsOf: store.directory.appendingPathComponent($1)).count)
                 }
                 #expect(size <= limits.archive)
             }
-            let kept = try store.archivedBranches(seed: 1)
+            let kept = try store.archivedBranches(life: Self.life)
             #expect(kept.count > 80 && kept == Array(all.suffix(kept.count)))
+        }
+    }
+
+    /// They have the same branches, as far as IDs go.
+    @Test func livesOfTheSameSeedAreToldApart() throws {
+        try withStore { store in
+            let all = records(1..<20)
+            try store.appendArchive(Array(all[..<15]), life: Self.life)
+            try store.appendArchive(Array(all[5...]), life: Self.other)
+            #expect(try store.archivedBranches(life: Self.life) == Array(all[..<15]))
+            #expect(try store.archivedBranches(life: Self.other) == Array(all[5...]))
+            #expect(try store.archivedBranches(life: UUID()) == [])
+        }
+    }
+
+    /// Many records go in batches, and a log made to delay is read about as fast as another.
+    @Test func theLogIsReadInAShortTimeWhateverIsInIt() throws {
+        try withStore { store in
+            let all = records(1..<4097), log = store.directory.appendingPathComponent("archive.log")
+            try store.appendArchive(all, life: Self.life)
+            #expect(try store.archivedBranches(life: Self.life) == all)
+            var batches = 0
+            let whole = try [UInt8](Data(contentsOf: log))
+            #expect(try ArchiveLog.scan(whole) { _ in batches += 1 } <= whole.count && batches == 5)
+
+            // Batches everywhere, each of the greatest length and with a wrong checksum.
+            let head: [UInt8] = Array(whole[..<4]) + [0, 0, 0x10, 0] + [UInt8](repeating: 7, count: 8)
+            let hostile = (0..<200_000).flatMap { _ in head }
+            batches = 0
+            let checked = try ArchiveLog.scan(hostile + whole) { _ in batches += 1 }
+            #expect(checked < 4 * hostile.count + 8 << 20, "\(checked)")
         }
     }
 }

@@ -9,11 +9,12 @@ import simd
 /// chord between their ends is its free edge. Ranges are equally long, and only their
 /// ends ever move, outward.
 public struct Membrane: Codable, Equatable, Sheet {
+    /// The numbers are in every save: never change one.
     public enum Kind: Int, Codable, CaseIterable {
         /// In a crotch, or between relatives that run side by side.
-        case web
+        case web = 0
         /// A fan between two sibling tips, with a ruffled free edge.
-        case frill
+        case frill = 1
     }
 
     /// A stretch of a branch, in arc length from its base.

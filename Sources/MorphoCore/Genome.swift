@@ -4,33 +4,36 @@ import Foundation
 ///
 /// Every trait is a factor on the matching value of `SimConfig`: 1 is the founder's
 /// expression, 1.02 is two percent more. The mathematical constants are not among them.
+///
+/// The numbers are in every save: never change one or give it to another trait. A new trait
+/// comes last, with a new `SaveFile.formatVersion` and a line in `count(inVersion:)`.
 public enum Trait: Int, Codable, CaseIterable {
-    case growthVelocity
+    case growthVelocity = 0
     /// How little smaller than itself a branch makes its children.
-    case branchingTendency
-    case thresholdScale
+    case branchingTendency = 1
+    case thresholdScale = 2
     /// Divides the deviation from the golden angle between successive children.
-    case goldenAngleAdherence
-    case spiralCurvature
-    case spiralOrientation
-    case torsion
+    case goldenAngleAdherence = 3
+    case spiralCurvature = 4
+    case spiralOrientation = 5
+    case torsion = 6
     /// Resistance to being steered off the spiral.
-    case directionalPersistence
-    case departureAngle
-    case structuralThickness
+    case directionalPersistence = 7
+    case departureAngle = 8
+    case structuralThickness = 9
     /// Above 1, thickness gathers toward the base; below 1, limbs stay full to near the tip.
-    case taperingCoefficient
+    case taperingCoefficient = 10
     /// Divides the random variation of form, so that siblings resemble each other more.
-    case symmetryTendency
+    case symmetryTendency = 11
     /// How far a tip senses its surroundings.
-    case spatialSensitivity
-    case energyCollection
-    case maintenanceCost
-    case membraneFormation
-    case membraneElasticity
-    case mutationProbability
-    case regenerationTendency
-    case longevity
+    case spatialSensitivity = 12
+    case energyCollection = 13
+    case maintenanceCost = 14
+    case membraneFormation = 15
+    case membraneElasticity = 16
+    case mutationProbability = 17
+    case regenerationTendency = 18
+    case longevity = 19
 
     private static let table: [(range: ClosedRange<Double>, deviation: Double)] = [
         (0.6...1.5, 0.02),    // growthVelocity
@@ -54,6 +57,9 @@ public enum Trait: Int, Codable, CaseIterable {
         (0.4...2, 0.05),      // regenerationTendency
         (0.5...2, 0.04),      // longevity
     ]
+
+    /// How many there were in this version of the save format. The rest are then the founder's.
+    static func count(inVersion version: Int) -> Int { 20 }
 
     /// Mutation never leaves this range.
     public var range: ClosedRange<Double> { Self.table[rawValue].range }
@@ -158,7 +164,9 @@ public struct Genome: Codable, Equatable {
     init(reading reader: inout ByteReader) throws {
         self.init()
         // As it was written, even if the ranges have changed since.
-        for trait in Trait.allCases { values[trait.rawValue] = try reader.double(in: 0.01...100, "\(trait)") }
+        for trait in Trait.allCases.prefix(Trait.count(inVersion: reader.version)) {
+            values[trait.rawValue] = try reader.double(in: 0.01...100, "\(trait)")
+        }
     }
 }
 

@@ -22,8 +22,11 @@ struct SaveContainer {
     /// The first byte is no text, and a transfer as text would change the last two.
     static let magic: [UInt8] = [0x89, 0x4D, 0x4F, 0x52, 0x50, 0x48, 0x0D, 0x0A]
     private static let prefix = 24, entry = 28, mostSections = 16
-    /// No section is ever longer than this, uncompressed.
-    private static let longest = 1 << 29
+    /// The sections that are read are never longer than this together, uncompressed. A large
+    /// life takes 15 MB.
+    static let longest = 1 << 28
+    /// Nothing gets much longer by being stored.
+    static let longestFile = longest + 1 << 20
 
     /// What is compressed at a time.
     private static let piece = 1 << 20
@@ -33,6 +36,8 @@ struct SaveContainer {
     }
 
     subscript(name: UInt32) -> [UInt8]? { sections.first { $0.name == name }?.content }
+
+    var size: Int { sections.reduce(0) { $0 + $1.content.count } }
 
     // MARK: Writing
 
@@ -60,8 +65,9 @@ struct SaveContainer {
 
     // MARK: Reading
 
-    /// Reads the sections that are asked for, or all, and the version of the format.
-    static func decode(_ data: Data, only wanted: UInt32? = nil) throws -> (version: Int, container: SaveContainer) {
+    /// Reads the sections that are asked for, or all, and the version of the format. Of others
+    /// not even the checksum is looked at.
+    static func decode(_ data: Data, only wanted: Set<UInt32>? = nil) throws -> (version: Int, container: SaveContainer) {
         func bytes(_ start: Int, _ count: Int) -> [UInt8] {
             [UInt8](data[data.startIndex + start..<data.startIndex + start + count])
         }
@@ -85,14 +91,16 @@ struct SaveContainer {
         guard length <= data.count else { throw SaveError.truncated }
 
         var table = ByteReader(bytes(prefix, count * entry), version: version)
-        var container = SaveContainer(sections: []), offset = tableEnd + 8, names: Set<UInt32> = []
+        var container = SaveContainer(sections: []), offset = tableEnd + 8, room = longest, names: Set<UInt32> = []
         for _ in 0..<count {
             let name = try table.uint32()
             let stored = try table.int(in: 0...data.count - offset, "stored length")
-            let raw = try table.int(in: 0...longest, "length"), expected = try table.uint64()
+            let raw = try table.int(in: 0...Int.max, "length"), expected = try table.uint64()
             try table.require(names.insert(name).inserted, "a section twice")
             defer { offset += stored }
-            if let wanted, wanted != name { continue }
+            if let wanted, !wanted.contains(name) { continue }
+            try table.require(raw <= room, "length \(raw)")
+            room -= raw
             let content = bytes(offset, stored)
             guard checksum(content) == expected else { throw SaveError.corrupt("checksum of a section") }
             container.sections.append(Section(name: name, content: try expand(content, to: raw)))

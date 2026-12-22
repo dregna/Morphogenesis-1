@@ -2,13 +2,21 @@ import simd
 
 /// A significant moment in the organism's life (SPEC §27).
 public struct BioEvent: Codable, Equatable {
+    /// The numbers are in every save, and the names in the IDs: never change one or give it to
+    /// another kind. A new kind comes last, with a new `SaveFile.formatVersion` and a line in
+    /// `count(inVersion:)`.
     public enum Kind: Int, Codable, CaseIterable {
-        case branch, mutation, regeneration, collapse, lineage, dormancy, awakening, fusion, membrane, death, fan
+        case branch = 0, mutation = 1, regeneration = 2, collapse = 3, lineage = 4, dormancy = 5, awakening = 6, fusion = 7
+        case membrane = 8, death = 9, fan = 10
+
+        /// How many there were in this version of the save format.
+        static func count(inVersion version: Int) -> Int { 11 }
     }
 
     /// What happened to a membrane or a fan.
     public struct MembraneChange: Codable, Equatable {
-        public enum Change: Int, Codable, CaseIterable { case formed, torn, lost }
+        /// The numbers are in every save: never change one.
+        public enum Change: Int, Codable, CaseIterable { case formed = 0, torn = 1, lost = 2 }
         /// `Membrane.id` or `Fan.id`.
         public let id: Int
         public let change: Change
@@ -81,8 +89,9 @@ public struct EventLog {
 
     /// The names of the events follow from the counts.
     init(reading reader: inout ByteReader) throws {
-        try reader.require(try reader.int(in: 0...100, "kinds of event") == counts.count, "kinds of event")
-        for kind in counts.indices { counts[kind] = try reader.int(in: 0...Plausible.count, "count of events") }
+        let kinds = BioEvent.Kind.count(inVersion: reader.version)
+        try reader.require(try reader.int(in: 0...100, "kinds of event") == kinds, "kinds of event")
+        for kind in 0..<kinds { counts[kind] = try reader.int(in: 0...Plausible.count, "count of events") }
         var numbers = counts, events: [(kind: BioEvent.Kind, make: (String) -> BioEvent)] = []
         for _ in 0..<(try reader.count(ofSize: 51, "events")) {
             guard let kind = BioEvent.Kind(rawValue: Int(try reader.byte())) else { throw SaveError.corrupt("event") }

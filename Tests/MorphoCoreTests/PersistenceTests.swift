@@ -9,9 +9,10 @@ import Testing
 @Suite struct PersistenceTests {
     /// Fixed, so that the same state gives the same bytes.
     static let date = Date(timeIntervalSinceReferenceDate: 800_000_000.125)
+    static let life = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
 
     static func bytes(of organism: Organism, camera: Data? = nil, render: Data? = nil) -> Data {
-        SaveFile(organism: organism, camera: camera, render: render, savedAt: date).encode()
+        SaveFile(organism: organism, life: life, camera: camera, render: render).encode(savedAt: date)
     }
 
     /// What a life that is grown for other tests leaves here: files saved on the way, while it
@@ -124,8 +125,8 @@ import Testing
     @Test func theSameStateGivesTheSameBytes() async throws {
         for (_, file) in await FanTests.record(seed: 2).files {
             let loaded = try SaveFile.decode(file)
-            #expect(Bool(loaded.encode() == file))
-            #expect(Bool(loaded.encode() == file))
+            #expect(Bool(loaded.encode(savedAt: Self.date) == file))
+            #expect(Bool(loaded.encode(savedAt: Self.date) == file))
         }
     }
 
@@ -159,7 +160,7 @@ import Testing
         let organism = Organism(seed: 3, config: .standard)
         organism.advance(ticks: 1200)
         let expected = Self.bytes(of: organism)
-        let frozen = SaveFile(organism: organism, savedAt: Self.date).frozen()
+        let frozen = SaveFile(organism: organism, life: Self.life).frozen(savedAt: Self.date)
         organism.advance(ticks: 300)
         #expect(Bool(frozen.encode() == expected))
     }
@@ -168,15 +169,19 @@ import Testing
         let organism = Organism(seed: 7, config: .standard)
         organism.advance(ticks: 50)
         let camera = Data((0..<500).map { UInt8(truncatingIfNeeded: $0 * $0) }), render = Data()
-        let file = SaveFile(organism: organism, camera: camera, render: render, savedAt: Self.date, note: "ÿ first light")
-        let copy = try SaveFile.decode(file.encode())
-        #expect(copy.camera == camera && copy.render == render && copy.meta == file.meta)
-        #expect(copy.meta.savedAt == Self.date && copy.meta.note == "ÿ first light")
-        #expect(copy.meta.seed == 7 && copy.meta.tick == 50 && copy.meta.age == organism.time)
-        #expect(copy.meta.living == 1 && copy.meta.retained == 1)
+        let file = SaveFile(organism: organism, life: Self.life, camera: camera, render: render)
+        // The organism may have gone on since the file was thought of.
+        organism.advance(ticks: 1)
+        let frozen = file.frozen(savedAt: Self.date, note: "ÿ first light"), copy = try SaveFile.decode(frozen.encode())
+        let meta = try #require(copy.meta)
+        #expect(file.meta == nil && meta == frozen.meta)
+        #expect(copy.camera == camera && copy.render == render && copy.life == Self.life && meta.life == Self.life)
+        #expect(meta.savedAt == Self.date && meta.note == "ÿ first light" && meta.sequence == nil)
+        #expect(meta.seed == 7 && meta.tick == 51 && copy.organism.tick == 51 && meta.age == organism.time)
+        #expect(meta.living == 1 && meta.retained == 1)
         let bare = try SaveFile.decode(Self.bytes(of: organism))
         #expect(bare.camera == nil && bare.render == nil)
-        #expect(try SaveFile.meta(of: file.encode()) == file.meta)
+        #expect(try SaveFile.meta(of: frozen.encode()) == meta)
     }
 
     /// Looks at the stored properties themselves, so that one that is added later and not saved
@@ -228,6 +233,33 @@ import Testing
         }
     }
 
+    /// The numbers and names that files are made of. If this fails, do not adjust it, unless to
+    /// add something that is new: every save would be read wrongly.
+    @Test func whatIsSavedByNumberKeepsItsNumber() {
+        func names<T: CaseIterable>(_ type: T.Type) -> [String] { type.allCases.map { "\($0)" } }
+        #expect(names(Trait.self) == [
+            "growthVelocity", "branchingTendency", "thresholdScale", "goldenAngleAdherence", "spiralCurvature",
+            "spiralOrientation", "torsion", "directionalPersistence", "departureAngle", "structuralThickness",
+            "taperingCoefficient", "symmetryTendency", "spatialSensitivity", "energyCollection", "maintenanceCost",
+            "membraneFormation", "membraneElasticity", "mutationProbability", "regenerationTendency", "longevity"])
+        #expect(names(BioEvent.Kind.self) == ["branch", "mutation", "regeneration", "collapse", "lineage", "dormancy",
+                                              "awakening", "fusion", "membrane", "death", "fan"])
+        #expect(names(BioEvent.MembraneChange.Change.self) == ["formed", "torn", "lost"])
+        #expect(names(LifeState.self) == ["embryonic", "growing", "exploratory", "mature", "structural", "dormant",
+                                          "senescent", "dead", "decaying", "regenerating"])
+        #expect(names(Fan.Place.self) == ["side", "end"] && names(Membrane.Kind.self) == ["web", "frill"])
+        for numbers in [Trait.allCases.map(\.rawValue), BioEvent.Kind.allCases.map(\.rawValue),
+                        BioEvent.MembraneChange.Change.allCases.map(\.rawValue), LifeState.allCases.map { Int($0.rawValue) },
+                        Fan.Place.allCases.map(\.rawValue), Membrane.Kind.allCases.map(\.rawValue)] {
+            #expect(numbers == Array(numbers.indices))
+        }
+        // One more needs a new version of the format. The second line is for version 1 alone, for ever.
+        #expect(Trait.count(inVersion: SaveFile.formatVersion) == Trait.allCases.count)
+        #expect(Trait.count(inVersion: 1) == 20 && BioEvent.Kind.count(inVersion: 1) == 11)
+        #expect(BioEvent.Kind.count(inVersion: SaveFile.formatVersion) == BioEvent.Kind.allCases.count)
+        #expect(SaveStore.Kind.allCases.map(\.rawValue) == ["Saves", "Autosaves", "Snapshots"])
+    }
+
     // MARK: Older files
 
     /// `Fixtures/version-1.morpho` was written by the first version of the format, from
@@ -242,7 +274,8 @@ import Testing
     @Test func aFileOfTheFirstVersionStillLoads() throws {
         let url = try #require(Bundle.module.url(forResource: "version-1", withExtension: "morpho", subdirectory: "Fixtures"))
         let file = try SaveFile.decode(Data(contentsOf: url)), organism = file.organism
-        #expect(file.meta.note == "format 1" && file.meta.savedAt == Self.date && file.meta.living == 49)
+        let meta = try #require(file.meta)
+        #expect(meta.note == "format 1" && meta.savedAt == Self.date && meta.living == 49 && file.life == Self.life)
         #expect(file.camera == Data("camera of version 1".utf8) && file.render == Data([1, 2, 3]))
         #expect(organism.tick == 4507 && organism.branches.count == 109 && organism.stats.archived == 50)
         #expect(organism.membranes.count == 9 && organism.fans.count == 6)

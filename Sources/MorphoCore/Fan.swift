@@ -10,12 +10,13 @@ import simd
 /// fan forms, and tissue once laid never moves; only the `reach` of the ribs grows.
 /// Between two ribs all values pass smoothly from one to the other.
 public struct Fan: Codable, Equatable, Identifiable, Sheet {
-    public enum Place: Int, Codable {
+    /// The numbers are in every save: never change one.
+    public enum Place: Int, Codable, CaseIterable {
         /// Along the outer side of a limb's bend.
-        case side
+        case side = 0
         /// Around the end of a limb that has run out: the ribs leave on both sides of it, and
         /// those in the middle carry on where it ends.
-        case end
+        case end = 1
     }
 
     /// The way a line of tissue takes from the limb to the margin.

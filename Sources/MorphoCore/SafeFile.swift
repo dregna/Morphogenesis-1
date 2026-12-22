@@ -11,16 +11,12 @@ enum SafeFile {
 
     /// Writes to a file of another name in the same directory, sees it safely on the disk, and
     /// only then gives it its name. Whatever goes wrong before, a file that has that name
-    /// already remains as it was. Unless `replacing`, one that is there is never touched.
+    /// already remains as it was. Only `notSecured` comes after that. Unless `replacing`, one that is there is never touched.
     static func write(_ data: Data, to url: URL, replacing: Bool, watch: ((Moment) throws -> Void)? = nil) throws {
         let directory = url.deletingLastPathComponent(), name = url.lastPathComponent
         // Said before all the work, and once more at the end.
         if !replacing, FileManager.default.fileExists(atPath: url.path) { throw SaveError.alreadyExists(name) }
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
-            throw SaveError.notWritten(error.localizedDescription)
-        }
+        try makeDirectory(directory)
         let temporary = directory.appendingPathComponent(unfinished + UUID().uuidString)
         let file = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard file >= 0 else { throw failure() }
@@ -41,7 +37,27 @@ enum SafeFile {
             unlink(temporary.path)
             throw reason
         }
-        settleDirectory(directory)
+        try settleDirectory(directory)
+    }
+
+    /// Makes a directory with all those above it that are missing, and sees them safely on the
+    /// disk. Returns the directories that got a new entry, from the top down.
+    @discardableResult
+    static func makeDirectory(_ url: URL) throws -> [URL] {
+        var missing: [URL] = [], place = url.standardizedFileURL
+        while place.path != "/", !FileManager.default.fileExists(atPath: place.path) {
+            missing.insert(place, at: 0)
+            place = place.deletingLastPathComponent()
+        }
+        do {
+            // Also where there is nothing to do, as it complains if this is no directory.
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            throw SaveError.notWritten(error.localizedDescription)
+        }
+        let changed = missing.map { $0.deletingLastPathComponent() }
+        try changed.forEach(settleDirectory)
+        return changed
     }
 
     private static func move(_ source: URL, to target: URL, replacing: Bool) -> Bool {
@@ -71,20 +87,34 @@ enum SafeFile {
     /// Down to the disk itself where that can be asked for, not only as far as its cache.
     static func settle(_ file: Int32) throws {
         if fcntl(file, F_FULLFSYNC) == 0 { return }
-        guard fsync(file) == 0 else { throw failure() }
+        guard isUnsupported(errno), fsync(file) == 0 else { throw failure() }
     }
 
-    /// So that the new name survives a loss of power as well.
-    static func settleDirectory(_ directory: URL) {
-        let file = open(directory.path, O_RDONLY)
-        guard file >= 0 else { return }
-        fsync(file)
-        close(file)
+    /// Whether this error says that a file system does not know `F_FULLFSYNC`, as those on a
+    /// network may not. Any other is about the disk or the file.
+    static func isUnsupported(_ error: Int32) -> Bool {
+        [ENOTSUP, EOPNOTSUPP, ENOTTY, EINVAL].contains(error)
+    }
+
+    /// So that the new names in it survive a loss of power as well.
+    static func settleDirectory(_ directory: URL) throws {
+        let file = open(directory.path, O_RDONLY | O_CLOEXEC)
+        guard file >= 0 else { throw SaveError.notSecured(String(cString: strerror(errno))) }
+        defer { close(file) }
+        // On a file system that cannot do either for a directory there is nothing more to be done.
+        if fcntl(file, F_FULLFSYNC) == 0 || isUnsupported(errno) && (fsync(file) == 0 || isUnsupported(errno)) { return }
+        throw SaveError.notSecured(String(cString: strerror(errno)))
     }
 
     static func failure() -> SaveError { .notWritten(String(cString: strerror(errno))) }
 
-    static func read(_ url: URL, mapped: Bool = false) throws -> Data {
+    /// Refuses files longer than `most` before anything is read.
+    static func read(_ url: URL, most: Int = SaveContainer.longestFile, mapped: Bool = false) throws -> Data {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { throw SaveError.unreadable(String(cString: strerror(errno))) }
+        // Others, such as pipes, might never end.
+        guard info.st_mode & S_IFMT == S_IFREG else { throw SaveError.unreadable("not a file") }
+        guard info.st_size <= most else { throw SaveError.corrupt("\(info.st_size) bytes long") }
         do {
             return try Data(contentsOf: url, options: mapped ? .mappedIfSafe : [])
         } catch {
@@ -92,8 +122,22 @@ enum SafeFile {
         }
     }
 
-    /// The names in a directory, sorted; none if there is no such directory.
-    static func names(in directory: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
+    /// Whether there is a file or directory here. `FileManager` also says no where it is refused.
+    static func exists(_ url: URL) throws -> Bool {
+        var info = stat()
+        if stat(url.path, &info) == 0 { return true }
+        if errno == ENOENT { return false }
+        throw SaveError.unreadable("\(url.lastPathComponent): \(String(cString: strerror(errno)))")
+    }
+
+    /// The names in a directory, sorted; none if there is no such directory. Any other reason
+    /// for not finding them is an error: what cannot be looked into is not empty.
+    static func names(in directory: URL) throws -> [String] {
+        guard try exists(directory) else { return [] }
+        do {
+            return try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        } catch {
+            throw SaveError.unreadable("\(directory.lastPathComponent): \(error.localizedDescription)")
+        }
     }
 }

@@ -2,25 +2,27 @@ import Foundation
 import simd
 
 /// Developmental state (SPEC §18).
+///
+/// The numbers are in every save: never change one or give it to another state.
 public enum LifeState: UInt8, Codable, CaseIterable {
     /// Has not yet reached its first milestone.
-    case embryonic
-    case growing
+    case embryonic = 0
+    case growing = 1
     /// Growing into open space.
-    case exploratory
+    case exploratory = 2
     /// At rest, sound, and supporting living children.
-    case mature
+    case mature = 3
     /// Mature, old enough to have consolidated, and stout.
-    case structural
+    case structural = 4
     /// At rest after its closing spiral.
-    case dormant
+    case dormant = 5
     /// Failing from age or want.
-    case senescent
-    case dead
+    case senescent = 6
+    case dead = 7
     /// Thinning and withdrawing toward its base.
-    case decaying
+    case decaying = 8
     /// A centre of regeneration that has not yet reached its first milestone.
-    case regenerating
+    case regenerating = 9
 }
 
 /// Where a limb was lost.

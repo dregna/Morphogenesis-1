@@ -6,7 +6,7 @@
 
 **Tech stack:** Swift 6.3 toolchain in Swift 5 language mode (`swift-tools-version:5.9`), Metal, AppKit, AVFoundation, Swift Testing. No third-party dependencies.
 
-**Spec:** `docs/SPEC.md` (verbatim; the binding authority). References: `docs/reference/ref-1.jpg` … `ref-4.jpg`.
+**Spec:** `docs/SPEC.md` (verbatim; the binding authority). References: `docs/reference/ref-1.jpg` … `ref-5.jpg`.
 
 ## Global Constraints
 
@@ -30,6 +30,7 @@
 - ref-1 (macro): a trunk is a bundle of flowing longitudinal strands that sweep into each child; oval pores between strands reveal an amber interior; children leave through very wide flared bases (fillet about one parent radius); tips curl inward like fern fiddleheads; tips carry radial sprays of hair-fine translucent filaments ending in tiny light points; beaded wet highlights; shallow focus with round bokeh.
 - ref-2 (whole body): few massive sweeping limbs, strong thickness hierarchy, lattice/net relief on old surface, self-similar curled fans at the margins, gold points at growth tips, a few warm glows inside the body, large negative space, deep blue-black teal haze.
 - ref-3/4 (gallery wall): Voronoi lace membranes between limbs with thick cell walls and open cells; big oval openings; ruffled scalloped fan edges; bud clusters; amber depth behind ivory foreground; organism runs past the frame.
+- ref-5 (made from our own render; main target for Tasks 7, 8 and 12): limbs woven from fine ivory strands that run along them, cross at shallow angles and flow over the joints, with lens-shaped pores showing amber, wide on old thick limbs; matt and fibrous, loose hairs with a thin cool rim. Smoky half-transparent film carried by a few strong curved ribs, turning to rounded cellular lace toward a thick, scalloped, glowing amber edge; threads leave its points and curl. A growing tip carries a glowing knot, a spray of branching hairs with tiny cyan points, and goes on as a long thin curl. Deep teal-black background, soft far limbs.
 - Palette: ivory/champagne/amber per SPEC §11 dominate the organism; background charcoal to deep teal-black; new growth gets a restrained cool pearlescent rim. All are config values.
 
 ## Design rulings

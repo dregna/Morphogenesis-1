@@ -23,6 +23,20 @@ public struct Frame: Codable, Equatable {
         self.binormal = simd_cross(t, self.normal)
     }
 
+    /// The very frame that was written, not made orthonormal once more.
+    init(reading reader: inout ByteReader) throws {
+        (tangent, normal, binormal) = (try reader.vector3(), try reader.vector3(), try reader.vector3())
+        func isUnit(_ v: SIMD3<Double>) -> Bool { abs(simd_length_squared(v) - 1) < 1e-6 }
+        try reader.require(isUnit(tangent) && isUnit(normal) && isUnit(binormal)
+                               && simd_distance(simd_cross(tangent, normal), binormal) < 1e-6, "frame")
+    }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(tangent)
+        writer.put(normal)
+        writer.put(binormal)
+    }
+
     /// Follows the curve of constant curvature and torsion (a helix, or a circular arc
     /// when torsion is zero) for length `ds`. Exact for any step size.
     public func advanced(curvature: Double, torsion: Double, ds: Double)

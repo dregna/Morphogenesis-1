@@ -112,6 +112,52 @@ public struct Membrane: Codable, Equatable, Sheet {
             digest.add(value)
         }
     }
+
+    /// Without its balls, which `hang` puts back.
+    func write(to writer: inout ByteWriter) {
+        writer.put(id)
+        writer.put(UInt8(kind.rawValue))
+        writer.put(branchA)
+        writer.put(branchB)
+        writer.put(seed)
+        writer.put(isTorn)
+        for value in [rangeA.start, rangeA.end, rangeB.start, rangeB.end, scale, size, tension, thickness, perforation,
+                      ruffle, age, vitality, tear, energy, span, restWidth, nourishment] {
+            writer.put(value)
+        }
+        writer.put(revision)
+        writer.put(reported)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        id = try reader.int(in: Plausible.ids, "membrane")
+        guard let kind = Kind(rawValue: Int(try reader.byte())) else { throw SaveError.corrupt("kind of membrane") }
+        self.kind = kind
+        branchA = try reader.int(in: Plausible.ids, "branch")
+        branchB = try reader.int(in: Plausible.ids, "branch")
+        seed = try reader.uint32()
+        isTorn = try reader.bool()
+        rangeA = try ArcRange(reading: &reader)
+        rangeB = try ArcRange(reading: &reader)
+        scale = try reader.double(in: 1e-6...Plausible.radius, "scale")
+        size = try reader.double(in: scale * 0.999...Plausible.radius, "size")
+        (tension, thickness) = (try reader.double(), try reader.double())
+        (perforation, ruffle) = (try reader.double(), try reader.double())
+        (age, vitality) = (try reader.double(), try reader.double(in: 0...1, "vitality"))
+        (tear, energy, span) = (try reader.double(), try reader.double(), try reader.double())
+        // The stretch is measured by it.
+        restWidth = try reader.double(in: .leastNormalMagnitude...ByteReader.largest, "width")
+        nourishment = try reader.double()
+        revision = try reader.int(in: 0...Plausible.count, "revision")
+        reported = try reader.vector8()
+    }
+}
+
+extension Membrane.ArcRange {
+    init(reading reader: inout ByteReader) throws {
+        start = try reader.double(in: 0...Plausible.extent, "place on a branch")
+        end = try reader.double(in: start...Plausible.extent, "place on a branch")
+    }
 }
 
 extension Branch {

@@ -42,8 +42,12 @@ struct Ledger {
     /// Energy that has gone into the tissue so far.
     var invested = 0.0
 
+    init() {}
+
     mutating func open() {
-        self = Ledger(settledLength: settledLength, invested: invested)
+        let (length, energy) = (settledLength, invested)
+        self = Ledger()
+        (settledLength, invested) = (length, energy)
     }
 
     /// Only these carry over from one turn to the next.
@@ -51,6 +55,18 @@ struct Ledger {
         digest.add(settledLength)
         digest.add(livingChildren)
         digest.add(invested)
+    }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(settledLength)
+        writer.put(livingChildren)
+        writer.put(invested)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        settledLength = try reader.double()
+        livingChildren = try reader.int(in: 0...Plausible.count, "living children")
+        invested = try reader.double()
     }
 }
 
@@ -86,6 +102,29 @@ struct Economy {
         fans.digest(into: &digest)
         random.digest(into: &digest)
         environment.digest(into: &digest)
+    }
+
+    func write(to writer: inout ByteWriter) {
+        environment.write(to: &writer)
+        for value in [yolk, pressure.living, pressure.tips, pressure.retained, time, income] { writer.put(value) }
+        random.write(to: &writer)
+        for value in [turns, deaths, mutations] { writer.put(value) }
+        membranes.write(to: &writer)
+        fans.write(to: &writer)
+    }
+
+    init(reading reader: inout ByteReader, config: SimConfig) throws {
+        environment = try Environment(reading: &reader, config: config)
+        yolk = try reader.double(in: 0...ByteReader.largest, "yolk")
+        pressure = (try reader.double(), try reader.double(), try reader.double())
+        time = try reader.double()
+        income = try reader.double()
+        random = try RandomStream(reading: &reader)
+        turns = try reader.int(in: 0...Plausible.count, "turns")
+        deaths = try reader.int(in: 0...Plausible.count, "deaths")
+        mutations = try reader.int(in: 0...Plausible.count, "mutations")
+        membranes = try SheetAccounts(reading: &reader)
+        fans = try SheetAccounts(reading: &reader)
     }
 }
 

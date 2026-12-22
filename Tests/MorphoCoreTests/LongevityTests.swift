@@ -27,15 +27,24 @@ import simd
     private static let elder = Shared {
         let life = await FanTests.StandardLife.all[0].value
         var history = life.history.map(\.stats)
+        let file = PersistenceTests.bytes(of: life.organism)
+        var later: PersistenceTests.Record.Mark?
         while life.organism.tick < 26_000 {
             life.organism.advance(ticks: 400)
             history.append(life.organism.stats)
+            if later == nil { later = .init(life.organism) }
         }
-        return (life: life, history: history)
+        return (life: life, history: history, file: file, later: later!)
+    }
+
+    /// Its file at the age of 1600 s, and how it was 400 steps later.
+    static func elderRecord() async -> (file: Data, later: PersistenceTests.Record.Mark) {
+        let elder = await elder.value
+        return (elder.file, elder.later)
     }
 
     @Test func theStandardOrganismLivesWithinItsBudgets() async {
-        let config = SimConfig.standard, (life, history) = await Self.elder.value, organism = life.organism
+        let config = SimConfig.standard, (life, history, _, _) = await Self.elder.value, organism = life.organism
         for stats in history where stats.age > 1000.5 {
             #expect(stats.living < config.maxLiving)
             #expect(stats.retained < config.maxRetained)

@@ -117,4 +117,17 @@ struct Environment {
             digest.add(Double(value))
         }
     }
+
+    /// The waves follow from the seed.
+    func write(to writer: inout ByteWriter) {
+        deficits.forEach { writer.put($0) }
+        demand.forEach { writer.put($0) }
+    }
+
+    init(reading reader: inout ByteReader, config: SimConfig) throws {
+        self.init(config: config)
+        for index in deficits.indices { deficits[index] = try reader.float() }
+        for index in demand.indices { demand[index] = try reader.float() }
+        try reader.require(deficits.allSatisfy { $0 >= 0 && $0 <= 1 } && demand.allSatisfy { $0 >= 0 }, "environment")
+    }
 }

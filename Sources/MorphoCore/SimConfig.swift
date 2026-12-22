@@ -330,8 +330,7 @@ public struct SimConfig: Codable, Equatable {
         // By way of its coded form, so that no field can be forgotten.
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf",
-                                                                      nan: "nan")
+        Self.allowEverything(in: encoder)
         // Numbers and truth values can then always be coded.
         for byte in try! encoder.encode(self) { digest.add(Int(byte)) }
     }

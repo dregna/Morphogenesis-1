@@ -13,8 +13,8 @@ public struct Node: Codable, Equatable {
     public var s: Double
     public var radius: Double
     /// Simulation time at which the tip passed here. Between lattice nodes it is
-    /// interpolated as if the speed had been steady, so it is approximate in a cell in
-    /// which the branch changed speed. A child's `bornAt` is exact.
+    /// interpolated as if the speed had been steady, so in a cell in which the branch
+    /// changed speed it is approximate, by up to about 0.021 s. A child's `bornAt` is exact.
     public var birth: Double
 }
 
@@ -138,11 +138,11 @@ public final class Branch {
     var reported = SIMD8<Float>.zero
     public var previousThreshold: Double { clock.previousThreshold }
     public var nextThreshold: Double { clock.nextThreshold }
-    private var clock: FibonacciClock
-    private var anchorTime: Double
-    private var anchorLength = 0.0
+    private(set) var clock: FibonacciClock
+    private(set) var anchorTime: Double
+    private(set) var anchorLength = 0.0
     /// When the current length was reached.
-    private var lengthTime: Double
+    private(set) var lengthTime: Double
     /// When the next milestone is reached at the current velocity; infinite at rest.
     /// Births are scheduled by this time, which is rounded to a grid of about a nanosecond
     /// so that births that coincide by the law tie, as long as the rounding errors of
@@ -151,7 +151,7 @@ public final class Branch {
     private(set) var nextBirthTime = Double.infinity
     /// The same before rounding. Children are anchored here, or rounding would add up
     /// over the generations and part births that coincide.
-    private var nextBirthExact = Double.infinity
+    private(set) var nextBirthExact = Double.infinity
 
     // Form.
     /// The centreline on a lattice of equal arc-length spacing. The tip usually lies
@@ -188,39 +188,14 @@ public final class Branch {
     /// `tissueStride`-th node.
     private(set) var tissueHandles: [SpatialHash.Handle] = []
     static let tissueStride = 10
-    private var trajectory: Trajectory
+    private(set) var trajectory: Trajectory
     /// Direction of the next child about the tangent, from the normal to the binormal.
-    private var nextAzimuth: Double
+    private(set) var nextAzimuth: Double
     /// The branch's own stream, so its form does not depend on what happens elsewhere.
     var random: RandomStream
 
     /// `Organism.revision` at the latest change of geometry or attributes.
     public internal(set) var revision = 0
-
-    /// Where and how a branch comes into being.
-    struct Origin {
-        var parent: BranchID?
-        var mother: Branch?
-        var childOrdinal = 0
-        var generation = 0
-        var lineage: BranchID
-        var attachS = 0.0
-        var attachNode = 0
-        var pathDistance = 0.0
-        /// Birth time, as scheduled and before rounding.
-        var time = 0.0
-        var exactTime = 0.0
-        var scale = 1.0
-        var sense = 1.0
-        var position = SIMD3<Double>.zero
-        /// The normal points straight away from the parent.
-        var frame: Frame
-        var identity: UInt64
-        var genome = Genome()
-        var mutations: [Mutation] = []
-        /// The branch's own stream, seeded by `identity`.
-        var random: RandomStream
-    }
 
     /// `config` is the organism's; the genome's influence is applied here.
     init(id: BranchID, origin: Origin, config: SimConfig) {
@@ -262,6 +237,75 @@ public final class Branch {
                           bend: trajectory.nextBend(at: 0, ds: spacing, steering: .zero,
                                                     config: config, random: &random))
         scheduleNextBirth()
+    }
+
+    /// The branch that was written by `write(to:tissue:)`. `line` is its centreline and `now` the
+    /// time at which it was written. What hangs on it, its balls among them, is yet to come.
+    init(reading reader: inout ByteReader, line: Centreline, find: (BranchID) -> Branch?, config: SimConfig,
+         now: Double) throws {
+        id = try reader.int(in: Plausible.ids, "branch")
+        parent = try reader.optionalInt(in: Plausible.ids, "branch")
+        mother = parent.flatMap(find)
+        childOrdinal = try reader.int(in: 0...Plausible.count, "ordinal")
+        generation = self.mother.map { $0.generation + 1 } ?? 0
+        regenerationCount = try reader.int(in: 0...Plausible.count, "number of centres")
+        lineage = try reader.int(in: Plausible.ids, "branch")
+        attachS = try reader.double(in: 0...Plausible.extent, "attachment")
+        attachNode = try reader.int(in: 0...Int(Int32.max), "attachment")
+        pathDistanceAtBase = try reader.double()
+        bornAt = try reader.double()
+        genome = try Genome(reading: &reader)
+        mutations = try Mutation.list(reading: &reader)
+        identity = try reader.uint64()
+
+        scale = try reader.double(in: 1e-6...Plausible.radius, "scale")
+        length = try reader.double(in: 0...Plausible.extent, "length")
+        previousLength = try reader.double(in: 0...Plausible.extent, "length")
+        velocity = try reader.double(in: 0...Plausible.radius, "velocity")
+        guard let state = LifeState(rawValue: try reader.byte()) else { throw SaveError.corrupt("state of a branch") }
+        self.state = state
+        clock = try FibonacciClock(reading: &reader)
+        anchorTime = try reader.double()
+        anchorLength = try reader.double(in: 0...Plausible.extent, "length")
+        lengthTime = try reader.double()
+        nextAzimuth = try reader.double()
+        random = try RandomStream(reading: &reader)
+        trajectory = try Trajectory(reading: &reader)
+        closingLength = trajectory.closingEnd
+        self.line = line
+
+        // What the genome makes of the configuration is worked out anew.
+        let own = config.expressed(by: genome)
+        fullVelocity = own.growthVelocity * scale
+        metabolism = Metabolism(scale: scale, identity: identity, config: own)
+        membraneAffinity = Self.membraneAffinity(identity: identity, mother: self.mother)
+        taper = try Taper(reading: &reader, scale: scale, length: length, config: own)
+        mass = try reader.double(in: 0...ByteReader.largest, "mass")
+        energyFlow = try reader.double(in: 0...100, "flow of energy")
+        energyOpportunity = try reader.vector3()
+        steering = try reader.vector2()
+
+        (energy, vigor, glow) = (try reader.double(), try reader.double(), try reader.double())
+        (pulsePhase, pulseVelocity) = (try reader.double(), try reader.double())
+        (damage, porosity, decay) = (try reader.double(), try reader.double(), try reader.double())
+        outlook = try reader.double()
+        ledger = try Ledger(reading: &reader)
+        diedAt = try reader.optionalDouble()
+        fusedTo = try reader.optionalInt(in: Plausible.ids, "branch")
+        contact = try reader.optionalInt(in: Plausible.ids, "branch")
+        (isEngulfed, isCollapsing) = (try reader.bool(), try reader.bool())
+        (isCrowded, isAtRest) = (try reader.bool(), try reader.bool())
+        scars = try (0..<reader.count(ofSize: 48, "scars")).map { _ in try Scar(reading: &reader) }
+        membraneCount = try reader.int(in: 0...Plausible.count, "number of membranes")
+        membraneRestUntil = try reader.double()
+        fanCount = try reader.int(in: 0...Plausible.count, "number of fans")
+        fanRestUntil = try reader.double()
+        reported = try reader.vector8()
+        revision = try reader.int(in: 0...Plausible.count, "revision")
+
+        try check(reader, config: config, now: now)
+        scheduleNextBirth()
+        self.mother?.children.append(id)
     }
 
     /// The centreline at arc length `s`, clamped to the branch, on the integrated curve
@@ -321,6 +365,14 @@ public final class Branch {
                                            branch: id, node: node))
     }
 
+    /// Puts back all its balls, with the radii that they had.
+    func settle(in tissue: inout SpatialHash, radii: [Double]) {
+        for (index, radius) in radii.enumerated() {
+            let node = index * Self.tissueStride
+            tissueHandles.append(tissue.insert(position: line.station(node).position, radius: radius, branch: id, node: node))
+        }
+    }
+
     /// Brings the balls of this branch up to its present radii.
     func refresh(_ tissue: inout SpatialHash) {
         for (index, handle) in tissueHandles.enumerated() {
@@ -343,35 +395,6 @@ public final class Branch {
         return bear(childID, ordinal: crossing.ordinal, at: crossing.length, azimuth: azimuth,
                     sense: crossing.ordinal % 2 == 0 ? -windingSense : windingSense,
                     time: time, exactTime: exactTime, config: config)
-    }
-
-    /// The origin of a child that emerges at arc length `s` in direction `azimuth` about
-    /// the tangent. `lean`, if given, replaces the inherited departure angle.
-    func bear(_ childID: BranchID, ordinal: Int, at s: Double, azimuth: Double, sense: Double,
-              lean: Double? = nil, time: Double, exactTime: Double, config: SimConfig) -> Origin {
-        children.append(childID)
-        taper.addSupport(for: ordinal, attachS: s)
-
-        let childIdentity = RandomStream.identity(ofChild: ordinal, of: identity)
-        var childRandom = RandomStream(seed: childIdentity, label: "growth")
-        let (childGenome, childMutations) = genome.inherited(using: &childRandom,
-                                                             intensity: config.mutationIntensity)
-        let own = config.expressed(by: genome), childs = config.expressed(by: childGenome)
-        let base = sample(at: s)
-        let away = cos(azimuth) * base.frame.normal + sin(azimuth) * base.frame.binormal
-        let departure = childs.varied(lean ?? childs.departureAngle, using: &childRandom)
-
-        return Origin(parent: id, mother: self, childOrdinal: ordinal, generation: generation + 1,
-                      lineage: lineage, attachS: s, attachNode: line.node(at: s),
-                      pathDistance: pathDistanceAtBase + s, time: time,
-                      exactTime: exactTime,
-                      scale: own.childScale(ofParent: scale),
-                      sense: sense,
-                      position: base.position,
-                      frame: Frame(tangent: cos(departure) * base.frame.tangent + sin(departure) * away,
-                                   normal: away),
-                      identity: childIdentity, genome: childGenome, mutations: childMutations,
-                      random: childRandom)
     }
 
     /// Use `Organism.setVelocity`, which also tracks which branches are growing.
@@ -413,51 +436,5 @@ public final class Branch {
         nextBirthExact = anchorTime + (clock.nextThreshold - anchorLength) / velocity
         let grid = 0x1p30
         nextBirthTime = max((nextBirthExact * grid).rounded() / grid, anchorTime)
-    }
-
-    /// `tissue` holds the balls of this branch.
-    func digest(into digest: inout StateDigest, tissue: SpatialHash) {
-        for value in [id, parent ?? -1, childOrdinal, generation, lineage, attachNode,
-                      clock.eventCount, Int(state.rawValue), children.count, mutations.count] {
-            digest.add(value)
-        }
-        for mutation in mutations { mutation.digest(into: &digest) }
-        children.forEach { digest.add($0) }
-        for value in [attachS, pathDistanceAtBase, bornAt, scale, length, previousLength, velocity,
-                      energy, clock.unit, clock.previousThreshold, clock.nextThreshold, anchorTime,
-                      anchorLength, lengthTime, nextBirthTime, nextBirthExact, steering.x, steering.y,
-                      nextAzimuth, mass, energyFlow, fullVelocity, closingLength ?? -1, vigor, outlook, glow,
-                      pulsePhase, pulseVelocity, damage, porosity, decay, diedAt ?? -1,
-                      membraneRestUntil, membraneAffinity] {
-            digest.add(value)
-        }
-        digest.add(energyOpportunity)
-        digest.add(identity)
-        for value in [regenerationCount, membraneCount, fusedTo ?? -1, contact ?? -1, isEngulfed ? 1 : 0,
-                      isCollapsing ? 1 : 0, isCrowded ? 1 : 0, isAtRest ? 1 : 0, scars.count] {
-            digest.add(value)
-        }
-        for scar in scars {
-            digest.add(scar.s)
-            digest.add(scar.direction)
-            digest.add(scar.radius)
-            digest.add(scar.time)
-        }
-        // As other tips sense it, which lags behind the surface.
-        for handle in tissueHandles { digest.add(tissue.radius(of: handle)) }
-        ledger.digest(into: &digest)
-        genome.digest(into: &digest)
-        taper.digest(into: &digest)
-        line.digest(into: &digest)
-        trajectory.digest(into: &digest)
-        random.digest(into: &digest)
-    }
-}
-
-extension SimConfig {
-    /// The parent's scale divided by `childScaleRatio`, softened so that it settles on
-    /// `minimumScale` instead of shrinking for ever.
-    func childScale(ofParent scale: Double) -> Double {
-        scale - max(0, scale - minimumScale) * (1 - 1 / childScaleRatio)
     }
 }

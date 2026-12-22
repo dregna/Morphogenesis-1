@@ -5,7 +5,7 @@ import simd
 
 @Suite struct FanTests {
     /// As in `MembraneTests`, with fans.
-    private static let small: SimConfig = {
+    static let small: SimConfig = {
         var config = MembraneTests.small
         config.fanDensity = 1
         return config
@@ -39,12 +39,16 @@ import simd
         var sheets = Sheets()
         /// Of the state after 860 s.
         var digest: UInt64 = 0
+        /// For `PersistenceTests`.
+        var record = PersistenceTests.Record()
     }
 
     private static let lives = Shared { await parallel(4) { watched(seed: UInt64($0 + 1)) } }
 
     /// The first of these after 2000 s, for others to look at.
     static func first() async -> Organism { await lives.value[0].organism }
+
+    static func record(seed: Int) async -> PersistenceTests.Record { await lives.value[seed - 1].record }
 
     @Test(arguments: [1, 2, 3, 4])
     func fansKeepToTheirLawsThroughoutALongLife(seed: Int) async {
@@ -101,6 +105,7 @@ import simd
             if organism.tick <= 12_000 { lookAtNewborns() }
             if organism.tick <= 16_000, organism.tick % 2000 == 0 { life.sheets.look(at: organism) }
             if organism.tick == 8600 { life.digest = organism.stateDigest() }
+            life.record.look(at: organism)
             let changed = Set(organism.changedFans(since: revision))
             guard organism.tick % 4 == 3 else {
                 check(changed.isEmpty && organism.fans.count == known.count, "they change only on their steps")

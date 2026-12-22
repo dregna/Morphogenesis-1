@@ -208,6 +208,59 @@ public struct Fan: Codable, Equatable, Identifiable, Sheet {
             digest.add(rib.isStalled ? 1 : 0)
         }
     }
+
+    /// Without its balls, which `hang` puts back.
+    func write(to writer: inout ByteWriter) {
+        writer.put(id)
+        writer.put(branch)
+        writer.put(UInt8(place.rawValue))
+        writer.put(seed)
+        writer.put(isTorn)
+        for value in [root.start, root.end, azimuth, scale, gauge, size, tension, thickness, perforation, ruffle, age,
+                      vitality, tear, energy, margin, restMargin, nourishment] {
+            writer.put(value)
+        }
+        writer.put(ribs.count)
+        for rib in ribs {
+            for value in [rib.course.lean, rib.course.lift, rib.course.bend.x, rib.course.bend.y, rib.share, rib.bound,
+                          rib.opening, rib.reach] {
+                writer.put(value)
+            }
+            writer.put(rib.isStalled)
+        }
+        writer.put(revision)
+        writer.put(reported)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        id = try reader.int(in: Plausible.ids, "fan")
+        branch = try reader.int(in: Plausible.ids, "branch")
+        guard let place = Place(rawValue: Int(try reader.byte())) else { throw SaveError.corrupt("place of a fan") }
+        self.place = place
+        seed = try reader.uint32()
+        isTorn = try reader.bool()
+        root = try Membrane.ArcRange(reading: &reader)
+        azimuth = try reader.double()
+        scale = try reader.double(in: 1e-6...Plausible.radius, "scale")
+        gauge = try reader.double(in: scale * 0.999...Plausible.radius, "gauge")
+        size = try reader.double(in: gauge...Plausible.radius, "size")
+        (tension, thickness) = (try reader.double(), try reader.double())
+        (perforation, ruffle) = (try reader.double(), try reader.double())
+        (age, vitality) = (try reader.double(), try reader.double(in: 0...1, "vitality"))
+        (tear, energy) = (try reader.double(), try reader.double())
+        // The stretch and the folds are measured by these.
+        margin = try reader.double(in: .leastNormalMagnitude...ByteReader.largest, "margin")
+        restMargin = try reader.double(in: .leastNormalMagnitude...ByteReader.largest, "margin")
+        nourishment = try reader.double()
+        ribs = try (0..<reader.count(ofSize: 65, "ribs")).map { _ in
+            let course = Course(lean: try reader.double(), lift: try reader.double(), bend: try reader.vector2())
+            return Rib(course: course, share: try reader.double(), bound: try reader.double(), opening: try reader.double(),
+                       reach: try reader.double(in: 0...Plausible.extent, "reach"), isStalled: try reader.bool())
+        }
+        try reader.require(ribs.count == Self.ribCount, "number of ribs")
+        revision = try reader.int(in: 0...Plausible.count, "revision")
+        reported = try reader.vector8()
+    }
 }
 
 extension Fan {

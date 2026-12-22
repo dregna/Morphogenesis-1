@@ -44,9 +44,7 @@ public struct EventLog {
                          at position: SIMD3<Double>? = nil, membrane: BioEvent.MembraneChange? = nil,
                          fan: BioEvent.MembraneChange? = nil) {
         counts[kind.rawValue] += 1
-        let digits = String(counts[kind.rawValue])
-        let padding = String(repeating: "0", count: max(0, 6 - digits.count))
-        let event = BioEvent(id: "\(kind)".uppercased() + "-" + padding + digits, kind: kind, time: time,
+        let event = BioEvent(id: Self.id(of: kind, number: counts[kind.rawValue]), kind: kind, time: time,
                              branch: branch.id, position: position ?? branch.base.position,
                              magnitude: magnitude ?? branch.scale, membrane: membrane, fan: fan)
         if ring.count < Self.capacity {
@@ -55,6 +53,60 @@ public struct EventLog {
             ring[oldest] = event
             oldest = (oldest + 1) % Self.capacity
         }
+    }
+
+    private static func id(of kind: BioEvent.Kind, number: Int) -> String {
+        let digits = String(number)
+        return "\(kind)".uppercased() + "-" + String(repeating: "0", count: max(0, 6 - digits.count)) + digits
+    }
+
+    init() {}
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(counts.count)
+        counts.forEach { writer.put($0) }
+        writer.put(ring.count)
+        for event in recent {
+            writer.put(UInt8(event.kind.rawValue))
+            writer.put(event.time)
+            writer.put(event.branch)
+            writer.put(event.position)
+            writer.put(event.magnitude)
+            for sheet in [event.membrane, event.fan] {
+                writer.put(sheet?.id)
+                if let sheet { writer.put(UInt8(sheet.change.rawValue)) }
+            }
+        }
+    }
+
+    /// The names of the events follow from the counts.
+    init(reading reader: inout ByteReader) throws {
+        try reader.require(try reader.int(in: 0...100, "kinds of event") == counts.count, "kinds of event")
+        for kind in counts.indices { counts[kind] = try reader.int(in: 0...Plausible.count, "count of events") }
+        var numbers = counts, events: [(kind: BioEvent.Kind, make: (String) -> BioEvent)] = []
+        for _ in 0..<(try reader.count(ofSize: 51, "events")) {
+            guard let kind = BioEvent.Kind(rawValue: Int(try reader.byte())) else { throw SaveError.corrupt("event") }
+            let time = try reader.double(), branch = try reader.int(in: Plausible.ids, "branch")
+            let position = try reader.vector3(), magnitude = try reader.double()
+            func sheet() throws -> BioEvent.MembraneChange? {
+                guard let id = try reader.optionalInt(in: Plausible.ids, "sheet") else { return nil }
+                guard let change = BioEvent.MembraneChange.Change(rawValue: Int(try reader.byte())) else {
+                    throw SaveError.corrupt("event")
+                }
+                return .init(id: id, change: change)
+            }
+            let membrane = try sheet(), fan = try sheet()
+            events.append((kind, { BioEvent(id: $0, kind: kind, time: time, branch: branch, position: position,
+                                            magnitude: magnitude, membrane: membrane, fan: fan) }))
+        }
+        try reader.require(events.count <= Self.capacity, "number of events")
+        // The latest of each kind has the number of its count.
+        for (kind, make) in events.reversed() {
+            try reader.require(numbers[kind.rawValue] > 0, "count of events")
+            ring.append(make(Self.id(of: kind, number: numbers[kind.rawValue])))
+            numbers[kind.rawValue] -= 1
+        }
+        ring.reverse()
     }
 
     func digest(into digest: inout StateDigest) {

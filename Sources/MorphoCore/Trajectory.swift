@@ -14,7 +14,7 @@ struct Trajectory: Equatable {
     /// Direction of the first bend, as an angle from the normal toward the binormal.
     let firstDirection: Double
 
-    private let scale: Double
+    let scale: Double
     /// Arc length at which the current section starts.
     private var sectionStart = 0.0
     /// Winding direction at the start of the current section.
@@ -75,6 +75,8 @@ struct Trajectory: Equatable {
 
     /// Arc length at which the closing section starts, once there is one.
     var closingStart: Double? { closing?.start }
+    /// Arc length at which the branch ends.
+    var closingEnd: Double? { closing?.end }
     /// Whether that section is an open sweep and not a fiddlehead.
     var endsOpen: Bool { closing?.isOpen ?? false }
 
@@ -231,6 +233,42 @@ struct Trajectory: Equatable {
         digest.add(inheritedCurvature ?? -1)
         // Only where there is one, so that limbs without fans keep the digest they always had.
         if endsOpen { digest.add(1) }
+    }
+
+    func write(to writer: inout ByteWriter) {
+        for value in [sense, firstDirection, scale, sectionStart, sectionDirection, roll, torsion, endRadius, startRadius] {
+            writer.put(value)
+        }
+        writer.put(inheritedCurvature)
+        writer.put(closing != nil)
+        guard let closing else { return }
+        writer.put(closing.isOpen)
+        for value in [closing.start, closing.end, closing.tightRadius, closing.inheritedCurvature, closing.direction,
+                      closing.blend] {
+            writer.put(value)
+        }
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        sense = try reader.double(in: -1...1, "sense")
+        try reader.require(abs(sense) == 1, "sense")
+        firstDirection = try reader.double()
+        scale = try reader.double()
+        sectionStart = try reader.double(in: 0...Plausible.extent, "start of a section")
+        sectionDirection = try reader.double()
+        roll = try reader.double()
+        torsion = try reader.double()
+        // Curvatures are one over these.
+        endRadius = try reader.double(in: 1e-6...1e9, "radius of curvature")
+        startRadius = try reader.double(in: 1e-6...1e9, "radius of curvature")
+        inheritedCurvature = try reader.optionalDouble()
+        if try reader.bool() {
+            let isOpen = try reader.bool(), start = try reader.double(in: 0...Plausible.extent, "start of an end")
+            closing = Closing(isOpen: isOpen, start: start, end: try reader.double(in: start...Plausible.extent, "end"),
+                              tightRadius: try reader.double(in: 1e-9...1e9, "radius of curvature"),
+                              inheritedCurvature: try reader.double(), direction: try reader.double(),
+                              blend: try reader.double())
+        }
     }
 }
 

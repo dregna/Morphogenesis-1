@@ -21,10 +21,10 @@ public final class Organism {
     var tissue = SpatialHash()
     /// In ascending ID order.
     public internal(set) var membranes: [Membrane] = []
-    private var nextMembraneID = 1
+    var nextMembraneID = 1
     /// In ascending ID order.
     public internal(set) var fans: [Fan] = []
-    private var nextFanID = 1
+    var nextFanID = 1
     /// Where membranes and fans are, for steering and for the growth of fans. An entry's
     /// `branch` is the membrane's ID, or the fan's with a minus sign.
     var veil = SpatialHash()
@@ -37,7 +37,7 @@ public final class Organism {
     public internal(set) var events = EventLog()
     private(set) var archive = ArchiveQueue()
     /// Increases with every change. Remember it to ask later what has changed since.
-    public private(set) var revision = 1
+    public internal(set) var revision = 1
     /// The latest retirements by revision.
     private var retirements: [(revision: Int, ids: [BranchID])] = []
 
@@ -63,9 +63,86 @@ public final class Organism {
     }
 
     private func welcome(_ branch: Branch) {
+        assignTurn(to: branch)
+        branch.settle(in: &tissue)
+    }
+
+    private func assignTurn(to branch: Branch) {
         // By identity rather than ID, so that births elsewhere do not shift its turn.
         structureTurns[Int(branch.identity % UInt64(structureTurns.count))].append(branch)
-        branch.settle(in: &tissue)
+    }
+
+    /// All that has to be saved, as it is now. What follows from it is left out; see
+    /// `init(reading:)`.
+    func frozen() -> FrozenOrganism {
+        FrozenOrganism(config: config, counters: [tick, nextID, revision, nextMembraneID, nextFanID],
+                       retirements: retirements, economy: economy, events: events, archive: archive,
+                       membranes: membranes, fans: fans, branches: branches, tissue: tissue)
+    }
+
+    /// Takes up a life where `FrozenOrganism.encode` left it. Throws a `SaveError` if anything
+    /// is wrong with what it reads.
+    init(reading reader: inout ByteReader) throws {
+        config = try SimConfig(reading: &reader)
+        tick = try reader.int(in: 0...Plausible.count, "tick")
+        nextID = try reader.int(in: Plausible.ids, "next branch")
+        revision = try reader.int(in: 0...Plausible.count, "revision")
+        nextMembraneID = try reader.int(in: Plausible.ids, "next membrane")
+        nextFanID = try reader.int(in: Plausible.ids, "next fan")
+        for _ in 0..<(try reader.count(ofSize: 16, "retirements")) {
+            let revision = try reader.int(in: 0...self.revision, "revision")
+            let count = try reader.count(ofSize: 8, "retired branches")
+            retirements.append((revision, try (0..<count).map { _ in try reader.int(in: Plausible.ids, "branch") }))
+        }
+        try reader.require(retirements.count <= Self.retirementMemory, "number of retirements")
+        economy = try Economy(reading: &reader, config: config)
+        events = try EventLog(reading: &reader)
+        archive = try ArchiveQueue(reading: &reader)
+
+        // Branches in order of ID, so that each finds its mother.
+        let lines = try (0..<reader.count(ofSize: 124, "branches")).map { _ in try Centreline(reading: &reader) }
+        try reader.require(!lines.isEmpty, "no branches")
+        branches = []
+        growing = []
+        structureTurns = Array(repeating: [], count: config.structureInterval)
+        let now = Double(tick) * config.timeStep
+        for line in lines {
+            let branch = try Branch(reading: &reader, line: line, find: { self.branch(id: $0) }, config: config, now: now)
+            try reader.require(branch.id > branches.last?.id ?? -1 && branch.id < nextID && branch.revision <= revision,
+                               "order of branches")
+            branches.append(branch)
+            assignTurn(to: branch)
+            // Those that have just stopped are to be visited once more.
+            if branch.velocity > 0 || branch.previousLength != branch.length { growing.append(branch) }
+        }
+        for branch in branches {
+            let radii = try stride(from: 0, to: branch.line.count, by: Branch.tissueStride).map { _ in
+                Double(try reader.float())
+            }
+            try reader.require(radii.allSatisfy { $0 >= 0 && $0 <= Plausible.radius }, "radius")
+            branch.settle(in: &tissue, radii: radii)
+        }
+
+        membranes = try (0..<reader.count(ofSize: 200, "membranes")).map { _ in try Membrane(reading: &reader) }
+        for index in membranes.indices {
+            let membrane = membranes[index]
+            guard let a = branch(id: membrane.branchA), let b = branch(id: membrane.branchB), a !== b,
+                  membrane.id < nextMembraneID, index == 0 || membranes[index - 1].id < membrane.id,
+                  membrane.rangeA.end <= a.length + a.spacing, membrane.rangeB.end <= b.length + b.spacing,
+                  membrane.rangeA.length <= 1.001 * config.membraneLength * membrane.size,
+                  membrane.revision <= revision else { throw SaveError.corrupt("membrane \(membrane.id)") }
+            for branch in [a, b] { branch.membranes.append(membrane.id) }
+            hang(&membranes[index], a, b)
+        }
+        fans = try (0..<reader.count(ofSize: 1000, "fans")).map { _ in try Fan(reading: &reader) }
+        for index in fans.indices {
+            let fan = fans[index]
+            guard let limb = branch(id: fan.branch), fan.id < nextFanID, index == 0 || fans[index - 1].id < fan.id,
+                  fan.root.end <= limb.length + limb.spacing, fan.root.length > 0,
+                  fan.revision <= revision else { throw SaveError.corrupt("fan \(fan.id)") }
+            limb.fans.append(fan.id)
+            hang(&fans[index], on: limb)
+        }
     }
 
     /// Brings a new branch to life and gives it a start from its parent's store.
@@ -227,100 +304,6 @@ public final class Organism {
         for branch in branches { branch.revision = revision }
     }
 
-    // MARK: Membranes
-
-    public func membrane(id: Int) -> Membrane? {
-        membraneIndex(id: id).map { membranes[$0] }
-    }
-
-    private func membraneIndex(id: Int) -> Int? {
-        let index = membranes.partitioningIndex { $0.id >= id }
-        return index < membranes.count && membranes[index].id == id ? index : nil
-    }
-
-    /// The membranes that changed after `revision`, ascending. Those that are gone are not
-    /// among them: they are no longer in `membranes`, and `revision` has risen.
-    ///
-    /// Reported in the step in which they happen: formation, and any change of the ranges.
-    /// Reported once they have moved by more than 0.05 since the last report: `tension`,
-    /// `perforation`, `ruffle`, `vitality` and `tear`. Lengths once they have moved by
-    /// more than 3 % of what was reported: `size`, and `thickness`, by no less than 0.001 ×
-    /// `size`. `age` and `energy` change all the time and are never reported.
-    public func changedMembranes(since revision: Int) -> [Int] {
-        membranes.lazy.filter { $0.revision > revision }.map(\.id)
-    }
-
-    func addMembrane(_ site: MembraneSite, seed: UInt32) -> Int {
-        var membrane = Membrane(id: nextMembraneID, site: site, seed: seed)
-        nextMembraneID += 1
-        revision += 1
-        membrane.revision = revision
-        membranes.append(membrane)
-        site.a.membranes.append(membrane.id)
-        site.b.membranes.append(membrane.id)
-        return membrane.id
-    }
-
-    func markMembranesChanged(_ indices: [Int]) {
-        revision += 1
-        for index in indices { membranes[index].revision = revision }
-    }
-
-    /// `ids` must be of present membranes.
-    func removeMembranes(_ ids: [Int]) {
-        for id in ids {
-            let membrane = membranes.remove(at: membraneIndex(id: id)!)
-            membrane.handles.forEach { veil.remove($0) }
-            for end in [membrane.branchA, membrane.branchB] { branch(id: end)?.membranes.removeAll { $0 == id } }
-        }
-        revision += 1
-    }
-
-    // MARK: Fans
-
-    public func fan(id: Int) -> Fan? {
-        fanIndex(id: id).map { fans[$0] }
-    }
-
-    private func fanIndex(id: Int) -> Int? {
-        let index = fans.partitioningIndex { $0.id >= id }
-        return index < fans.count && fans[index].id == id ? index : nil
-    }
-
-    /// The fans that changed after `revision`, ascending. Those that are gone are not among
-    /// them: they are no longer in `fans`, and `revision` has risen.
-    ///
-    /// Reported in the step in which they happen: formation, and any growth of a rib. The
-    /// attributes that fans share with membranes are reported as `changedMembranes` says.
-    public func changedFans(since revision: Int) -> [Int] {
-        fans.lazy.filter { $0.revision > revision }.map(\.id)
-    }
-
-    func addFan(_ site: FanSite, ribs: [Fan.Rib], seed: UInt32) -> Int {
-        var fan = Fan(id: nextFanID, site: site, ribs: ribs, seed: seed)
-        nextFanID += 1
-        revision += 1
-        fan.revision = revision
-        fans.append(fan)
-        site.branch.fans.append(fan.id)
-        return fan.id
-    }
-
-    func markFansChanged(_ indices: [Int]) {
-        revision += 1
-        for index in indices { fans[index].revision = revision }
-    }
-
-    /// `ids` must be of present fans.
-    func removeFans(_ ids: [Int]) {
-        for id in ids {
-            let fan = fans.remove(at: fanIndex(id: id)!)
-            fan.handles.forEach { veil.remove($0) }
-            branch(id: fan.branch)?.fans.removeAll { $0 == id }
-        }
-        revision += 1
-    }
-
     /// Every mutation on the way from the founder to this branch, oldest first.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
@@ -330,57 +313,6 @@ public final class Organism {
             next = current.parent.flatMap { branch(id: $0) }
         }
         return history.reversed()
-    }
-
-    /// The branch surface nearest to `point`, if any is within `limit`. The distance is
-    /// negative inside the tissue. Equal distances go to the lower ID. Membranes and
-    /// fans do not count.
-    public func nearestSurface(to point: SIMD3<Double>, within limit: Double)
-        -> (distance: Double, branch: BranchID)? {
-        // Search outward, so that the cost depends on how near the surface is.
-        var reach = min(limit, 0.25)
-        while true {
-            if let found = nearestSurface(to: point, searching: reach), found.distance <= reach { return found }
-            if reach >= limit { return nil }
-            reach = min(limit, reach * 2)
-        }
-    }
-
-    /// Finds the nearest surface provided that it is at most `reach` away.
-    private func nearestSurface(to point: SIMD3<Double>, searching reach: Double)
-        -> (distance: Double, branch: BranchID)? {
-        // A ball stands for the tissue up to the next one, which is no thicker. Its radius
-        // may lag behind by the growth since the branch's last turn, in which tissue widens
-        // by less than the length grown.
-        let fastest = config.growthVelocity * Trait.growthVelocity.range.upperBound
-        let lag = fastest * config.timeStep * Double(config.structureInterval)
-        // The founder's horn is the exception: it widens by less than half the distance.
-        let gap = config.latticeSpacing * Double(Branch.tissueStride) * 1.5
-        // Decaying tissue may already be a little thinner than its balls.
-        let slack = 0.05
-        var near: [SpatialHash.Entry] = []
-        tissue.collect(around: point, reach: reach + gap + lag, into: &near)
-        // No ball is nearer than the surface, which rules out most of what was found.
-        func clearance(_ entry: SpatialHash.Entry) -> Double {
-            simd_distance(entry.position, point) - Double(entry.radius)
-        }
-        let atMost = (near.lazy.filter { $0.radius > 0 }.map(clearance).min() ?? 0) + slack
-        var candidates: [(bound: Double, branch: Branch, node: Int)] = []
-        for entry in near where clearance(entry) - gap - lag <= atMost && entry.radius > 0 {
-            let branch = self.branch(id: entry.branch)!
-            let bound = clearance(entry) - (gap + lag) * branch.scale
-            if bound <= atMost { candidates.append((bound, branch, entry.node)) }
-        }
-        candidates.sort { ($0.bound, $0.branch.id, $0.node) < ($1.bound, $1.branch.id, $1.node) }
-
-        var best: (distance: Double, branch: BranchID)?
-        for candidate in candidates {
-            if let best, candidate.bound > best.distance { break }
-            guard let distance = candidate.branch.surfaceDistance(
-                to: point, fromNode: candidate.node, limit: best?.distance ?? reach) else { continue }
-            if best == nil || (distance, candidate.branch.id) < best! { best = (distance, candidate.branch.id) }
-        }
-        return best
     }
 
     /// A hash of all state that bears on the future or records the past, by exact bit

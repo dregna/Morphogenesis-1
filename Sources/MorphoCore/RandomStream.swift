@@ -59,6 +59,16 @@ public struct RandomStream: Codable, Equatable {
         for word in [s0, s1, s2, s3] { digest.add(word) }
     }
 
+    func write(to writer: inout ByteWriter) {
+        for word in [s0, s1, s2, s3] { writer.put(word) }
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        (s0, s1, s2, s3) = (try reader.uint64(), try reader.uint64(), try reader.uint64(), try reader.uint64())
+        // The one state that a generator never comes to, nor leaves.
+        try reader.require(s0 | s1 | s2 | s3 != 0, "random stream")
+    }
+
     static func splitmix64(_ x: inout UInt64) -> UInt64 {
         x &+= 0x9E37_79B9_7F4A_7C15
         var z = x

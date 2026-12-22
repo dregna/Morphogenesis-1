@@ -73,6 +73,28 @@ public struct Mutation: Codable, Equatable {
         digest.add(from)
         digest.add(to)
     }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(UInt8(trait.rawValue))
+        writer.put(from)
+        writer.put(to)
+    }
+}
+
+extension Mutation {
+    init(reading reader: inout ByteReader) throws {
+        guard let trait = Trait(rawValue: Int(try reader.byte())) else { throw SaveError.corrupt("trait") }
+        self.init(trait: trait, from: try reader.double(), to: try reader.double())
+    }
+
+    static func write(_ mutations: [Mutation], to writer: inout ByteWriter) {
+        writer.put(mutations.count)
+        for mutation in mutations { mutation.write(to: &writer) }
+    }
+
+    static func list(reading reader: inout ByteReader) throws -> [Mutation] {
+        try (0..<reader.count(ofSize: 17, "mutations")).map { _ in try Mutation(reading: &reader) }
+    }
 }
 
 public struct Genome: Codable, Equatable {
@@ -127,6 +149,16 @@ public struct Genome: Codable, Equatable {
 
     func digest(into digest: inout StateDigest) {
         values.forEach { digest.add($0) }
+    }
+
+    func write(to writer: inout ByteWriter) {
+        values.forEach { writer.put($0) }
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        self.init()
+        // As it was written, even if the ranges have changed since.
+        for trait in Trait.allCases { values[trait.rawValue] = try reader.double(in: 0.01...100, "\(trait)") }
     }
 }
 

@@ -56,7 +56,11 @@ struct Centreline: Equatable {
     }
 
     func station(_ node: Int) -> Station {
-        if node == count - 1 { return last }
+        node == count - 1 ? last : followed(to: node)
+    }
+
+    /// The station at a node, from the last one stored before it.
+    private func followed(to node: Int) -> Station {
         var station = stations[node / Self.stride]
         for cell in (node / Self.stride * Self.stride)..<node {
             station = following(station, cell: cell, for: spacing)
@@ -100,6 +104,42 @@ struct Centreline: Equatable {
             digest.add(station.frame.normal)
             digest.add(station.frame.binormal)
         }
+    }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(spacing)
+        writer.put(count)
+        for station in stations {
+            writer.put(station.position)
+            station.frame.write(to: &writer)
+        }
+        stationBirths.forEach { writer.put($0) }
+        // Each by itself, as like next to like takes less room when compressed.
+        delays.forEach { writer.put($0) }
+        bends.forEach { writer.put($0.x) }
+        bends.forEach { writer.put($0.y) }
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        spacing = try reader.double(in: 1e-6...1e3, "lattice spacing")
+        count = try reader.count(ofSize: 12, "nodes")
+        try reader.require(count >= 1, "a branch without nodes")
+        let marks = 0..<(count - 1) / Self.stride + 1
+        stations = try marks.map { _ in
+            let position = try reader.vector3()
+            try reader.require(simd_reduce_max(simd_abs(position)) <= Plausible.extent, "position")
+            return Station(position: position, frame: try Frame(reading: &reader))
+        }
+        stationBirths = try marks.map { _ in try reader.double() }
+        delays = try (0..<count).map { _ in try reader.float() }
+        bends = try (0..<count).map { _ in SIMD2(try reader.float(), 0) }
+        for cell in bends.indices { bends[cell].y = try reader.float() }
+        // What one cell turns stays far below a radian in life.
+        let sharpest = Float(100 / spacing)
+        try reader.require(bends.allSatisfy { simd_reduce_max(simd_abs($0)) <= sharpest }, "bend")
+        // By the same operations as when it grew.
+        last = stations[0]
+        last = followed(to: count - 1)
     }
 }
 

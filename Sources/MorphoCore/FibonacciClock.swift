@@ -41,4 +41,21 @@ public struct FibonacciClock: Codable, Equatable {
         }
         return result
     }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(unit)
+        writer.put(firstIndex)
+        writer.put(eventCount)
+    }
+
+    /// The thresholds follow from the count.
+    init(reading reader: inout ByteReader) throws {
+        // With a unit of zero, or thresholds that rounding keeps from rising, `crossings`
+        // would never end.
+        unit = try reader.double(in: 1e-6...1e6, "threshold unit")
+        firstIndex = try reader.int(in: 1...SimConfig.lastThresholdIndex, "first threshold")
+        eventCount = try reader.int(in: 0...SimConfig.lastThresholdIndex, "milestones")
+        previousThreshold = eventCount == 0 ? 0 : unit * Fibonacci.value(firstIndex + eventCount - 1)
+        nextThreshold = unit * Fibonacci.value(firstIndex + eventCount)
+    }
 }

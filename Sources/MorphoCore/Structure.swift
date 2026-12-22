@@ -140,6 +140,32 @@ struct Taper: Equatable {
             digest.add(support.area)
         }
     }
+
+    /// The rest follows from the genome and the length of the branch.
+    func write(to writer: inout ByteWriter) {
+        writer.put(consolidation)
+        writer.put(supports.count)
+        for support in supports {
+            writer.put(support.child)
+            writer.put(support.attachS)
+            writer.put(support.area)
+            writer.put(support.fade)
+        }
+    }
+
+    init(reading reader: inout ByteReader, scale: Double, length: Double, config: SimConfig) throws {
+        self.init(scale: scale, config: config)
+        self.length = length
+        consolidation = try reader.double(in: 0...100, "consolidation")
+        for _ in 0..<(try reader.count(ofSize: 25, "supports")) {
+            let child = try reader.optionalInt(in: 0...Plausible.count, "ordinal")
+            supports.append(Support(child: child, attachS: try reader.double(in: 0...Plausible.extent, "attachment"),
+                                    area: try reader.double(in: 0...ByteReader.largest, "load"),
+                                    fade: try reader.double(in: 0...ByteReader.largest, "load")))
+        }
+        // New ones are put in by binary search.
+        try reader.require(zip(supports, supports.dropFirst()).allSatisfy { $0.attachS <= $1.attachS }, "order of supports")
+    }
 }
 
 /// The radius that is really there: the structural radius, less what the founder's horn

@@ -30,6 +30,20 @@ public struct Scar: Codable, Equatable {
     public let direction: SIMD3<Double>
     public let radius: Double
     public let time: Double
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(s)
+        writer.put(direction)
+        writer.put(radius)
+        writer.put(time)
+    }
+}
+
+extension Scar {
+    init(reading reader: inout ByteReader) throws {
+        self.init(s: try reader.double(), direction: try reader.vector3(), radius: try reader.double(),
+                  time: try reader.double())
+    }
 }
 
 extension Branch {

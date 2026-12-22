@@ -42,6 +42,21 @@ struct SheetAccounts: Codable, Equatable {
         digest.add(formed)
         digest.add(lost)
     }
+
+    init() {}
+
+    func write(to writer: inout ByteWriter) {
+        for value in [paid, burned, returned, shed] { writer.put(value) }
+        writer.put(formed)
+        writer.put(lost)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        (paid, burned) = (try reader.double(), try reader.double())
+        (returned, shed) = (try reader.double(), try reader.double())
+        formed = try reader.int(in: 0...Plausible.count, "sheets formed")
+        lost = try reader.int(in: 0...Plausible.count, "sheets lost")
+    }
 }
 
 /// The limbs that bear a sheet, and the accounts in which they pay for it.

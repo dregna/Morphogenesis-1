@@ -38,6 +38,39 @@ public struct ArchivedBranch: Codable, Equatable {
         tip = branch.sample(at: branch.length).position
         mutations = branch.mutations
     }
+
+    func write(to writer: inout ByteWriter) {
+        writer.put(id)
+        writer.put(parent)
+        for value in [childOrdinal, generation, lineage, milestones] { writer.put(value) }
+        for value in [bornAt, diedAt, retiredAt, scale, length, radius, attachS] { writer.put(value) }
+        writer.put(base)
+        writer.put(tip)
+        Mutation.write(mutations, to: &writer)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        id = try reader.int(in: Plausible.ids, "branch")
+        parent = try reader.optionalInt(in: Plausible.ids, "branch")
+        childOrdinal = try reader.int(in: 0...Plausible.count, "ordinal")
+        generation = try reader.int(in: 0...Plausible.count, "generation")
+        lineage = try reader.int(in: Plausible.ids, "branch")
+        milestones = try reader.int(in: 0...Plausible.count, "milestones")
+        (bornAt, diedAt, retiredAt) = (try reader.double(), try reader.double(), try reader.double())
+        (scale, length) = (try reader.double(), try reader.double())
+        (radius, attachS) = (try reader.double(), try reader.double())
+        (base, tip) = (try reader.vector3(), try reader.vector3())
+        mutations = try Mutation.list(reading: &reader)
+    }
+
+    static func write(_ records: [ArchivedBranch], to writer: inout ByteWriter) {
+        writer.put(records.count)
+        for record in records { record.write(to: &writer) }
+    }
+
+    static func list(reading reader: inout ByteReader) throws -> [ArchivedBranch] {
+        try (0..<reader.count(ofSize: 153, "records")).map { _ in try ArchivedBranch(reading: &reader) }
+    }
 }
 
 /// Records waiting to be written elsewhere. If nobody drains it, the oldest are dropped
@@ -45,7 +78,7 @@ public struct ArchivedBranch: Codable, Equatable {
 ///
 /// Nothing in life depends on it: a branch retires only after all its children have, so
 /// every ancestor of a retained branch is itself retained.
-struct ArchiveQueue {
+struct ArchiveQueue: Equatable {
     static let capacity = 4096
     private var records: [ArchivedBranch] = []
     private(set) var total = 0
@@ -65,5 +98,19 @@ struct ArchiveQueue {
     mutating func drain() -> [ArchivedBranch] {
         defer { records = [] }
         return records
+    }
+
+    init() {}
+
+    func write(to writer: inout ByteWriter) {
+        ArchivedBranch.write(records, to: &writer)
+        writer.put(total)
+        writer.put(dropped)
+    }
+
+    init(reading reader: inout ByteReader) throws {
+        records = try ArchivedBranch.list(reading: &reader)
+        total = try reader.int(in: records.count...Plausible.count, "records in all")
+        dropped = try reader.int(in: 0...total - records.count, "records dropped")
     }
 }

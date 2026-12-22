@@ -142,6 +142,10 @@ extension SimConfig {
         config.taperExponent *= genome[.taperingCoefficient]
         config.formVariation /= genome[.symmetryTendency]
         config.sensingRange *= genome[.spatialSensitivity]
+        config.collectionRate *= genome[.energyCollection]
+        config.maintenanceCost *= genome[.maintenanceCost]
+        config.regenerationRate *= genome[.regenerationTendency]
+        config.lifespan *= genome[.longevity]
         return config
     }
 }

@@ -1,0 +1,228 @@
+import Foundation
+import simd
+
+/// Developmental state (SPEC §18).
+public enum LifeState: UInt8, Codable, CaseIterable {
+    /// Has not yet reached its first milestone.
+    case embryonic
+    case growing
+    /// Growing into open space.
+    case exploratory
+    /// At rest, sound, and supporting living children.
+    case mature
+    /// Mature, old enough to have consolidated, and stout.
+    case structural
+    /// At rest after its closing spiral.
+    case dormant
+    /// Failing from age or want.
+    case senescent
+    case dead
+    /// Thinning and withdrawing toward its base.
+    case decaying
+    /// A centre of regeneration that has not yet reached its first milestone.
+    case regenerating
+}
+
+/// Where a limb was lost.
+public struct Scar: Codable, Equatable {
+    public let s: Double
+    /// Unit vector in which the limb had left.
+    public let direction: SIMD3<Double>
+    public let radius: Double
+    public let time: Double
+}
+
+extension Branch {
+    static let scarLimit = 12
+
+    /// Closing or closed vigour thresholds.
+    fileprivate static let closingVigor = 0.3
+    /// Below this outlook a tip gives up growing while it still has reserves. Tips differ,
+    /// so that a shortage never stops all of them at once, and main limbs, which the
+    /// whole body feeds, are not easily put off.
+    fileprivate var patience: Double {
+        (0.3 + 0.3 * Double(identity >> 40) / Double(1 << 24)) * (1 - scale)
+    }
+    fileprivate static let failingVigor = 0.25
+    fileprivate static let fatalVigor = 0.05
+    /// Velocity changes in this many steps, so that branches in full vigour keep exactly
+    /// their full velocity.
+    fileprivate static let gears = 8.0
+
+    fileprivate func bearScar(of child: Branch) {
+        if scars.count == Self.scarLimit { scars.removeFirst() }
+        scars.append(Scar(s: child.attachS, direction: child.base.frame.tangent, radius: child.radius,
+                          time: child.diedAt ?? 0))
+        children.removeAll { $0 == child.id }
+        taper.vacateSupport(of: child.childOrdinal)
+    }
+}
+
+extension Organism {
+    /// Growth, rest, age, death and decay follow from each branch's vigour.
+    func develop(for duration: Double) {
+        let onYolk = economy.yolk > 0
+        var living = 0, tips = 0, fused = 0
+        for branch in branches where branch.isLiving {
+            adjustAttributes(of: branch, for: duration, onYolk: onYolk)
+            living += 1
+            if branch.isGrowing { tips += 1 }
+            if branch.fusedTo != nil { fused += 1 }
+        }
+        economy.pressure = (Double(living) / Double(config.maxLiving), Double(tips) / Double(config.maxActiveTips),
+                            Double(branches.count) / Double(config.maxRetained))
+        if !onYolk {
+            for branch in branches where branch.isLiving {
+                if branch.mother?.isCollapsing == true { branch.isCollapsing = true }
+                // A falling limb tears loose from what its twigs had joined. Otherwise they
+                // would live on by that, and the limb could never finish dying.
+                if branch.isCollapsing { branch.fusedTo = nil }
+                if branch.isAtRest {
+                    lookAround(branch)
+                    rest(branch)
+                } else {
+                    if fuse(branch, fused: fused, living: living) { fused += 1; continue }
+                    pace(branch)
+                }
+            }
+            decay(for: duration)
+            regenerate(for: duration)
+        }
+        report()
+    }
+
+    private func adjustAttributes(of branch: Branch, for duration: Double, onYolk: Bool) {
+        func approach(_ value: inout Double, _ target: Double, over time: Double) {
+            value += (target - value) * (1 - exp(-duration / time))
+        }
+        approach(&branch.vigor, min(1, branch.energy / (Branch.comfort * branch.capacity(config))), over: 20)
+        let size = branch.scale * duration * config.growthCost
+        let throughput = branch.ledger.throughput / size
+        approach(&branch.glow, min(1, (branch.ledger.work + 0.3 * branch.ledger.throughput) / size), over: 10)
+        // Phases start apart and advance at each branch's own pace.
+        branch.pulsePhase = (branch.pulsePhase + branch.pulseVelocity * duration)
+            .truncatingRemainder(dividingBy: 2 * .pi)
+        let temperament = 0.7 + 0.6 * Double(branch.identity & 0xFFFF) / 0xFFFF
+        approach(&branch.pulseVelocity, temperament * (0.2 + 1.8 * throughput / (1 + throughput)), over: 30)
+        if !onYolk { approach(&branch.energyFlow, 0.85 + 0.3 * throughput / (0.7 + throughput), over: 60) }
+        let age = (time - branch.bornAt) / branch.metabolism.lifespan
+        branch.porosity = 0.85 * (1 - exp(-0.7 * age - branch.damage))
+    }
+
+    /// A growing branch keeps the pace its vigour allows, or closes.
+    private func pace(_ branch: Branch) {
+        if branch.closingLength == nil,
+           branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.senescence(at: time) > 1 {
+            branch.close(config: config)
+        }
+        let present = (branch.velocity / branch.fullVelocity * Branch.gears).rounded()
+        let wanted = branch.closingLength != nil ? 4
+            : min(max((min((branch.vigor - 0.2) / 0.4, branch.outlook / 0.6 + branch.scale) * Branch.gears).rounded(), 1),
+                  Branch.gears)
+        setVelocity(branch.fullVelocity * (present + min(max(wanted - present, -1), 1)) / Branch.gears, of: branch)
+        if branch.milestoneCount > 0 { branch.state = branch.isCrowded ? .growing : .exploratory }
+    }
+
+    /// A closing branch has reached the end of its spiral.
+    func settle(_ branch: Branch) {
+        setVelocity(0, of: branch)
+        branch.isAtRest = true
+        branch.state = .dormant
+        events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
+    }
+
+    /// Resting tips find out now and then whether other limbs have grown over them.
+    private func lookAround(_ branch: Branch) {
+        guard (branch.id + economy.turns) % 16 == 0 else { return }
+        let tip = branch.sample(at: branch.length)
+        var entries: [SpatialHash.Entry] = []
+        tissue.collect(around: tip.position, reach: tip.radius, opaque: true, into: &entries)
+        branch.examine(entries, tip: tip)
+    }
+
+    private func rest(_ branch: Branch) {
+        let age = branch.senescence(at: time)
+        let bearing = branch.ledger.livingChildren > 0
+        if branch.vigor < Branch.failingVigor || age > 1 {
+            branch.state = .senescent
+        } else if bearing && branch.vigor > 0.4 {
+            let consolidated = time - branch.bornAt > config.ageOfConsolidation / config.growthVelocity
+            branch.state = consolidated && branch.radius > 8 * branch.taper.tipRadius ? .structural : .mature
+        } else if branch.state == .senescent {
+            branch.state = .dormant
+        }
+
+        // The founder never dies, so that there is always something to grow from.
+        guard branch.parent != nil else { return }
+        if bearing {
+            if age > 1, branch.vigor < Branch.failingVigor, !branch.isCollapsing {
+                // Its base gives way, and all that it carries fails from the tips inward.
+                branch.isCollapsing = true
+                if branch.scale > 0.3 { events.record(.collapse, time: time, branch: branch) }
+            }
+        } else if branch.vigor < Branch.fatalVigor {
+            die(branch)
+        }
+    }
+
+    private func die(_ branch: Branch) {
+        branch.diedAt = time
+        branch.state = .dead
+        branch.isCollapsing = false
+        branch.fusedTo = nil
+        // What it had left returns to its surroundings.
+        economy.environment.take(-branch.energy - branch.scale, at: branch.sample(at: branch.length).position)
+        branch.energy = 0
+        branch.vigor = 0
+        branch.glow = 0
+        branch.pulseVelocity = 0
+        branch.energyFlow = 1
+        economy.deaths += 1
+        events.record(.death, time: time, branch: branch)
+        if let mother = branch.mother {
+            let share = branch.radius / max(mother.taper.radius(at: branch.attachS), branch.radius)
+            mother.damage = min(1, mother.damage + 0.5 * share * share)
+        }
+    }
+
+    /// Dead tissue stands for a while and then withdraws, children before parents.
+    private func decay(for duration: Double) {
+        let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
+        var retired: [Branch] = []
+        for branch in branches.reversed() {
+            guard let diedAt = branch.diedAt else { continue }
+            if time - diedAt > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry {
+                branch.state = .decaying
+                let progress = duration / (config.decayTime * branch.scale) * hurry
+                branch.decay = max(branch.decay, min(branch.decay + progress, branch.ledger.decayLimit))
+                branch.porosity = max(branch.porosity, branch.decay)
+                branch.refresh(&tissue)
+            }
+            if branch.decay >= 1, branch.children.isEmpty {
+                retired.append(branch)
+            } else if let mother = branch.mother {
+                // The mother's tissue at the attachment outlasts the child's base.
+                let toTip = mother.length > 0 ? branch.attachS / mother.length : 0
+                mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(0, branch.decay - toTip / 3))
+            }
+            branch.ledger.decayLimit = 1
+        }
+        guard !retired.isEmpty else { return }
+        for branch in retired { branch.mother?.bearScar(of: branch) }
+        retire(retired)
+    }
+
+    /// Tells observers of the changes that they could notice.
+    private func report() {
+        var changed: [Branch] = []
+        for branch in branches {
+            let now = SIMD8<Float>(Float(branch.glow), Float(branch.vigor), Float(branch.damage),
+                                   Float(branch.porosity), Float(5 * branch.decay), Float(branch.pulseVelocity / 2),
+                                   Float(branch.state.rawValue), 0)
+            guard simd_reduce_max(simd_abs(now - branch.reported)) > 0.05 else { continue }
+            branch.reported = now
+            changed.append(branch)
+        }
+        if !changed.isEmpty { markChanged(changed) }
+    }
+}

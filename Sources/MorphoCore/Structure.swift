@@ -16,6 +16,8 @@ import simd
 struct Taper: Equatable {
     /// What a child asks its parent to carry.
     struct Support: Equatable {
+        /// The child's ordinal. Nil once the child is gone; the tissue that carried it stays.
+        var child: Int?
         let attachS: Double
         /// In units of radius^n.
         var area = 0.0
@@ -25,6 +27,7 @@ struct Taper: Equatable {
 
     private let scale: Double
     let tipRadius: Double
+    var isThickening: Bool { thickening > 0 }
     private let thickening: Double
     private let taperExponent: Double
     private let pipeExponent: Double
@@ -41,6 +44,9 @@ struct Taper: Equatable {
     private static let fadeRatio = 3.0
     /// Relative change of radius that is worth reporting.
     static let meaningfulChange = 0.01
+    /// Largest relative rise of `consolidation` in one adaptation, so that a surge of
+    /// energy thickens a limb gradually.
+    private static let largestRise = 0.02
 
     /// `config` is the branch's own, as its genome expresses it.
     init(scale: Double, config: SimConfig) {
@@ -86,13 +92,26 @@ struct Taper: Equatable {
         return total
     }
 
-    mutating func addSupport(attachS: Double) {
-        supports.append(Support(attachS: attachS))
+    /// Prepares to carry a child. One that emerges from a scar uses the tissue there.
+    mutating func addSupport(for child: Int, attachS: Double) {
+        let index = supports.partitioningIndex { $0.attachS >= attachS }
+        if index < supports.count, supports[index].attachS == attachS, supports[index].child == nil {
+            supports[index].child = child
+        } else {
+            supports.insert(Support(child: child, attachS: attachS), at: index)
+        }
+    }
+
+    mutating func vacateSupport(of child: Int) {
+        if let index = supports.firstIndex(where: { $0.child == child }) { supports[index].child = nil }
     }
 
     /// Takes on new loads and age, which count only where they exceed the present ones.
     /// Changes too small to matter are left to accumulate. Returns whether it changed.
-    mutating func strengthen(areas: [Double], consolidation newConsolidation: Double) -> Bool {
+    /// `area` gives what the child with a given ordinal asks for.
+    mutating func strengthen(consolidation wanted: Double, area: (Int) -> Double) -> Bool {
+        let areas = supports.map { support in support.child.map(area) ?? 0 }
+        let newConsolidation = min(wanted, consolidation * (1 + Self.largestRise))
         var changes = newConsolidation > consolidation * (1 + Self.meaningfulChange)
         // From the tip inward, compare the added area with all that is there already.
         var present = 0.0, added = 0.0
@@ -116,30 +135,71 @@ struct Taper: Equatable {
             digest.add(value)
         }
         for support in supports {
+            digest.add(support.child ?? -1)
             digest.add(support.attachS)
             digest.add(support.area)
         }
     }
 }
 
+/// The radius that is really there: the structural radius, less what the founder's horn
+/// and decay take away.
+struct Surface: Equatable {
+    let taper: Taper
+    /// The founder has no limb behind it. Its free end narrows to a fine horn.
+    let hasHorn: Bool
+    let decay: Double
+
+    /// Widening of the horn per unit length.
+    private static let hornSlope = 0.3
+
+    func radius(at s: Double) -> Double {
+        var radius = taper.radius(at: s)
+        if hasHorn {
+            // A smooth minimum of limb and cone. Neither ever shrinks in life, so this
+            // does not either.
+            let cone = taper.tipRadius + Self.hornSlope * s
+            let ratio = min(radius, cone) / max(radius, cone)
+            radius = min(radius, cone) / pow(1 + ratio * ratio * ratio * ratio, 0.25)
+        }
+        if decay > 0 { radius *= 1 - Self.localDecay(decay, at: s, length: taper.length) }
+        return radius
+    }
+
+    /// Decay withdraws the limb from its tip toward its base. It reaches the base when
+    /// `decay` passes ⅓ and is complete everywhere at 1.
+    static func localDecay(_ decay: Double, at s: Double, length: Double) -> Double {
+        let toBase = length > 0 ? 1 - s / length : 1
+        let x = min(max(1.5 * decay - 0.5 * toBase, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+}
+
 extension Branch {
+    var surface: Surface {
+        Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay)
+    }
+
+    /// Radius of the tissue at arc length `s`.
+    func surfaceRadius(at s: Double) -> Double { surface.radius(at: s) }
+
     /// Adapts the structure to age, energy flow and what the children have become.
     /// Returns whether radii changed.
     func strengthen(children: [Branch], time: Double, config: SimConfig) -> Bool {
         let radius = self.radius
         // Its own volume, taken as a cone's, and everything it carries.
-        mass = .pi / 3 * radius * radius * length + children.reduce(0) { $0 + $1.mass }
+        mass = .pi / 3 * radius * radius * length + children.reduce(0) { $0 + $1.mass * (1 - $1.decay) }
 
         let age = (time - bornAt) * config.growthVelocity
         let consolidation = (1 + config.ageThickening * age / (age + config.ageOfConsolidation)) * energyFlow
         // A child needs its own cross-section, apart from that of a bare tip, so that a
         // newborn asks for nothing at first. And it needs a limb fit to bear its weight:
         // the radius that carries a load grows as the cube root of the load.
-        let areas = children.map { child in
-            pow(child.radius, config.pipeExponent) - pow(child.taper.tipRadius, config.pipeExponent)
+        return taper.strengthen(consolidation: consolidation) { ordinal in
+            guard let child = children.first(where: { $0.childOrdinal == ordinal }), child.isLiving else { return 0 }
+            return pow(child.radius, config.pipeExponent) - pow(child.taper.tipRadius, config.pipeExponent)
                 + pow(config.loadThickening * cbrt(child.mass), config.pipeExponent)
         }
-        return taper.strengthen(areas: areas, consolidation: consolidation)
     }
 }
 
@@ -148,7 +208,7 @@ extension Branch {
     /// the next ball, or the tip; nil if that is certainly more than `limit`.
     func surfaceDistance(to point: SIMD3<Double>, fromNode first: Int, limit: Double) -> Double? {
         func distance(_ position: SIMD3<Double>, _ s: Double) -> Double {
-            simd_distance(position, point) - taper.radius(at: s)
+            simd_distance(position, point) - surfaceRadius(at: s)
         }
         let end = min(Double(first + Self.tissueStride) * spacing, length)
         var station = line.station(first)
@@ -159,8 +219,8 @@ extension Branch {
             if here < nearest.distance { nearest = (here, node) }
         }
         // Nothing on the stretch is further than one cell from a node before it, whose
-        // tissue is at least as thick.
-        guard nearest.distance - spacing <= limit else { return nil }
+        // tissue is at least as thick, or in the founder's horn at most half a cell thinner.
+        guard nearest.distance - 1.5 * spacing <= limit else { return nil }
 
         // The limb is nearly straight over two cells, so there is one minimum.
         var low = max(Double(nearest.node - 1), Double(first)) * spacing

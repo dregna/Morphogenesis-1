@@ -54,7 +54,7 @@ public struct SimConfig: Codable, Equatable {
     // Structure, see `Taper`.
     /// Widening behind the tip, in tip radii per unit length at scale 1. Zero switches
     /// all thickening off.
-    public var thickening: Double = 0.5
+    public var thickening: Double = 0.45
     /// Radius behind the tip grows as this power of the distance from it.
     public var taperExponent: Double = 0.9
     /// Exponent n of the pipe model: 2 conserves cross-section, 3 lets it taper.
@@ -82,6 +82,56 @@ public struct SimConfig: Codable, Equatable {
     /// How far a tip senses the tissue around it, at scale 1.
     public var sensingRange: Double = 2
     public var energyLimited: Bool = true
+
+    // Living economy, active while `energyLimited`.
+    /// The economy settles accounts once in this many steps.
+    public var economyInterval: Int = 16
+    /// Energy laid down in the seed. While it lasts it meets every need, so the young
+    /// organism grows by the law alone; after that it lives on what it collects.
+    public var yolk: Double = 4200
+    /// Energy a branch can store, at scale 1. All energies are proportional to scale.
+    public var energyCapacity: Double = 2
+    /// Energy per second a growing tip collects in the richest surroundings, at scale 1.
+    public var collectionRate: Double = 0.1
+    /// Energy per second that growth at the standard velocity takes, at scale 1.
+    public var growthCost: Double = 0.03
+    /// Energy per second a young branch needs to live, at scale 1.
+    public var maintenanceCost: Double = 0.01
+    /// Distance from the origin, along the branches, at which maintenance has doubled.
+    /// This is what bounds the organism's extent.
+    public var supportDistance: Double = 100
+    /// Distance over which transported energy falls to 1/e.
+    public var transportDistance: Double = 80
+    /// Energy per second that the whole environment can yield; collectors share it.
+    public var environmentSupply: Double = 9
+    /// Energy that empties one cell of the environment.
+    public var environmentCapacity: Double = 100
+    /// Demand, in energy per second, at which collectors in one cell get half of what they
+    /// would get alone.
+    public var environmentYield: Double = 0.3
+    /// Time in seconds in which an emptied cell recovers to 1/e of its deficit.
+    public var environmentRecovery: Double = 240
+    /// Age in seconds at which a branch of scale 1 turns senescent. Finer ones age faster.
+    public var lifespan: Double = 2400
+    /// Seconds for which dead tissue of scale 1 stands before it decays, and the time
+    /// that its decay takes.
+    public var persistenceAfterDeath: Double = 150
+    public var decayTime: Double = 700
+    /// Rate per second at which vigorous resting tissue of scale 1 opens growth centres.
+    public var regenerationRate: Double = 0.012
+    /// Largest share of living branches that may be fused to another.
+    public var fusionShare: Double = 0.01
+    // Budgets. They act through the price of energy, never as cut-offs.
+    /// Living branches.
+    public var maxLiving: Int = 6000
+    /// Growing tips.
+    public var maxActiveTips: Int = 1500
+    /// Branches physically present, dead ones included.
+    public var maxRetained: Int = 12000
+    /// Radius that a limb of scale 1 reaches at maturity. Its bends stay wide enough for it.
+    public var matureRadius: Double = 6
+    /// Radius of curvature in the heart of a closed fiddlehead, at scale 1.
+    public var closingRadius: Double = 0.35
 
     public static let standard = SimConfig()
 
@@ -141,6 +191,28 @@ public struct SimConfig: Codable, Equatable {
         try read(.steeringCurvature, into: &steeringCurvature)
         try read(.sensingRange, into: &sensingRange)
         try read(.energyLimited, into: &energyLimited)
+        try read(.economyInterval, into: &economyInterval)
+        try read(.yolk, into: &yolk)
+        try read(.energyCapacity, into: &energyCapacity)
+        try read(.collectionRate, into: &collectionRate)
+        try read(.growthCost, into: &growthCost)
+        try read(.maintenanceCost, into: &maintenanceCost)
+        try read(.supportDistance, into: &supportDistance)
+        try read(.transportDistance, into: &transportDistance)
+        try read(.environmentSupply, into: &environmentSupply)
+        try read(.environmentCapacity, into: &environmentCapacity)
+        try read(.environmentYield, into: &environmentYield)
+        try read(.environmentRecovery, into: &environmentRecovery)
+        try read(.lifespan, into: &lifespan)
+        try read(.persistenceAfterDeath, into: &persistenceAfterDeath)
+        try read(.decayTime, into: &decayTime)
+        try read(.regenerationRate, into: &regenerationRate)
+        try read(.fusionShare, into: &fusionShare)
+        try read(.maxLiving, into: &maxLiving)
+        try read(.maxActiveTips, into: &maxActiveTips)
+        try read(.maxRetained, into: &maxRetained)
+        try read(.matureRadius, into: &matureRadius)
+        try read(.closingRadius, into: &closingRadius)
     }
 
     public static func load(from url: URL) throws -> SimConfig {

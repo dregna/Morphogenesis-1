@@ -70,6 +70,11 @@ struct Centreline: Equatable {
         return Station(position: station.position + step.displacement, frame: step.frame)
     }
 
+    /// A stored position at or shortly before `s`: cheap, for where exactness is no matter.
+    func landmark(near s: Double) -> SIMD3<Double> {
+        stations[min(Int(s / spacing) / Self.stride, stations.count - 1)].position
+    }
+
     /// The last node at or before `s`.
     func node(at s: Double) -> Int {
         let node = min(Int(s / spacing), count - 1)
@@ -99,7 +104,7 @@ struct Centreline: Equatable {
 /// subscript may have to follow up to 15 cells.
 public struct NodeList: RandomAccessCollection, Equatable {
     let line: Centreline
-    let taper: Taper
+    let surface: Surface
 
     public var startIndex: Int { 0 }
     public var endIndex: Int { line.count }
@@ -111,7 +116,7 @@ public struct NodeList: RandomAccessCollection, Equatable {
     private func node(_ index: Int, _ station: Centreline.Station) -> Node {
         let s = Double(index) * line.spacing
         return Node(position: station.position, frame: station.frame, s: s,
-                    radius: taper.radius(at: s), birth: line.birth(index))
+                    radius: surface.radius(at: s), birth: line.birth(index))
     }
 
     public func makeIterator() -> Iterator {

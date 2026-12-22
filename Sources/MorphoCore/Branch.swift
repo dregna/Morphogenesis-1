@@ -16,13 +16,6 @@ public struct Node: Codable, Equatable {
     public var birth: Double
 }
 
-/// Developmental state (SPEC §18).
-public enum LifeState: UInt8, Codable, CaseIterable {
-    /// Has not yet reached its first milestone.
-    case embryonic
-    case growing
-}
-
 /// One growing limb with its own Fibonacci clock. Only `Organism` changes branches.
 ///
 /// Its form follows from its genome and from a random stream seeded by its ancestry, so
@@ -35,10 +28,20 @@ public final class Branch {
     // Ancestry.
     public let id: BranchID
     public let parent: BranchID?
+    /// The parent itself, which is always retained at least as long as this branch.
+    let mother: Branch?
+    /// The children still physically present, in order of birth.
     public internal(set) var children: [BranchID] = []
-    /// Position among the parent's children, from 0.
+    /// Position among the parent's children, from 0 for its first milestone. Centres of
+    /// regeneration count from `regenerationOrdinal` instead, so that they never use up
+    /// the place of a lawful child.
     public let childOrdinal: Int
     public let generation: Int
+    /// Whether this branch arose as a centre of regeneration and not at a milestone.
+    public var isRegeneration: Bool { childOrdinal >= Self.regenerationOrdinal }
+    static let regenerationOrdinal = 1 << 16
+    /// Centres of regeneration opened on this branch so far.
+    var regenerationCount = 0
     /// The branch that founded this one's lineage.
     public let lineage: BranchID
 
@@ -66,8 +69,55 @@ public final class Branch {
     /// Length at the start of the latest step.
     public private(set) var previousLength = 0.0
     public private(set) var velocity: Double
-    public private(set) var state = LifeState.embryonic
+    public internal(set) var state = LifeState.embryonic
+    /// Velocity in full vigour.
+    let fullVelocity: Double
+    /// The length at which the branch ends, once its closing spiral has begun.
+    public private(set) var closingLength: Double?
+    /// Milestones reached so far. Their children may be gone.
+    public var milestoneCount: Int { clock.eventCount }
+
+    // Life.
+    /// Stored energy, from 0 to `SimConfig.energyCapacity` × scale.
     public internal(set) var energy: Double
+    /// How well supplied the branch has lately been, from 0 to 1.
+    public internal(set) var vigor = 1.0
+    /// Energy lately used, relative to what full growth takes, from 0 to 1.
+    public internal(set) var glow = 0.0
+    /// Phase in radians of the energy pulses that travel here, at `Organism.economyTime`;
+    /// it advances by `pulseVelocity` radians per second.
+    public internal(set) var pulsePhase: Double
+    public internal(set) var pulseVelocity = 0.0
+    /// Wounds left by lost limbs, healing at the cost of energy. 0 to 1.
+    public internal(set) var damage = 0.0
+    /// 0 for young tissue, toward 1 with age, damage and decay.
+    public internal(set) var porosity = 0.0
+    /// 0 until some time after death; at 1 nothing is left. The nodes' radii include it.
+    public internal(set) var decay = 0.0
+    public internal(set) var diedAt: Double?
+    /// The limb this tip has grown into and joined.
+    public internal(set) var fusedTo: BranchID?
+    /// Places where limbs were lost, oldest first.
+    public internal(set) var scars: [Scar] = []
+    /// Whether the tip lies inside another limb, where no energy reaches it.
+    public internal(set) var isEngulfed = false
+    public var isLiving: Bool { diedAt == nil }
+    public var isGrowing: Bool { velocity > 0 }
+    /// What happens to the whole limb once its base gives way.
+    var isCollapsing = false
+    /// Other tissue within the tip's senses, at its latest look.
+    var isCrowded = false
+    /// A limb that the tip has touched.
+    var contact: BranchID?
+    /// Has stopped for good, after its closing spiral or by joining another limb.
+    var isAtRest = false
+    let metabolism: Metabolism
+    /// What the branch has lately been able to collect, relative to the richest
+    /// surroundings without competitors. 0 to 1.
+    var outlook = 1.0
+    var ledger = Ledger()
+    /// The attributes as last reported to observers.
+    var reported = SIMD8<Float>.zero
     public var previousThreshold: Double { clock.previousThreshold }
     public var nextThreshold: Double { clock.nextThreshold }
     private var clock: FibonacciClock
@@ -88,11 +138,11 @@ public final class Branch {
     // Form.
     /// The centreline on a lattice of equal arc-length spacing. The tip usually lies
     /// beyond the last node; `sample(at:)` reaches it. Nodes are rebuilt as they are read.
-    public var nodes: NodeList { NodeList(line: line, taper: taper) }
+    public var nodes: NodeList { NodeList(line: line, surface: surface) }
     private(set) var line: Centreline
     /// Structural radius along the branch.
     var taper: Taper
-    /// Structural radius at the base, the largest of the branch.
+    /// Structural radius at the base, the largest of the branch, regardless of decay.
     public var radius: Double { taper.radius(at: 0) }
     /// Volume of the branch and all it carries, at its latest structural adaptation.
     var mass = 0.0
@@ -132,6 +182,7 @@ public final class Branch {
     /// Where and how a branch comes into being.
     struct Origin {
         var parent: BranchID?
+        var mother: Branch?
         var childOrdinal = 0
         var generation = 0
         var lineage: BranchID
@@ -158,9 +209,11 @@ public final class Branch {
         let config = config.expressed(by: origin.genome)
         self.id = id
         parent = origin.parent
+        mother = origin.mother
         childOrdinal = origin.childOrdinal
         generation = origin.generation
-        lineage = origin.lineage
+        // Regeneration founds a new lineage.
+        lineage = origin.childOrdinal >= Self.regenerationOrdinal ? id : origin.lineage
         attachS = origin.attachS
         attachNode = origin.attachNode
         pathDistanceAtBase = origin.pathDistance
@@ -171,10 +224,14 @@ public final class Branch {
         genome = origin.genome
         mutations = origin.mutations
         scale = origin.scale
-        velocity = config.growthVelocity * origin.scale
-        energy = config.initialEnergy
+        fullVelocity = config.growthVelocity * origin.scale
+        velocity = fullVelocity
+        energy = config.initialEnergy * origin.scale
+        pulsePhase = Double(origin.identity >> 11) * 0x1p-53 * 2 * .pi
+        if origin.childOrdinal >= Self.regenerationOrdinal { state = .regenerating }
         clock = FibonacciClock(unit: config.fibonacciUnit * origin.scale,
                                firstIndex: config.firstThresholdIndex)
+        metabolism = Metabolism(scale: origin.scale, identity: origin.identity, config: config)
         taper = Taper(scale: origin.scale, config: config)
         let spacing = config.latticeSpacing * origin.scale
         random = origin.random
@@ -204,7 +261,7 @@ public final class Branch {
             birth += (endBirth - birth) * ds / (end - Double(index) * spacing)
         }
         return Node(position: station.position, frame: station.frame, s: s,
-                    radius: taper.radius(at: s), birth: birth)
+                    radius: surfaceRadius(at: s), birth: birth)
     }
 
     // MARK: Growth
@@ -219,13 +276,16 @@ public final class Branch {
     @discardableResult
     func grow(to time: Double, config: SimConfig, tissue: inout SpatialHash) -> Bool {
         // Birth times are rounded, so the computed length can miss a milestone by a hair.
-        length = min(max(length(at: time), clock.previousThreshold), clock.nextThreshold)
+        length = min(max(length(at: time), clock.previousThreshold), clock.nextThreshold,
+                     closingLength ?? .infinity)
         lengthTime = time
         taper.length = length
         guard Double(line.count) * spacing <= length else { return false }
         let config = config.expressed(by: genome)
         let known = tissueHandles.count
         while case let s = Double(line.count) * spacing, s <= length {
+            // Guidance fades from a closing spiral.
+            if closingLength != nil { steering *= 0.8 }
             line.append(birth: anchorTime + (s - anchorLength) / velocity,
                         bend: trajectory.nextBend(at: s, ds: spacing, steering: steering,
                                                   config: config, random: &random))
@@ -238,14 +298,14 @@ public final class Branch {
     func settle(in tissue: inout SpatialHash) {
         let node = line.count - 1
         tissueHandles.append(tissue.insert(position: line.last.position,
-                                           radius: taper.radius(at: Double(node) * spacing),
+                                           radius: surfaceRadius(at: Double(node) * spacing),
                                            branch: id, node: node))
     }
 
     /// Brings the balls of this branch up to its present radii.
     func refresh(_ tissue: inout SpatialHash) {
         for (index, handle) in tissueHandles.enumerated() {
-            tissue.setRadius(taper.radius(at: Double(index * Self.tissueStride) * spacing), of: handle)
+            tissue.setRadius(surfaceRadius(at: Double(index * Self.tissueStride) * spacing), of: handle)
         }
     }
 
@@ -254,30 +314,40 @@ public final class Branch {
     func passMilestone(childID: BranchID, config: SimConfig, tissue: inout SpatialHash) -> Origin {
         let (time, exactTime) = (nextBirthTime, nextBirthExact)
         let crossing = clock.crossings(from: length, to: clock.nextThreshold)[0]
-        state = .growing
+        if state == .embryonic || state == .regenerating { state = .growing }
         grow(to: time, config: config, tissue: &tissue)
         scheduleNextBirth()
-        children.append(childID)
-        taper.addSupport(attachS: crossing.length)
+        let azimuth = nextAzimuth
+        let own = config.expressed(by: genome)
+        nextAzimuth += Golden.goldenAngle + own.goldenAngleVariation * random.range(-1, 1)
+        // Successive children wind in alternate senses.
+        return bear(childID, ordinal: crossing.ordinal, at: crossing.length, azimuth: azimuth,
+                    sense: crossing.ordinal % 2 == 0 ? -windingSense : windingSense,
+                    time: time, exactTime: exactTime, config: config)
+    }
 
-        let childIdentity = RandomStream.identity(ofChild: crossing.ordinal, of: identity)
+    /// The origin of a child that emerges at arc length `s` in direction `azimuth` about
+    /// the tangent. `lean`, if given, replaces the inherited departure angle.
+    func bear(_ childID: BranchID, ordinal: Int, at s: Double, azimuth: Double, sense: Double,
+              lean: Double? = nil, time: Double, exactTime: Double, config: SimConfig) -> Origin {
+        children.append(childID)
+        taper.addSupport(for: ordinal, attachS: s)
+
+        let childIdentity = RandomStream.identity(ofChild: ordinal, of: identity)
         var childRandom = RandomStream(seed: childIdentity, label: "growth")
         let (childGenome, childMutations) = genome.inherited(using: &childRandom,
                                                              intensity: config.mutationIntensity)
         let own = config.expressed(by: genome), childs = config.expressed(by: childGenome)
-        let base = sample(at: crossing.length)
-        let away = cos(nextAzimuth) * base.frame.normal + sin(nextAzimuth) * base.frame.binormal
-        nextAzimuth += Golden.goldenAngle + own.goldenAngleVariation * random.range(-1, 1)
-        let departure = childs.varied(childs.departureAngle, using: &childRandom)
+        let base = sample(at: s)
+        let away = cos(azimuth) * base.frame.normal + sin(azimuth) * base.frame.binormal
+        let departure = childs.varied(lean ?? childs.departureAngle, using: &childRandom)
 
-        return Origin(parent: id, childOrdinal: crossing.ordinal, generation: generation + 1,
-                      lineage: lineage, attachS: crossing.length,
-                      attachNode: line.node(at: crossing.length),
-                      pathDistance: pathDistanceAtBase + crossing.length, time: time,
+        return Origin(parent: id, mother: self, childOrdinal: ordinal, generation: generation + 1,
+                      lineage: lineage, attachS: s, attachNode: line.node(at: s),
+                      pathDistance: pathDistanceAtBase + s, time: time,
                       exactTime: exactTime,
                       scale: own.childScale(ofParent: scale),
-                      // Successive children wind in alternate senses.
-                      sense: crossing.ordinal % 2 == 0 ? -windingSense : windingSense,
+                      sense: sense,
                       position: base.position,
                       frame: Frame(tangent: cos(departure) * base.frame.tangent + sin(departure) * away,
                                    normal: away),
@@ -296,12 +366,23 @@ public final class Branch {
         scheduleNextBirth()
     }
 
+    /// Begins the closing spiral. Milestones within it still bear their children.
+    func close(config: SimConfig) {
+        guard closingLength == nil else { return }
+        let clock = self.clock
+        closingLength = trajectory.close(
+            at: length, radius: radius,
+            milestones: { clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + $0) },
+            config: config.expressed(by: genome))
+        scheduleNextBirth()
+    }
+
     private func length(at time: Double) -> Double {
         anchorLength + velocity * (time - anchorTime)
     }
 
     private func scheduleNextBirth() {
-        guard velocity > 0 else {
+        guard velocity > 0, clock.nextThreshold <= closingLength ?? .infinity else {
             nextBirthTime = .infinity
             nextBirthExact = .infinity
             return
@@ -320,11 +401,21 @@ public final class Branch {
         for value in [attachS, pathDistanceAtBase, bornAt, scale, length, previousLength, velocity,
                       energy, clock.unit, clock.previousThreshold, clock.nextThreshold, anchorTime,
                       anchorLength, lengthTime, nextBirthTime, nextBirthExact, steering.x, steering.y,
-                      nextAzimuth, mass, energyFlow] {
+                      nextAzimuth, mass, energyFlow, fullVelocity, closingLength ?? -1, vigor, outlook, glow,
+                      pulsePhase, pulseVelocity, damage, porosity, decay, diedAt ?? -1] {
             digest.add(value)
         }
         digest.add(energyOpportunity)
         digest.add(identity)
+        for value in [regenerationCount, fusedTo ?? -1, contact ?? -1, isEngulfed ? 1 : 0,
+                      isCollapsing ? 1 : 0, isCrowded ? 1 : 0, isAtRest ? 1 : 0, scars.count] {
+            digest.add(value)
+        }
+        for scar in scars {
+            digest.add(scar.s)
+            digest.add(scar.radius)
+        }
+        ledger.digest(into: &digest)
         genome.digest(into: &digest)
         taper.digest(into: &digest)
         line.digest(into: &digest)

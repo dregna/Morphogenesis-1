@@ -116,11 +116,14 @@ extension Branch {
         let range = config.sensingRange * scale
         // A tip that is deep inside a limb senses that limb and nothing finer.
         tissue.collect(around: tip.position, reach: range + tip.radius, opaque: true, into: &buffer)
+        examine(buffer, tip: tip)
+        // A closing spiral no longer responds.
+        guard closingLength == nil else { return }
 
         var view = Steering(frame: tip.frame, spiral: tipBend - steering, scale: scale,
                             birthDirection: base.frame.tangent, energyOpportunity: energyOpportunity)
         view.neighbours.reserveCapacity(buffer.count)
-        for entry in buffer where !isOwnBase(entry, range: range) {
+        for entry in buffer where entry.radius > 0 && !isOwnBase(entry, range: range) {
             let offset = entry.position - tip.position
             let distance = simd_length(offset)
             guard distance > 1e-9 else { continue }
@@ -129,8 +132,26 @@ extension Branch {
                                          proximity: min(max(1 - gap / range, 0), 1),
                                          weight: min(1, Double(entry.radius) / tip.radius)))
         }
+        isCrowded = !view.neighbours.isEmpty
         // Halfway at a time, so that the curvature changes gradually.
         steering += (view.curvature(config: config, random: &random) - steering) / 2
+    }
+
+    /// Learns from the tissue around the tip whether another limb has engulfed it, and
+    /// which one it touches.
+    func examine(_ entries: [SpatialHash.Entry], tip: Node) {
+        isEngulfed = false
+        contact = nil
+        // A child starts on its parent's centreline and needs some length to emerge.
+        let emerged = length > 2 * scale + (mother.map { 2 * $0.taper.radius(at: attachS) } ?? 0)
+        for entry in entries where entry.radius > 0 && entry.branch != id {
+            if entry.branch == parent && !emerged { continue }
+            let gap = simd_distance(entry.position, tip.position) - Double(entry.radius)
+            if gap < 0 { isEngulfed = true }
+            if gap < 2 * tip.radius, entry.branch != parent, !children.contains(entry.branch) {
+                contact = min(contact ?? .max, entry.branch)
+            }
+        }
     }
 
     /// The tissue a tip has just grown from is no obstacle: its own last stretch and, for

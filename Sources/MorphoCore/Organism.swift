@@ -18,10 +18,19 @@ public final class Organism {
     /// structure. Each list is in ascending ID order.
     private var structureTurns: [[Branch]]
     /// Where the organism is, for steering and for `nearestSurface`.
-    private(set) var tissue = SpatialHash()
-    private var nextID: BranchID = 1
+    var tissue = SpatialHash()
+    private(set) var nextID: BranchID = 1
+    /// The living economy; idle unless `config.energyLimited`.
+    var economy: Economy
+    /// Time at which branches' `pulsePhase` was last brought up to date.
+    public var economyTime: Double { economy.time }
+    /// The biological event log.
+    public internal(set) var events = EventLog()
+    private(set) var archive = ArchiveQueue()
     /// Increases with every change. Remember it to ask later what has changed since.
     public private(set) var revision = 1
+    /// The latest retirements by revision.
+    private var retirements: [(revision: Int, ids: [BranchID])] = []
 
     public var root: Branch { branches[0] }
 
@@ -30,7 +39,9 @@ public final class Organism {
         var config = config
         config.seed = seed
         precondition(config.structureInterval > 0, "the structure interval must be positive")
+        precondition(config.economyInterval > 0, "the economy interval must be positive")
         self.config = config
+        economy = Economy(config: config)
         let upright = Frame(tangent: SIMD3(0, 1, 0), normal: SIMD3(1, 0, 0))
         let root = Branch(id: 0, origin: .init(lineage: 0, frame: upright, identity: seed, genome: founder,
                                                random: RandomStream(seed: seed, label: "growth")),
@@ -46,6 +57,56 @@ public final class Organism {
         // By identity rather than ID, so that births elsewhere do not shift its turn.
         structureTurns[Int(branch.identity % UInt64(structureTurns.count))].append(branch)
         branch.settle(in: &tissue)
+    }
+
+    /// Brings a new branch to life and gives it a start from its parent's store.
+    func emerge(_ origin: Branch.Origin) -> Branch {
+        let child = Branch(id: nextID, origin: origin, config: config)
+        nextID += 1
+        branches.append(child)
+        growing.append(child)
+        welcome(child)
+        if config.energyLimited, let mother = child.mother {
+            // It starts with what its mother can give, and in her condition.
+            child.energy = min(child.energy, mother.energy / 2)
+            mother.energy -= child.energy
+            child.vigor = mother.vigor
+            child.outlook = mother.outlook
+        }
+        if !child.mutations.isEmpty {
+            economy.mutations += child.mutations.count
+            let largest = child.mutations.map { abs($0.to / $0.from - 1) }.max()!
+            events.record(.mutation, time: origin.time, branch: child, magnitude: largest)
+        }
+        return child
+    }
+
+    /// Removes branches whose tissue is gone, and archives them.
+    func retire(_ retired: [Branch]) {
+        let ids = Set(retired.map(\.id))
+        for branch in retired {
+            branch.tissueHandles.forEach { tissue.remove($0) }
+            archive.append(ArchivedBranch(branch, at: time))
+        }
+        branches.removeAll { ids.contains($0.id) }
+        for turn in structureTurns.indices { structureTurns[turn].removeAll { ids.contains($0.id) } }
+        growing.removeAll { ids.contains($0.id) }
+        revision += 1
+        retirements.append((revision, retired.map(\.id)))
+        if retirements.count > Self.retirementMemory { retirements.removeFirst() }
+    }
+
+    private static let retirementMemory = 256
+
+    /// The records of retired branches since the last call, oldest first. At most
+    /// 4,096 wait here; if nobody asks, the oldest are lost.
+    public func drainArchive() -> [ArchivedBranch] { archive.drain() }
+
+    /// The branches that ceased to exist after `revision`, or nil if that is too long ago
+    /// to tell; then compare with `branches`.
+    public func retiredBranches(since revision: Int) -> [BranchID]? {
+        if retirements.count == Self.retirementMemory, retirements[0].revision > revision + 1 { return nil }
+        return retirements.filter { $0.revision > revision }.flatMap(\.ids)
     }
 
     public func advance(ticks: Int) {
@@ -68,11 +129,8 @@ public final class Organism {
 
         while let parent = births.popFirst() {
             let origin = parent.passMilestone(childID: nextID, config: config, tissue: &tissue)
-            let child = Branch(id: nextID, origin: origin, config: config)
-            nextID += 1
-            branches.append(child)
-            growing.append(child)
-            welcome(child)
+            let child = emerge(origin)
+            events.record(.branch, time: origin.time, branch: child)
             for branch in [parent, child] where branch.nextBirthTime <= end { births.insert(branch) }
         }
 
@@ -87,16 +145,18 @@ public final class Organism {
             var buffer: [SpatialHash.Entry] = []
             for branch in sensing { branch.sense(tissue, config: config, buffer: &buffer) }
         }
+        for branch in growing where branch.length == branch.closingLength && branch.velocity > 0 { settle(branch) }
         markChanged(growing)
         if !stopped.isEmpty { markChanged(stopped) }
         if config.thickening > 0 { adaptStructure() }
+        if config.energyLimited && tick % config.economyInterval == 0 { runEconomy() }
     }
 
     /// Lets the branches whose turn it is adapt their radii to what they carry.
     private func adaptStructure() {
         var changed: [Branch] = []
         // Children before their parents.
-        for branch in structureTurns[tick % structureTurns.count].reversed() {
+        for branch in structureTurns[tick % structureTurns.count].reversed() where branch.isLiving {
             let children = branch.children.map { self.branch(id: $0)! }
             if branch.strengthen(children: children, time: time, config: config) {
                 changed.append(branch)
@@ -169,16 +229,19 @@ public final class Organism {
         // by less than the length grown.
         let fastest = config.growthVelocity * Trait.growthVelocity.range.upperBound
         let lag = fastest * config.timeStep * Double(config.structureInterval)
-        let gap = config.latticeSpacing * Double(Branch.tissueStride)
+        // The founder's horn is the exception: it widens by less than half the distance.
+        let gap = config.latticeSpacing * Double(Branch.tissueStride) * 1.5
+        // Decaying tissue may already be a little thinner than its balls.
+        let slack = 0.05
         var near: [SpatialHash.Entry] = []
         tissue.collect(around: point, reach: reach + gap + lag, into: &near)
         // No ball is nearer than the surface, which rules out most of what was found.
         func clearance(_ entry: SpatialHash.Entry) -> Double {
             simd_distance(entry.position, point) - Double(entry.radius)
         }
-        let atMost = near.lazy.map(clearance).min() ?? 0
+        let atMost = (near.lazy.filter { $0.radius > 0 }.map(clearance).min() ?? 0) + slack
         var candidates: [(bound: Double, branch: Branch, node: Int)] = []
-        for entry in near where clearance(entry) - gap - lag <= atMost {
+        for entry in near where clearance(entry) - gap - lag <= atMost && entry.radius > 0 {
             let branch = self.branch(id: entry.branch)!
             let bound = clearance(entry) - (gap + lag) * branch.scale
             if bound <= atMost { candidates.append((bound, branch, entry.node)) }
@@ -204,6 +267,9 @@ public final class Organism {
         digest.add(nextID)
         digest.add(branches.count)
         branches.forEach { $0.digest(into: &digest) }
+        economy.digest(into: &digest)
+        events.digest(into: &digest)
+        digest.add(archive.total)
         return digest.value
     }
 }

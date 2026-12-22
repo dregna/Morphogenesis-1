@@ -69,4 +69,17 @@ import Testing
             try SimConfig.load(from: directory.appendingPathComponent("absent.json"))
         }
     }
+
+    // A field without its line in `init(from:)` would silently load as the standard value.
+    @Test func everyFieldSurvivesCoding() throws {
+        let standard = try JSONEncoder().encode(SimConfig.standard)
+        var fields = try #require(JSONSerialization.jsonObject(with: standard) as? [String: Any])
+        for (key, value) in fields where key != "energyLimited" {
+            fields[key] = (value as! NSNumber).intValue + 3
+        }
+        fields["energyLimited"] = false
+        let changed = try JSONDecoder().decode(SimConfig.self, from: JSONSerialization.data(withJSONObject: fields))
+        let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(changed)) as? NSDictionary
+        #expect(again == fields as NSDictionary)
+    }
 }

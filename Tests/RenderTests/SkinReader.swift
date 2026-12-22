@@ -35,7 +35,7 @@ final class SkinReader {
                              const device SurfacePiece *pieces [[buffer(5)]],
                              constant PieceGrid &grid [[buffer(6)]],
                              const device CollarColumn *columns [[buffer(7)]],
-                             const device packed_float3 *places [[buffer(8)]],
+                             const device CollarPlace *places [[buffer(8)]],
                              device ReadVertex *result [[buffer(9)]]) {
             Limbs limbs = { records, shapes, girths, origins, frame };
             Collar collar = { columns + (id.z << grid.level), places + ((id.z * grid.rows) << grid.level) };
@@ -64,7 +64,7 @@ final class SkinReader {
         renderer.store.staging.flush(into: commands)
         let input = device.makeBuffer(bytes: pieces.map(\.piece), length: pieces.count * MemoryLayout<SurfacePiece>.stride)!
         let curves = device.makeBuffer(length: pieces.count * columns * MemoryLayout<CollarColumn>.stride, options: .storageModePrivate)!
-        let spots = device.makeBuffer(length: pieces.count * columns * rows * MemoryLayout<PackedVector>.stride, options: .storageModePrivate)!
+        let spots = device.makeBuffer(length: pieces.count * columns * rows * MemoryLayout<CollarPlace>.stride, options: .storageModePrivate)!
         let output = device.makeBuffer(length: pieces.count * size * MemoryLayout<Vertex>.stride, options: .storageModeShared)!
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)

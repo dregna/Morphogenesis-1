@@ -1,0 +1,71 @@
+import Metal
+import Testing
+@testable import MorphoCore
+@testable import MorphoRender
+
+extension RenderTests {
+    /// What many small changes lead to is on the GPU what a new start would put there, while
+    /// limbs are born, grow, outgrow their slots, are covered by others, decay and vanish.
+    @Test(.enabled(if: hasGPU, noGPU)) func changesAddUpToTheWhole() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 1, to: 150), builder = SceneBuilder()
+        try renderer.apply(builder.delta(from: organism))
+        var removed = 0, steps = [1, 7, 40, 3, 90], checked = 0
+        while organism.time < 560 {
+            organism.advance(ticks: steps[0])
+            steps.append(steps.removeFirst())
+            let delta = builder.delta(from: organism)
+            #expect(delta.base != nil)
+            removed += delta.removed.count
+            try renderer.apply(delta)
+            guard organism.time > 190 + 90 * Double(checked) else { continue }
+            checked += 1
+            let fresh = try Renderer(device: renderer.device)
+            try fresh.apply(SceneBuilder().delta(from: organism))
+            let a = renderer.store.settled(on: renderer.queue), b = fresh.store.settled(on: fresh.queue)
+            #expect(a.count == organism.branches.count && b.count == a.count)
+            let different = b.keys.sorted().filter { id in a[id]?.agrees(with: b[id]!) != true }
+            #expect(different.isEmpty, "\(different.count) limbs differ at \(organism.time) s, first \(different.prefix(5))")
+        }
+        #expect(checked >= 4)
+        #expect(removed > 100)
+        // Those that are gone have left their indices and slots to others.
+        let store = renderer.store, largest = store.limbs.count + removed
+        #expect(store.indexCount < largest)
+        #expect(store.nodeSlots.used <= store.limbs.reduce(0) { $0 + store.nodeSlots.size(for: Int($1.record.nodeCount) + 3) })
+    }
+
+    @Test(.enabled(if: hasGPU, noGPU)) func changesMustFollowOnEachOther() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 1, to: 60), builder = SceneBuilder()
+        try renderer.apply(builder.delta(from: organism))
+        organism.advance(ticks: 10)
+        _ = builder.delta(from: organism)
+        organism.advance(ticks: 10)
+        let late = builder.delta(from: organism)
+        #expect(throws: RenderError.self) { try renderer.apply(late) }
+        // Another organism is a new start.
+        try renderer.apply(builder.delta(from: grown(seed: 2, to: 60)))
+    }
+
+    /// Between two updates a tip moves evenly from where it was to where it is.
+    @Test(.enabled(if: hasGPU, noGPU)) func tipsMoveBetweenTicks() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        let organism = grown(seed: 1, to: 100), builder = SceneBuilder()
+        try renderer.apply(builder.delta(from: organism))
+        let before = Dictionary(uniqueKeysWithValues: organism.branches.map { ($0.id, $0.length) }), start = organism.time
+        organism.step()
+        try renderer.apply(builder.delta(from: organism))
+        var moving = 0
+        for limb in renderer.store.limbs {
+            guard let old = before[limb.id], case let new = organism.branch(id: limb.id)!.length, new > old else { continue }
+            moving += 1
+            for part in [0.0, 0.25, 1] {
+                let frame = renderer.view(nearPose, simTime: start + part * organism.config.timeStep, x: 0, y: 0, width: 64, height: 64).0
+                let length = Double(limb.tip(at: frame) * limb.record.spacing)
+                #expect(abs(length - (old + part * (new - old))) < 1e-3 * (new - old) + 1e-5 * new)
+            }
+        }
+        #expect(moving > 3)
+    }
+}

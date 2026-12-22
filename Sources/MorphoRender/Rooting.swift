@@ -105,7 +105,7 @@ struct Rooting: Equatable {
         let center = limb.positions[exit + 1]
         let upper = simd_distance(limb.positions[min(end, limb.count) + 1], center) + 1.1 * girth
         let lower = Double(Self.longestFoot + 1) * 1.1 * girth + 1.1 * width
-        collar = Collar(center: SIMD3<Float>(center), reach: Float(1.05 * max(upper, lower) + Double(stride) * spacing + 0.15 * hold),
+        collar = Collar(center: SIMD3<Float>(center), reach: Float(1.3 * max(upper, lower) + Double(stride) * spacing + 0.2 * hold),
                         girth: Float(girth + width))
     }
 

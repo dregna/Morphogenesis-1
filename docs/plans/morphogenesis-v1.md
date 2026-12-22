@@ -4,7 +4,7 @@
 
 **Architecture:** SwiftPM package. `MorphoCore` (pure Swift simulation, no Metal/AppKit) owns all biology. `MorphoCamera` (pure Swift) observes read-only. `MorphoRender` (Metal) expands centreline nodes into surfaces on the GPU, so growth only uploads changed nodes. `Morphogenesis` is the AppKit app; `morpho-tool` is the headless CLI (stills, benchmarks, soak).
 
-**Tech stack:** Swift 6.3 toolchain in Swift 5 language mode (`swift-tools-version:5.9`), Metal, AppKit, AVFoundation, XCTest. No third-party dependencies.
+**Tech stack:** Swift 6.3 toolchain in Swift 5 language mode (`swift-tools-version:5.9`), Metal, AppKit, AVFoundation, Swift Testing. No third-party dependencies.
 
 **Spec:** `docs/SPEC.md` (verbatim; the binding authority). References: `docs/reference/ref-1.jpg` … `ref-4.jpg`.
 
@@ -21,6 +21,7 @@
 - The project path contains spaces: quote every path in scripts.
 - No placeholder features; nothing unimplemented may be described as working. Measured numbers only.
 - Any single command should finish in about a minute. Run slow independent suites in parallel (`swift build` once, then `swift test --skip-build --filter X`). Mark long soaks as CLI commands, not unit tests. Do not run GPU benchmarks in parallel with anything.
+- Only Command Line Tools are installed (no Xcode, no XCTest). Tests use Swift Testing (`import Testing`, `@Test`, `#expect`). `scripts/test.sh` (created in Task 1) wraps `swift test` in release mode with the needed flags: `-Xswiftc -enable-testing`, and when `Testing.framework` is only in `/Library/Developer/CommandLineTools/Library/Developer/Frameworks` (F): `-Xswiftc -F -Xswiftc $F -Xlinker -F -Xlinker $F -Xlinker -rpath -Xlinker $F -Xlinker -rpath -Xlinker /Library/Developer/CommandLineTools/Library/Developer/usr/lib`. Extra arguments pass through. Always run tests through it; use a separate `--scratch-path .build/tests` so app builds stay cached.
 - Commits end with: `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Never push. Only stop processes you started, by PID.
 - Do not write personal information into files.
 
@@ -43,7 +44,7 @@
 
 ## Task 1: Package and mathematical foundation
 
-**Files:** `Package.swift`; `Sources/MorphoCore/{Constants,SimConfig,RandomStream,FibonacciClock,GoldenSpiral,Frame}.swift`; stub `main.swift` for `Sources/Morphogenesis` and `Sources/morpho-tool`; stub source for `MorphoRender`, `MorphoCamera`; `Tests/MorphoCoreTests/*`.
+**Files:** `Package.swift`; `scripts/test.sh`; `Sources/MorphoCore/{Constants,SimConfig,RandomStream,FibonacciClock,GoldenSpiral,Frame}.swift`; stub `main.swift` for `Sources/Morphogenesis` and `Sources/morpho-tool`; stub source for `MorphoRender`, `MorphoCamera`; `Tests/MorphoCoreTests/*`.
 
 **Interfaces produced:**
 - `enum Golden { static let phi, goldenAngle /*rad*/, spiralB: Double }`; `enum Fibonacci { static func value(_ n: Int) -> Double }` dynamic, exact while < 2^53.

@@ -46,6 +46,10 @@ public struct RandomStream: Codable, Equatable {
         return radius * cos(2 * Double.pi * unit())
     }
 
+    func digest(into digest: inout StateDigest) {
+        for word in [s0, s1, s2, s3] { digest.add(word) }
+    }
+
     static func splitmix64(_ x: inout UInt64) -> UInt64 {
         x &+= 0x9E37_79B9_7F4A_7C15
         var z = x

@@ -16,6 +16,7 @@ import Testing
         #expect(law.childScaleRatio == 1)
         #expect(law.mutationIntensity == 0)
         #expect(law.goldenAngleVariation == 0)
+        #expect(law.formVariation == 0)
         #expect(!law.energyLimited)
         #expect(law.steeringStrength == 0)
         #expect(law.fibonacciUnit == 1)

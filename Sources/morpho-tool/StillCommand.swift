@@ -17,6 +17,8 @@ struct StillCommand {
     private var pictures: [(pose: StillPose, name: String, out: URL)] = []
     private var repeats = 0
     private var look = LookConfig()
+    /// Nil for what suits the pose.
+    private var light: SIMD3<Double>?
     private var timesPasses = false
     /// For films: how many frames, and what changes from one to the next.
     private var frames = 1, turn = 0.0, step = 0
@@ -24,10 +26,10 @@ struct StillCommand {
     static let usage = """
         morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
                           [--size WxH] [--time FRAMES] [--passes yes|no]
-                          [--look FILE.json] [--without shadows|occlusion|lens|bloom|hairs]
+                          [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs]
                           [--frames N] [--turn DEGREES] [--step TICKS] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
         With --frames, each picture is a film: its files are numbered, and from frame to frame the eye turns about
-        what it looks at, and the organism lives on by some ticks.
+        what it looks at, and the organism lives on by some ticks. --light is the direction toward the key light in the world.
         """
 
     init(arguments: [String]) throws {
@@ -69,6 +71,10 @@ struct StillCommand {
                 step = number
             case "--look":
                 look = try JSONDecoder().decode(LookConfig.self, from: Data(contentsOf: URL(fileURLWithPath: value)))
+            case "--light":
+                let numbers = value.split(separator: ",").compactMap { Double($0) }
+                guard numbers.count == 3, numbers.allSatisfy(\.isFinite), numbers != [0, 0, 0] else { throw fail() }
+                light = SIMD3(numbers[0], numbers[1], numbers[2])
             case "--without":
                 switch value {
                 case "shadows": profile.shadowSize = 0
@@ -112,17 +118,17 @@ struct StillCommand {
                      built.timeIntervalSince(start) * 1e3, Date().timeIntervalSince(built) * 1e3))
 
         for (pose, name, out) in pictures {
-            let view = pose.pose(in: organism, aspect: Double(profile.width) / Double(profile.height))
-            let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+            let view = pose.pose(in: organism, aspect: Double(profile.width) / Double(profile.height)), light = light ?? StillPose.light(for: view)
+            let image = try Offscreen.render(renderer, pose: view, light: light, simTime: organism.time)
             if frames > 1 {
-                try film(of: organism, from: view, with: renderer, builder: builder, to: out)
+                try film(of: organism, from: view, light: light, with: renderer, builder: builder, to: out)
                 continue
             }
             try Self.write(image, to: out)
             var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
             for index in 0..<repeats {
                 // In one piece, as in a window, since the times are those of one frame.
-                _ = try Offscreen.render(renderer, pose: view, simTime: organism.time, largestTile: max(profile.width, profile.height))
+                _ = try Offscreen.render(renderer, pose: view, light: light, simTime: organism.time, largestTile: max(profile.width, profile.height))
                 if index == 0 { (times, cullTimes) = ([], []) }
                 times.append(renderer.stats.gpuTime)
                 cullTimes.append(renderer.stats.cullTime)
@@ -141,7 +147,7 @@ struct StillCommand {
         }
     }
 
-    private func film(of organism: Organism, from start: CameraPose, with renderer: Renderer, builder: SceneBuilder, to out: URL) throws {
+    private func film(of organism: Organism, from start: CameraPose, light: SIMD3<Double>, with renderer: Renderer, builder: SceneBuilder, to out: URL) throws {
         let target = start.position + start.focusDistance * simd_normalize(start.forward)
         for index in 0..<frames {
             if index > 0, step > 0 {
@@ -152,7 +158,7 @@ struct StillCommand {
             var pose = start
             pose.position = target + rotation.act(start.position - target)
             pose.forward = rotation.act(start.forward)
-            let image = try Offscreen.render(renderer, pose: pose, simTime: organism.time)
+            let image = try Offscreen.render(renderer, pose: pose, light: light, simTime: organism.time)
             let name = out.deletingPathExtension().lastPathComponent + String(format: "-%03d.png", index)
             try Self.write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
         }

@@ -50,6 +50,8 @@ struct SurfaceVertex {
     /// `SkinPlace`: bearing, along, radius.
     float4 skin, hostSkin;
     float hostAge, hostShare;
+    /// `Flow` of the limb and of the host.
+    float2 flow, hostFlow;
     uint limb [[flat]];
 };
 
@@ -80,6 +82,15 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.hostAge = point.hostAge;
     out.hostShare = point.hostShare;
     out.limb = piece.limb;
+    Flow flow = flowAt(records, piece.limb, point.skin.along, frame);
+    out.flow = float2(flow.path, flow.power);
+    if (point.hostShare > 0 && records[piece.limb].host != noLimb) {
+        flow = flowAt(records, records[piece.limb].host, point.hostSkin.along, frame);
+        out.hostFlow = float2(flow.path, flow.power);
+    } else {
+        // So that nothing leaps where this begins.
+        out.hostFlow = out.flow;
+    }
     return out;
 }
 
@@ -104,21 +115,23 @@ constant bool hasShadows [[function_constant(0)]];
 constant bool hasOcclusion [[function_constant(1)]];
 constant int shadowTaps [[function_constant(2)]];
 
-/// The share of light from all around that other limbs leave, from the picture of half the size.
-/// Of its four nearest values only those count that belong to the same surface.
-float occlusionAt(float2 pixel, float distance, texture2d<float> occlusion) {
+/// The share of light from all around that other limbs leave, and in y and z which way normals bend
+/// where one touches, from the picture of half the size. Of its four nearest values only those count
+/// that belong to the same surface.
+float3 occlusionAt(float2 pixel, float distance, texture2d<float> occlusion) {
     float2 spot = 0.5f * pixel - 0.5f, cell = floor(spot), t = spot - cell;
-    float sum = 0, total = 1e-4f;
+    float4 sum = 0;
+    float total = 1e-4f;
     uint2 last = uint2(occlusion.get_width(), occlusion.get_height()) - 1;
     for (int i = 0; i < 4; i++) {
         float2 corner = float2(i & 1, i >> 1);
-        float2 value = occlusion.read(min(uint2(max(cell + corner, 0.0f)), last)).xy;
+        float4 value = occlusion.read(min(uint2(max(cell + corner, 0.0f)), last));
         float2 share = mix(1 - t, t, corner);
         float weight = (share.x * share.y + 0.02f) * exp2(-60 * abs(value.y / distance - 1));
-        sum += weight * value.x;
+        sum += weight * float4(value.xzw, length(value.zw));
         total += weight;
     }
-    return total > 2e-4f ? sum / total : 1;
+    return total > 2e-4f ? float3(sum.x, sum.yz * (sum.w / max(length(sum.yz), 1e-6f))) / total : float3(1, 0, 0);
 }
 
 /// Where a limb ends, as an arc length.
@@ -164,7 +177,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     Weave own, other;
     if (in.hostShare < 1) {
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, frame, look), limb.seed, look);
-        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, frame, look);
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, frame, look);
         rise = own.slope * across;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -175,7 +188,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       poreAperture(host, hostSkin.radius, in.hostAge, frame, look), host.seed, look);
-        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, frame, look);
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, frame, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
@@ -188,12 +201,24 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
             rise = hostRise;
         }
     }
+    float2 pixel = in.position.xy + frame.corner;
+    float ambient = 1, touch = 0;
+    if (hasOcclusion) {
+        float3 found = occlusionAt(pixel, dot(in.place, frame.forward.xyz), occlusion);
+        ambient = found.x;
+        // Where two limbs touch their normals meet half way, as if skin had grown over the line.
+        float3 bend = look.contact * (found.y * frame.right.xyz - found.z * frame.up.xyz);
+        smooth = normalize(smooth + bend - dot(bend, smooth) * smooth);
+        touch = saturate(look.contact * length(found.yz));
+    }
     float3 normal = normalize(smooth - look.relief * rise);
 
-    float2 pixel = in.position.xy + frame.corner;
     KeyLight key = { 1, 1e6f };
     if (hasShadows) key = keyLight(in.place, smooth, pixel, frame, shadows, fineShadow, wideShadow, shadowTaps);
-    float ambient = hasOcclusion ? occlusionAt(pixel, dot(in.place, frame.forward.xyz), occlusion) : 1;
+    // And it is dark and closed there, whatever glows on either side.
+    ambient *= 1 - 0.8f * touch;
+    key.share *= 1 - 0.6f * touch;
+    tissue.emission *= 1 - 0.7f * touch;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
     return float4(sound(throughAir(color, in.place, frame, look)), 1);
 }
@@ -212,5 +237,5 @@ vertex AirVertex airVertex(uint index [[vertex_id]], constant FrameUniforms &fra
 }
 
 fragment float4 airFragment(AirVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]]) {
-    return float4(airColor(normalize(in.ray), frame, look), 1);
+    return float4(airColor(normalize(in.ray), look), 1);
 }

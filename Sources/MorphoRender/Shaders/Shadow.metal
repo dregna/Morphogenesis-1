@@ -13,6 +13,8 @@ struct KeyLight {
 KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUniforms &frame, constant ShadowUniforms &shadows,
                   depth2d<float> fine, depth2d<float> wide, int taps) {
     constexpr sampler point(coord::normalized, filter::nearest, address::clamp_to_edge);
+    // Tells for four texels whether something is in front of a place, and mixes the answers.
+    constexpr sampler clear(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::greater_equal);
     float turn = 2 * M_PI_F * pixelFraction(pixel);
     float2x2 spin = float2x2(cos(turn), sin(turn), -sin(turn), cos(turn));
     for (int map = 0; map < 2; map++) {
@@ -42,12 +44,11 @@ KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUnifo
         if (blockers == 0) return { 1, 0 };
         float gap = max(distance - sum / blockers, 0.0f);
         float spread = clamp(gap * widest, 1.5f / shadows.size[map], widest * shadows.search[map]);
-        float lit = 0;
+        // Only what stands clear of the place counts: the wider the look around, the more its own slope rises.
+        float lit = 0, edge = near / (distance - 2 * texel - spread / shadows.uvPerUnit[map]);
         for (int i = 0; i < taps; i++) {
             float2 spot = spin * (sqrt((float(i) + 0.5f) / float(taps)) * float2(cos(2.39996f * i), sin(2.39996f * i)));
-            float z = map == 0 ? fine.sample(point, middle + spot * spread) : wide.sample(point, middle + spot * spread);
-            // Fully dark only behind something that stands clear of the place.
-            lit += 1 - smoothstep(0.0f, 2 * texel + 2 * spread / shadows.uvPerUnit[map], distance - near / max(z, 1e-20f) - texel);
+            lit += map == 0 ? fine.sample_compare(clear, middle + spot * spread, edge) : wide.sample_compare(clear, middle + spot * spread, edge);
         }
         return { mix(0.6f, lit / float(taps), known), gap };
     }

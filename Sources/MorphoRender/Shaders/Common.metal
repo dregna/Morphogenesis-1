@@ -58,7 +58,6 @@ struct LimbRecord {
     int lifeTick;
     float lifeTicks;
     LimbLife lifeBefore, life;
-    float pulsePhase, pulseVelocity, pulseLag;
     uint seed;
 };
 
@@ -94,6 +93,8 @@ struct FrameUniforms {
     int tick;
     float tickFraction, timeStep, blur;
     float2 corner;
+    int beat;
+    float beatPart;
 };
 
 /// The radius of the disk that a point at this distance becomes through the lens, in pixels; negative in
@@ -116,14 +117,14 @@ struct LookUniforms {
     float swayLength, gather, poreCount, poreLength;
     float poreGirth, poreAge, relief, streakPixels;
     float strandContrast, gapOpenness, poreOpenness, matureAge;
-    float aging, sheen, shineWidth, wrap;
+    float oldAge, aging, sheen, shineWidth, wrap;
     float scatterDepth, innerWarmth, glow, glowReach;
     float glowThrough, birthGlow, birthGlowTime, healingGlow;
-    float pulseGlow, pulseLength, emberGlow, emberShare;
+    float pulseGlow, crestSpacing, crestLength, emberGlow, emberShare;
     float hazeStart, hazeDensity, hazeLimit, shafts;
     float exposure, bloom, bloomThreshold, vignette;
     float grain, hairLength, hairDensity, hairLight;
-    float tipGlow, fineRadius, velvet;
+    float tipGlow, fineRadius, velvet, contact;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.
@@ -152,12 +153,6 @@ LimbLife lifeOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
     float t = progress(frame, limb.lifeTick, limb.lifeTicks);
     return { mix(a.glow, b.glow, t), mix(a.vigor, b.vigor, t), mix(a.damage, b.damage, t), mix(a.porosity, b.porosity, t),
              mix(a.decay, b.decay, t), mix(a.growing, b.growing, t) };
-}
-
-/// Where the energy pulses of a limb are in their course at the moment of the frame, in radians.
-float pulseOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
-    return limb.pulsePhase + ticksSince(frame, limb.lifeTick) * frame.timeStep * limb.pulseVelocity
-        + limb.pulseLag * (1 - progress(frame, limb.lifeTick, limb.lifeTicks));
 }
 
 /// A limb at the moment of the frame.

@@ -6,7 +6,8 @@ final class OcclusionPass {
     private let occlude: MTLComputePipelineState, smooth: MTLComputePipelineState
     private let device: MTLDevice
     private var rough: MTLTexture?
-    /// Of half the size of the picture: the share of light that gets there, and the distance.
+    /// Of half the size of the picture: the share of light that gets there, the distance, and which way
+    /// normals bend where another limb touches.
     private(set) var result: MTLTexture?
 
     init(device: MTLDevice, library: MTLLibrary) throws {
@@ -21,15 +22,15 @@ final class OcclusionPass {
         guard result?.width != (width + 1) / 2 || result?.height != (height + 1) / 2 else { return }
         (rough, result) = (nil, nil)
         func make() throws -> MTLTexture {
-            try Renderer.texture(device, .rg16Float, width: (width + 1) / 2, height: (height + 1) / 2, usage: [.shaderRead, .shaderWrite], "occlusion")
+            try Renderer.texture(device, .rgba16Float, width: (width + 1) / 2, height: (height + 1) / 2, usage: [.shaderRead, .shaderWrite], "occlusion")
         }
         (rough, result) = (try make(), try make())
     }
 
-    func encode(depth: MTLTexture, space: ViewSpace, light: LookConfig.Light, taps: Int, into commands: MTLCommandBuffer, timer: PassTimer?) {
+    func encode(depth: MTLTexture, space: ViewSpace, look: LookConfig, taps: Int, into commands: MTLCommandBuffer, timer: PassTimer?) {
         guard let rough, let result else { return }
         var how = OcclusionUniforms(middle: SIMD2(Float(space.width), Float(space.height)) / 2, perPixel: 1 / space.focal,
-                                    reach: light.occlusionReach * Float(space.height), strength: light.occlusion, taps: Int32(taps))
+                                    reach: look.sound(\.light.occlusionReach) * Float(space.height), contactReach: look.sound(\.light.contactReach) * Float(space.height), strength: look.sound(\.light.occlusion), taps: Int32(taps))
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.label = "occlusion"
         timer?.start("occlusion", encoder)

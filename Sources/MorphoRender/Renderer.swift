@@ -109,7 +109,8 @@ public final class Renderer {
     /// The first finds what is in front, the second draws just that and what is empty, and the third all that lies before it.
     private let depthStates: (find: MTLDepthStencilState, same: MTLDepthStencilState, before: MTLDepthStencilState)
     private var targets: Targets?
-    private lazy var timer = PassTimer(device: device)
+    /// For each frame in flight one, since it is read only when its frame is complete.
+    private lazy var timers = (0..<Self.framesInFlight).map { _ in PassTimer(device: device) }
 
     /// What a profile's surfaces are drawn with.
     private struct SurfaceParts: Hashable {
@@ -268,8 +269,11 @@ public final class Renderer {
     /// seconds: between the last two deltas everything moves smoothly from the one to the other.
     /// If it throws, nothing was added and nothing is lost.
     ///
+    /// `light` is the direction toward the key light in the world. It is for the caller to choose, and
+    /// does not follow the eye unless the caller has it do so.
+    ///
     /// A picture larger than `largestTile` is drawn in parts, which takes less memory but more time.
-    public func encode(pose: CameraPose, simTime: Double, into target: FrameTarget, largestTile: Int = .max) throws {
+    public func encode(pose: CameraPose, light: SIMD3<Double>, simTime: Double, into target: FrameTarget, largestTile: Int = .max) throws {
         settleLatestFrame()
         if isLost { throw RenderError.lostScene }
         let width = target.texture.width, height = target.texture.height, space = ViewSpace(pose, width: width, height: height)
@@ -282,11 +286,11 @@ public final class Renderer {
         if hasOcclusion { try occlusion.prepare(width: width, height: height) }
         if hasShadows { try shadows.prepareMaps(size: profile.shadowSize) }
 
-        let uniforms = self.uniforms(space, tile: space.whole, simTime: simTime)
+        let toLight = SIMD3<Float>(simd_normalize(light)), uniforms = self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime)
         var lamp = ShadowUniforms()
         if hasShadows {
-            lamp = shadows.aim(for: space, light: space.direction(look.light.direction), lamp: look.light.lampSize, bounds: bounds()) {
-                var uniforms = self.uniforms($0, tile: $0.whole, simTime: simTime)
+            lamp = shadows.aim(for: space, light: toLight, lamp: max(look.sound(\.light.lampSize), 1e-3), bounds: bounds()) {
+                var uniforms = self.uniforms($0, light: toLight, tile: $0.whole, simTime: simTime)
                 (uniforms.tolerance, uniforms.minimumRadius) = (0.75, 0.5)
                 return uniforms
             }
@@ -323,7 +327,7 @@ public final class Renderer {
             available.signal()
             returnStaging()
         }
-        let timer = timesPasses ? self.timer : nil
+        let timer = timesPasses ? timers[slot] : nil
         timer?.reset()
         commands.addCompletedHandler { [gpuTime, passTimes, scene, lostScene, failure = injected.execution] commands in
             if commands.error ?? failure != nil {
@@ -351,13 +355,13 @@ public final class Renderer {
 
         // First only what is in front, so that each pixel is given its material once, and so that
         // it is known how closely limbs crowd.
-        let frames = tiles.map { self.uniforms(space, tile: $0, simTime: simTime) }
+        let frames = tiles.map { self.uniforms(space, light: toLight, tile: $0, simTime: simTime) }
         for (tile, frame) in zip(tiles, frames) {
             drawDepth(frame, tile: tile, slot: slot, targets: targets, into: commands, timer: timer)
             if tiles.count > 1 { targets.keep(tile, color: false, into: commands) }
         }
         if hasOcclusion {
-            occlusion.encode(depth: targets.depth, space: space, light: look.light, taps: profile.occlusionTaps, into: commands, timer: timer)
+            occlusion.encode(depth: targets.depth, space: space, look: look, taps: profile.occlusionTaps, into: commands, timer: timer)
         }
         let lookUniforms = LookUniforms(look)
         for (tile, frame) in zip(tiles, frames) {
@@ -366,7 +370,7 @@ public final class Renderer {
                         into: commands, timer: timer)
             if tiles.count > 1 { targets.keep(tile, color: true, into: commands) }
         }
-        post.encode(color: targets.color, depth: targets.depth, to: target.texture, frame: uniforms, look: lookUniforms, widestBlur: look.film.widestBlur,
+        post.encode(color: targets.color, depth: targets.depth, to: target.texture, frame: uniforms, look: lookUniforms, widestBlur: look.sound(\.film.widestBlur),
                     taps: profile.lensTaps, parts: parts, into: commands, timer: timer)
     }
 
@@ -428,7 +432,7 @@ public final class Renderer {
         encoder.setFragmentBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 2)
         encoder.setFragmentBytes(&lamp, length: MemoryLayout<ShadowUniforms>.stride, index: 3)
         for (index, map) in shadows.maps.enumerated() { encoder.setFragmentTexture(map, index: index) }
-        encoder.setFragmentTexture(occlusion.result, index: 2)
+        encoder.setFragmentTexture(profile.occlusionTaps > 0 ? occlusion.result : nil, index: 2)
         picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline }
 
         // The air, wherever there is nothing else.
@@ -457,20 +461,21 @@ public final class Renderer {
     private static let hairGrids = Culling.levels.filter { $0 >= 5 }.map { Culling.Grid(level: $0, rows: Culling.tubeRows) }
 
     /// What the shaders and the culling know about a view of the scene in the size of the profile, or a part of it.
-    func view(_ pose: CameraPose, simTime: Double, x: Int, y: Int, width: Int, height: Int) -> (FrameUniforms, Frustum) {
+    func view(_ pose: CameraPose, light: SIMD3<Float> = SIMD3(0, 1, 0), simTime: Double, x: Int, y: Int, width: Int, height: Int) -> (FrameUniforms, Frustum) {
         let space = ViewSpace(pose, width: profile.width, height: profile.height), tile = Tile(x: x, y: y, width: width, height: height)
-        return (uniforms(space, tile: tile, simTime: simTime), space.frustum(tile))
+        return (uniforms(space, light: light, tile: tile, simTime: simTime), space.frustum(tile))
     }
 
-    private func uniforms(_ space: ViewSpace, tile: Tile, simTime: Double) -> FrameUniforms {
+    private func uniforms(_ space: ViewSpace, light: SIMD3<Float>, tile: Tile, simTime: Double) -> FrameUniforms {
         var uniforms = FrameUniforms()
         let position = space.pose.position
         uniforms.clipFromEye = space.clipFromEye(tile)
         uniforms.eyeCell = NodeStore.origin(near: position)
         let cell = SIMD3(Double(uniforms.eyeCell.x), Double(uniforms.eyeCell.y), Double(uniforms.eyeCell.z))
         uniforms.eyeOffset = SIMD4(SIMD3<Float>(position - cell), 0)
-        uniforms.light = SIMD4(space.direction(look.light.direction), 0)
-        uniforms.rim = SIMD4(space.direction(look.light.rimDirection), 0)
+        uniforms.light = SIMD4(light, 0)
+        let rim = space.direction(look.light.rimDirection)
+        uniforms.rim = SIMD4(rim.sum().isFinite ? rim : space.up, 0)
         (uniforms.right, uniforms.up, uniforms.forward) = (SIMD4(space.right, 0), SIMD4(space.up, 0), SIMD4(space.forward, 0))
         uniforms.corner = SIMD2(Float(tile.x), Float(tile.y))
         uniforms.focalPixels = space.focal
@@ -482,6 +487,8 @@ public final class Renderer {
         uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))
         uniforms.timeStep = Float(timeStep)
+        let beats = simTime * Double(look.sound(\.glow.crestSpeed) / max(look.sound(\.glow.crestSpacing), 1e-3)), beat = beats.rounded(.down)
+        (uniforms.beat, uniforms.beatPart) = (Int32(truncatingIfNeeded: Int(beat)), Float(beats - beat))
         return uniforms
     }
 

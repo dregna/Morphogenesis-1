@@ -18,7 +18,7 @@ extension RenderTests {
     /// Draws a frame and waits until the renderer knows how it went.
     private func draw(_ renderer: Renderer, at time: Double) throws {
         let target = try target(renderer)
-        try renderer.encode(pose: nearPose, simTime: time, into: target)
+        try renderer.encode(pose: nearPose, light: noon, simTime: time, into: target)
         target.commands.commit()
         target.commands.waitUntilCompleted()
     }
@@ -30,6 +30,24 @@ extension RenderTests {
         #expect(a.count == b.count)
         let different = b.keys.filter { id in a[id]?.agrees(with: b[id]!) != true }
         #expect(different.isEmpty, "\(different.count) limbs differ")
+    }
+
+    /// Passes can be timed while several frames are under way, each with passes of its own.
+    @Test(.enabled(if: hasGPU, noGPU)) func passesAreTimedWithFramesInFlight() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 60)
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        renderer.timesPasses = true
+        var last: MTLCommandBuffer?
+        for index in 0..<300 {
+            (renderer.profile.hasBloom, renderer.profile.shadowSize) = (index % 2 == 0, index % 3 == 0 ? 0 : 256)
+            let target = try target(renderer)
+            try renderer.encode(pose: nearPose, light: noon, simTime: organism.time, into: target)
+            target.commands.commit()
+            last = target.commands
+        }
+        last?.waitUntilCompleted()
+        #expect(renderer.stats.passTimes.allSatisfy { $0.seconds >= 0 && $0.seconds < 1 })
+        #expect(renderer.stats.passTimes.contains { $0.name == "surface" } || PassTimer(device: renderer.device) == nil)
     }
 
     /// While a display sleeps nothing is drawn, but the organism goes on. What the GPU has in the
@@ -131,14 +149,14 @@ extension RenderTests {
         try renderer.apply(SceneBuilder().delta(from: organism))
         try draw(renderer, at: organism.time)
         // These have nothing to upload.
-        for _ in 0..<5 { try renderer.encode(pose: nearPose, simTime: organism.time, into: target(renderer)) }
+        for _ in 0..<5 { try renderer.encode(pose: nearPose, light: noon, simTime: organism.time, into: target(renderer)) }
         try draw(renderer, at: organism.time)
         #expect(renderer.revision == organism.revision)
 
         organism.step()
         let builder = SceneBuilder()
         try renderer.apply(builder.delta(from: organism))
-        try renderer.encode(pose: nearPose, simTime: organism.time, into: target(renderer))
+        try renderer.encode(pose: nearPose, light: noon, simTime: organism.time, into: target(renderer))
         organism.step()
         #expect(throws: RenderError.self) { try renderer.apply(builder.delta(from: organism)) }
         #expect(renderer.revision == nil)
@@ -146,7 +164,7 @@ extension RenderTests {
         try draw(renderer, at: organism.time)
         try expectWhole(renderer, organism)
         // And a renderer may go while the last frame was dropped.
-        try renderer.encode(pose: nearPose, simTime: organism.time, into: target(renderer))
+        try renderer.encode(pose: nearPose, light: noon, simTime: organism.time, into: target(renderer))
     }
 
     /// The age of what has just grown is as exact after a hundred years as at the start, for the

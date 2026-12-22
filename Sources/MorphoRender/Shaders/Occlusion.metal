@@ -7,6 +7,8 @@ struct OcclusionUniforms {
     float perPixel;
     /// In pixels of the full picture: how far to look, at most.
     float reach;
+    /// The same for limbs that touch.
+    float contactReach;
     float strength;
     int taps;
 };
@@ -23,7 +25,7 @@ kernel void occlude(uint2 id [[thread_position_in_grid]], constant OcclusionUnif
     int2 last = int2(depth.get_width(), depth.get_height()) - 1;
     int2 pixel = min(int2(2 * id), last);
     if (depth.read(uint2(pixel)) <= 0) {
-        result.write(float4(1, 1e9f, 0, 0), id);
+        result.write(float4(1, 6e4f, 0, 0), id);
         return;
     }
     float3 here = seenAt(uint2(pixel), depth, how);
@@ -48,7 +50,19 @@ kernel void occlude(uint2 id [[thread_position_in_grid]], constant OcclusionUnif
         sum += max(rise, 0.0f) / sqrt(size + 1e-9f) * fades;
     }
     float open = saturate(1 - how.strength * 2 * sum / float(how.taps));
-    result.write(float4(open, here.z, 0, 0), id);
+    // What rises steeply right beside the place, with no gap in between, is another limb that this one
+    // cuts into. The nearer the more.
+    float2 bend = 0;
+    for (int i = 0; i < 8; i++) {
+        float part = 0.25f + 0.75f * float(i & 1), angle = turn + 0.25f * M_PI_F * float(i);
+        float2 way = float2(cos(angle), sin(angle));
+        int2 spot = pixel + int2(rint(how.contactReach * part * way));
+        if (any(spot < 0) || any(spot > last)) continue;
+        float3 away = seenAt(uint2(spot), depth, how) - here;
+        float size = length(away), wide = how.contactReach * part * how.perPixel * here.z;
+        bend -= way * smoothstep(0.05f, 0.4f, dot(away, normal) / size) * (1 - smoothstep(1.5f, 3.0f, size / wide));
+    }
+    result.write(float4(open, here.z, bend / max(length(bend), 2.5f)), id);
 }
 
 /// Averages over the pattern of 4 × 4 directions, but not across the outline of a limb.
@@ -56,14 +70,16 @@ kernel void smoothOcclusion(uint2 id [[thread_position_in_grid]], texture2d<floa
                             texture2d<float, access::write> result [[texture(1)]]) {
     int2 last = int2(rough.get_width(), rough.get_height()) - 1;
     if (any(int2(id) > last)) return;
-    float distance = rough.read(id).y, sum = 0, total = 0;
+    float distance = rough.read(id).y, total = 0;
+    // The bend on the two sides of a line is opposite. So its direction and its strength are averaged apart.
+    float4 sum = 0;
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
-            float2 value = rough.read(uint2(clamp(int2(id) + int2(x, y), 0, last))).xy;
+            float4 value = rough.read(uint2(clamp(int2(id) + int2(x, y), 0, last)));
             float weight = (abs(x) == 2 ? 0.5f : 1.0f) * (abs(y) == 2 ? 0.5f : 1.0f) * exp2(-40 * abs(value.y / distance - 1));
-            sum += weight * value.x;
+            sum += weight * float4(value.xzw, length(value.zw));
             total += weight;
         }
     }
-    result.write(float4(sum / total, distance, 0, 0), id);
+    result.write(float4(sum.x / total, distance, sum.yz * (sum.w / (total * max(length(sum.yz), 1e-6f)))), id);
 }

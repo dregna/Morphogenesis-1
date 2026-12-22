@@ -44,7 +44,7 @@ extension RenderTests {
         for profile in smallProfiles {
             let pictures = try renderers.map { renderer -> [UInt8] in
                 renderer.profile = profile
-                return pixels(try Offscreen.render(renderer, pose: view, simTime: organism.time))
+                return pixels(try Offscreen.render(renderer, pose: view, light: noon, simTime: organism.time))
             }
             #expect(pictures[0] == pictures[1])
             // Ivory is far brighter than the air ever is.
@@ -58,7 +58,7 @@ extension RenderTests {
         for _ in 0..<20 {
             organism.advance(ticks: 10)
             try renderers[0].apply(builder.delta(from: organism))
-            _ = try Offscreen.render(renderers[0], pose: view, simTime: organism.time - 0.05)
+            _ = try Offscreen.render(renderers[0], pose: view, light: noon, simTime: organism.time - 0.05)
         }
         untouched.advance(ticks: 200)
         #expect(organism.stateDigest() == untouched.stateDigest())
@@ -72,8 +72,8 @@ extension RenderTests {
         try renderer.apply(SceneBuilder().delta(from: organism))
         renderer.profile = smallProfiles[1]
         let view = pose(of: organism)
-        let whole = pixels(try Offscreen.render(renderer, pose: view, simTime: organism.time))
-        let tiled = pixels(try Offscreen.render(renderer, pose: view, simTime: organism.time, largestTile: 128))
+        let whole = pixels(try Offscreen.render(renderer, pose: view, light: noon, simTime: organism.time))
+        let tiled = pixels(try Offscreen.render(renderer, pose: view, light: noon, simTime: organism.time, largestTile: 128))
         let different = zip(whole, tiled).filter { abs(Int($0) - Int($1)) > 2 }.count
         #expect(different < whole.count / 1000, "\(different) of \(whole.count)")
     }

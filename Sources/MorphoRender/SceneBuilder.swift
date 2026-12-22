@@ -65,17 +65,17 @@ public final class SceneBuilder {
 
         let known = Dictionary(uniqueKeysWithValues: updated.map { ($0.id, $0) })
         let updates = Set(known.keys).union(rerooted).sorted().map { id in
-            limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil, economyTime: organism.economyTime)
+            limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
         return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep,
                           limbs: updates, removed: removed)
     }
 
-    private func limbUpdate(_ form: LimbForm, _ branch: Branch, isUpdated: Bool, economyTime: Double) -> LimbUpdate {
+    private func limbUpdate(_ form: LimbForm, _ branch: Branch, isUpdated: Bool) -> LimbUpdate {
         let firstShape = isUpdated ? form.firstNewShape : form.shapes.count
         let hasNewNodes = firstShape < form.shapes.count, hasNewGirths = isUpdated && form.hasNewGirths
         return LimbUpdate(
-            id: form.id, host: form.rooting.host, record: form.record(of: branch, tick: tick, economyTime: economyTime), firstShape: firstShape,
+            id: form.id, host: form.rooting.host, record: form.record(of: branch, tick: tick), firstShape: firstShape,
             shapes: Array(form.shapes[firstShape...]),
             origins: hasNewNodes ? Array(form.origins[(firstShape / NodeStore.nodesPerPage)...]) : [],
             girths: hasNewGirths ? form.girths : [],

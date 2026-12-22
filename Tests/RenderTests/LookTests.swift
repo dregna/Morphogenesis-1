@@ -14,7 +14,7 @@ extension RenderTests {
         #expect(same == look)
         look.skin.strandCount = 31
         look.tissue.ivory = LookConfig.color(0x102030)
-        look.light.direction = SIMD3(1, 2, 3)
+        look.light.rimDirection = SIMD3(1, 2, 3)
         look.glow.pulse = 0.25
         look.atmosphere.haze = SIMD3(0.5, 0.25, 0.125)
         look.film.vignette = 0
@@ -22,6 +22,35 @@ extension RenderTests {
         let decoded = try JSONDecoder().decode(LookConfig.self, from: JSONEncoder().encode(look))
         #expect(decoded == look)
         #expect(decoded != LookConfig())
+    }
+
+    /// Old looks go on working when there are new values, and a slip of the pen is not passed over.
+    @Test func looksNeedNotBeComplete() throws {
+        func look(_ text: String) throws -> LookConfig { try JSONDecoder().decode(LookConfig.self, from: Data(text.utf8)) }
+        #expect(try look("{}") == LookConfig())
+        var wanted = LookConfig()
+        wanted.film.bloom = 1
+        wanted.glow.ember = SIMD3(1, 0.5, 0.25)
+        #expect(try look(#"{"film":{"bloom":1},"glow":{"ember":[1,0.5,0.25]}}"#) == wanted)
+        for wrong in [#"{"film":{"blom":1}}"#, #"{"flim":{"bloom":1}}"#, #"{"flim":{}}"#, #"{"film":{"bloom":[1,2,3]}}"#, #"{"film":{"bloom":"much"}}"#] {
+            #expect(throws: DecodingError.self) { try look(wrong) }
+        }
+    }
+
+    /// Values that make no sense do not turn everything black, nor into something that is no number.
+    @Test func looksCannotSpoilThePicture() {
+        func numbers(_ look: LookConfig) -> [Float] {
+            var uniforms = LookUniforms(look)
+            return withUnsafeBytes(of: &uniforms) { Array($0.bindMemory(to: Float.self)) }
+        }
+        var look = LookConfig()
+        (look.film.bloom, look.skin.strandCount, look.light.key.y, look.light.lampSize) = (.nan, .infinity, .nan, .nan)
+        #expect(numbers(look) == numbers(LookConfig()))
+        #expect(look.sound(\.light.lampSize) == LookConfig().light.lampSize)
+        look = LookConfig()
+        (look.glow.crestSpacing, look.glow.crestLength, look.tissue.matureAge, look.skin.poreCount) = (0, 0, 0, -3)
+        let uniforms = LookUniforms(look)
+        #expect(uniforms.crestSpacing > 0 && uniforms.crestLength > 0 && uniforms.matureAge > 0 && uniforms.poreCount == 1)
     }
 
     /// By default it is ivory in dark teal, and amber inside.
@@ -53,7 +82,7 @@ extension RenderTests {
                 (profile.width, profile.height) = (160, 90)
                 change(&profile)
                 renderer.profile = profile
-                let image = try Offscreen.render(renderer, pose: view, simTime: organism.time)
+                let image = try Offscreen.render(renderer, pose: view, light: noon, simTime: organism.time)
                 let bytes = [UInt8](image.dataProvider!.data! as Data)
                 let bright = stride(from: 2, to: bytes.count, by: 4).filter { bytes[$0] > 60 }.count
                 #expect(bright > 100, "\(kind) without \(name)")
@@ -63,13 +92,16 @@ extension RenderTests {
 
     // MARK: The weave
 
-    /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`.
-    private func work(out code: String, for inputs: [SIMD4<Float>]) throws -> [SIMD2<Float>] {
-        let device = try #require(MTLCreateSystemDefaultDevice())
+    /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`. It may use
+    /// `frame`, and `records` if there is a renderer that has some.
+    private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil) throws
+        -> [SIMD2<Float>] {
+        let device = try renderer?.device ?? #require(MTLCreateSystemDefaultDevice())
         let library = try ShaderLibrary.make(device: device, appending: """
 
             kernel void workOut(uint id [[thread_position_in_grid]], const device float4 *inputs [[buffer(0)]],
-                                constant LookUniforms &look [[buffer(1)]], device float2 *result [[buffer(2)]]) {
+                                constant LookUniforms &look [[buffer(1)]], device float2 *result [[buffer(2)]],
+                                constant FrameUniforms &frame [[buffer(3)]], const device LimbRecord *records [[buffer(4)]]) {
                 float4 p = inputs[id];
                 float2 found;
                 \(code)
@@ -77,13 +109,17 @@ extension RenderTests {
             }
             """)
         let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "workOut")!)
-        var look = LookUniforms(LookConfig())
+        var look = LookUniforms(LookConfig()), frame = frame
         let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!
-        let commands = device.makeCommandQueue()!.makeCommandBuffer()!, encoder = commands.makeComputeCommandEncoder()!
+        let commands = (renderer?.queue ?? device.makeCommandQueue()!).makeCommandBuffer()!
+        renderer?.store.staging.flush(into: commands)
+        let encoder = commands.makeComputeCommandEncoder()!
         encoder.setComputePipelineState(pipeline)
         encoder.setBuffer(device.makeBuffer(bytes: inputs, length: 16 * inputs.count), offset: 0, index: 0)
         encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 1)
         encoder.setBuffer(output, offset: 0, index: 2)
+        encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 3)
+        encoder.setBuffer(renderer?.store.records.buffer ?? output, offset: 0, index: 4)
         encoder.dispatchThreads(MTLSize(width: inputs.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         encoder.endEncoding()
         commands.commit()
@@ -225,24 +261,58 @@ extension RenderTests {
 
     // MARK: Living light
 
+    /// A crest of energy runs from a host into the limbs that rise from it without a leap.
+    @Test(.enabled(if: hasGPU, noGPU)) func energyPassesThroughJoints() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 200)
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let frame = renderer.view(nearPose, simTime: organism.time, x: 0, y: 0, width: 64, height: 64).0
+        let limbs = renderer.store.limbs.filter { $0.record.host != LimbRecord.noLimb }, records = renderer.store.limbs.map(\.record)
+        #expect(limbs.count > 50)
+        func flows(_ places: [SIMD4<Float>]) throws -> [SIMD2<Float>] {
+            try work(out: "Flow flow = flowAt(records, uint(p.x), p.y, frame); found = float2(flow.path, flow.power);", for: places, frame: frame, of: renderer)
+        }
+        let begins = try flows(limbs.map { SIMD4(Float($0.index), $0.root(at: frame).exit * $0.record.spacing, 0, 0) })
+        let hosts = try flows(limbs.map { limb in
+            SIMD4(Float(limb.record.host), limb.root(at: frame).seat * records[Int(limb.record.host)].spacing, 0, 0)
+        })
+        var isAlike = true
+        for (limb, host) in zip(begins, hosts) { isAlike = isAlike && abs(limb.x - host.x) < 0.02 && abs(limb.y - host.y) < 0.01 }
+        #expect(isAlike)
+
+        // And from there it goes on, always outward.
+        let trunk = limbs.max { $0.record.length < $1.record.length }!, steps = 500
+        let way = try flows((0...steps).map { SIMD4(Float(trunk.index), trunk.record.length * Float($0) / Float(steps), 0, 0) })
+        #expect(zip(way, way.dropFirst()).allSatisfy { $0.x <= $1.x })
+    }
+
+    /// Crests glide along the body and through time, also from one beat to the next.
+    @Test(.enabled(if: hasGPU, noGPU)) func crestsDoNotLeap() throws {
+        let code = "found.x = crestAt(p.x, as_type<int>(0x7ffffff0u + uint(p.y)), fract(p.y), look);"
+        let steps = 20_000
+        let along = try work(out: code, for: (0..<steps).map { SIMD4(Float($0) * 0.02, 17.3, 0, 0) }).map(\.x)
+        let later = try work(out: code, for: (0..<steps).map { SIMD4(83, Float($0) * 0.001, 0, 0) }).map(\.x)
+        for crests in [along, later] {
+            #expect(zip(crests, crests.dropFirst()).allSatisfy { abs($0 - $1) < 0.05 })
+            // Most of the body is dark at any time, and yet some light goes by.
+            #expect(crests.max()! > 0.3)
+            #expect(crests.filter { $0 > 0.15 }.count < steps / 8)
+        }
+    }
+
     /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.
     @Test func livingLightDoesNotLeap() throws {
-        let organism = grown(seed: 1, to: 200), builder = SceneBuilder(), step = organism.config.timeStep
+        let organism = grown(seed: 1, to: 200), builder = SceneBuilder()
         var known: [BranchID: LimbRecord] = [:]
         for limb in builder.delta(from: organism).limbs { known[limb.id] = limb.record }
-        func shown(_ record: LimbRecord, at tick: Int32) -> (glow: Float, phase: Double) {
-            let ticks = Float(tick - record.lifeTick), share = min(ticks / record.lifeTicks, 1)
-            return (record.lifeBefore.mixed(with: record.life, share).glow,
-                    Double(record.pulsePhase) + Double(ticks) * step * Double(record.pulseVelocity) + Double(record.pulseLag * (1 - share)))
+        func glow(_ record: LimbRecord, at tick: Int32) -> Float {
+            record.lifeBefore.mixed(with: record.life, min(Float(tick - record.lifeTick) / record.lifeTicks, 1)).glow
         }
         var changes = 0
         for _ in 0..<40 {
             organism.advance(ticks: 5)
             for limb in builder.delta(from: organism).limbs {
                 if let old = known[limb.id] {
-                    let a = shown(old, at: limb.record.lifeTick), b = shown(limb.record, at: limb.record.lifeTick)
-                    #expect(abs(a.glow - b.glow) < 1e-3)
-                    #expect(abs((a.phase - b.phase).remainder(dividingBy: 2 * .pi)) < 1e-3)
+                    #expect(abs(glow(old, at: limb.record.lifeTick) - glow(limb.record, at: limb.record.lifeTick)) < 1e-3)
                     if old.life != limb.record.life { changes += 1 }
                 }
                 known[limb.id] = limb.record

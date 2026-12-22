@@ -51,7 +51,6 @@ struct LimbRoot: Equatable {
     var width: Float = 0
 }
 
-/// Everything about one limb.
 /// How a limb lives. The organism works this out in steps, some seconds apart.
 struct LimbLife: Equatable {
     var glow: Float = 0
@@ -69,6 +68,7 @@ struct LimbLife: Equatable {
     }
 }
 
+/// Everything about one limb.
 struct LimbRecord: Equatable {
     /// Slot of the node before the first one. The limb's nodes follow it, then the node ahead of
     /// the tip, then one more.
@@ -111,12 +111,6 @@ struct LimbRecord: Equatable {
 
     var lifeBefore = LimbLife()
     var life = LimbLife()
-
-    /// Of its energy pulses in radians, at the time `lifeTick`, and what is added at that time so
-    /// that they go on from where they were. That fades like `lifeBefore`.
-    var pulsePhase: Float = 0
-    var pulseVelocity: Float = 0
-    var pulseLag: Float = 0
 
     /// Of the chance in its skin. Follows from its ID.
     var seed: UInt32 = 0
@@ -206,6 +200,10 @@ struct FrameUniforms {
     var blur: Float = 0
     /// The upper left pixel of the tile that is drawn, in the whole picture.
     var corner = SIMD2<Float>.zero
+    /// How many crests of energy have set out from the root since the beginning, and the part of the
+    /// way to the next. The count wraps around.
+    var beat: Int32 = 0
+    var beatPart: Float = 0
 }
 
 /// The two maps of what the key light sees: a fine one of what is in focus, and a wide one.
@@ -225,6 +223,7 @@ struct OcclusionUniforms {
     var middle = SIMD2<Float>.zero
     var perPixel: Float = 0
     var reach: Float = 0
+    var contactReach: Float = 0
     var strength: Float = 0
     var taps: Int32 = 0
 }

@@ -33,7 +33,6 @@ struct GPUTypesTests {
                 ("bornTick", \.bornTick), ("pathDistance", \.pathDistance), ("scale", \.scale), ("state", \.state),
                 ("generation", \.generation), ("lifeTick", \.lifeTick), ("lifeTicks", \.lifeTicks),
                 ("lifeBefore", \.lifeBefore), ("life", \.life),
-                ("pulsePhase", \.pulsePhase), ("pulseVelocity", \.pulseVelocity), ("pulseLag", \.pulseLag),
                 ("seed", \.seed),
             ]),
             Layout(CollarColumn.self, [
@@ -50,14 +49,15 @@ struct GPUTypesTests {
                 ("clipFromEye", \.clipFromEye), ("eyeCell", \.eyeCell), ("eyeOffset", \.eyeOffset), ("light", \.light), ("rim", \.rim),
                 ("right", \.right), ("up", \.up), ("forward", \.forward), ("focalPixels", \.focalPixels), ("tolerance", \.tolerance),
                 ("minimumRadius", \.minimumRadius), ("focusDistance", \.focusDistance), ("tick", \.tick), ("tickFraction", \.tickFraction),
-                ("timeStep", \.timeStep), ("blur", \.blur), ("corner", \.corner),
+                ("timeStep", \.timeStep), ("blur", \.blur), ("corner", \.corner), ("beat", \.beat),
+                ("beatPart", \.beatPart),
             ]),
             Layout(ShadowUniforms.self, [
                 ("clipFromEye", \.clipFromEye), ("texel", \.texel), ("uvPerUnit", \.uvPerUnit), ("size", \.size), ("search", \.search),
                 ("lamp", \.lamp),
             ]),
             Layout(OcclusionUniforms.self, [
-                ("middle", \.middle), ("perPixel", \.perPixel), ("reach", \.reach), ("strength", \.strength), ("taps", \.taps),
+                ("middle", \.middle), ("perPixel", \.perPixel), ("reach", \.reach), ("contactReach", \.contactReach), ("strength", \.strength), ("taps", \.taps),
             ]),
             Layout(LensUniforms.self, [("widest", \.widest), ("taps", \.taps)]),
             Layout(LookUniforms.self, [
@@ -67,14 +67,14 @@ struct GPUTypesTests {
                 ("strandGrowth", \.strandGrowth), ("swayStrands", \.swayStrands), ("swayLength", \.swayLength), ("gather", \.gather),
                 ("poreCount", \.poreCount), ("poreLength", \.poreLength), ("poreGirth", \.poreGirth), ("poreAge", \.poreAge), ("relief", \.relief),
                 ("streakPixels", \.streakPixels), ("strandContrast", \.strandContrast), ("gapOpenness", \.gapOpenness),
-                ("poreOpenness", \.poreOpenness), ("matureAge", \.matureAge), ("aging", \.aging), ("sheen", \.sheen), ("shineWidth", \.shineWidth),
+                ("poreOpenness", \.poreOpenness), ("matureAge", \.matureAge), ("oldAge", \.oldAge), ("aging", \.aging), ("sheen", \.sheen), ("shineWidth", \.shineWidth),
                 ("wrap", \.wrap), ("scatterDepth", \.scatterDepth), ("innerWarmth", \.innerWarmth), ("glow", \.glow), ("glowReach", \.glowReach),
                 ("glowThrough", \.glowThrough), ("birthGlow", \.birthGlow), ("birthGlowTime", \.birthGlowTime), ("healingGlow", \.healingGlow),
-                ("pulseGlow", \.pulseGlow), ("pulseLength", \.pulseLength), ("emberGlow", \.emberGlow), ("emberShare", \.emberShare),
+                ("pulseGlow", \.pulseGlow), ("crestSpacing", \.crestSpacing), ("crestLength", \.crestLength), ("emberGlow", \.emberGlow), ("emberShare", \.emberShare),
                 ("hazeStart", \.hazeStart), ("hazeDensity", \.hazeDensity), ("hazeLimit", \.hazeLimit), ("shafts", \.shafts),
                 ("exposure", \.exposure), ("bloom", \.bloom), ("bloomThreshold", \.bloomThreshold), ("vignette", \.vignette), ("grain", \.grain),
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
-                ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet),
+                ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
             ]),
         ]
     }

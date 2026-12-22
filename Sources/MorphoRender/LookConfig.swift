@@ -3,6 +3,8 @@ import simd
 
 /// How the organism is presented: its material, its light, the air around it and the lens. None of
 /// it bears on the organism. Colours are linear; `LookConfig.color` turns the codes of SPEC section 11 into such.
+///
+/// Of a saved look, what is missing has its default. What is not known is an error.
 public struct LookConfig: Codable, Equatable {
     public var skin = Skin()
     public var tissue = Tissue()
@@ -14,17 +16,66 @@ public struct LookConfig: Codable, Equatable {
 
     public init() {}
 
+    public init(from decoder: Decoder) throws {
+        let given = try decoder.singleValueContainer().decode([String: [String: Setting]].self)
+        var all = try JSONDecoder().decode([String: [String: Setting]].self, from: JSONEncoder().encode(LookConfig()))
+        for (part, settings) in given {
+            for (name, setting) in settings where all[part]?[name] == nil || all[part]?[name]?.count != setting.count {
+                let problem = all[part] == nil ? "there is no \"\(part)\"" : all[part]?[name] == nil ? "there is no \"\(name)\" in \"\(part)\""
+                    : "\"\(name)\" in \"\(part)\" takes \(all[part]![name]!.count == 1 ? "one number" : "three numbers")"
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: problem))
+            }
+            if all[part] == nil {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "there is no \"\(part)\""))
+            }
+            all[part]!.merge(settings) { $1 }
+        }
+        func part<Part: Decodable>(_ name: String) throws -> Part { try JSONDecoder().decode(Part.self, from: JSONEncoder().encode(all[name])) }
+        skin = try part("skin")
+        tissue = try part("tissue")
+        light = try part("light")
+        glow = try part("glow")
+        atmosphere = try part("atmosphere")
+        film = try part("film")
+        hairs = try part("hairs")
+    }
+
+    /// A number, or the three of a colour or direction.
+    private enum Setting: Codable {
+        case one(Float), three(SIMD3<Float>)
+
+        var count: Int {
+            if case .one = self { return 1 }
+            return 3
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let number = try? container.decode(Float.self) { self = .one(number) } else { self = .three(try container.decode(SIMD3<Float>.self)) }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .one(let number): try container.encode(number)
+            case .three(let numbers): try container.encode(numbers)
+            }
+        }
+    }
+
     /// The weave of the strands, which is the detail of the surface.
     public struct Skin: Codable, Equatable {
         /// Strands around a limb of radius `strandRadius`.
         public var strandCount: Float = 64
+        /// The radius at which `strandCount` holds.
         public var strandRadius: Float = 0.6
-        /// Their number grows as this power of the radius.
+        /// The number of strands grows as this power of the radius.
         public var strandGrowth: Float = 0.4
-        /// How far strands sway from the straight way, in their own widths, and over what length.
+        /// How far strands sway from the straight way, in their own widths.
         public var swayStrands: Float = 5
+        /// Over what length they do so, in widths of a strand.
         public var swayLength: Float = 110
-        /// How much strands gather into bundles: 0 not at all, near 1 as far as they can.
+        /// How much strands gather into bundles: 0 not at all, 1 as far as they can.
         public var gather: Float = 0.42
         /// Pores around a limb, whatever its girth.
         public var poreCount: Float = 16
@@ -44,55 +95,71 @@ public struct LookConfig: Codable, Equatable {
 
     /// The matter that strands consist of.
     public struct Tissue: Codable, Equatable {
-        /// Strands: when new, when grown, and when old.
+        /// Strands when new.
         public var pearl = LookConfig.color(0xF8F3E7)
+        /// Strands when grown.
         public var ivory = LookConfig.color(0xF2E6CA)
+        /// Strands when old.
         public var champagne = LookConfig.color(0xE6CDA2)
-        /// What is seen between strands, and further down.
+        /// What is seen just below the strands.
         public var gold = LookConfig.color(0xE8B967)
+        /// What is seen further down between them.
         public var amber = LookConfig.color(0xD98725)
+        /// What is seen deepest, and a breath of it in the oldest strands.
         public var bronze = LookConfig.color(0x81502E)
-        /// Seconds in which tissue matures, and how far it goes from ivory toward champagne.
-        public var matureAge: Float = 500
-        public var aging: Float = 0
+        /// Seconds in which tissue goes from pearl to ivory, and loses its cool shimmer.
+        public var matureAge: Float = 350
+        /// Seconds in which it goes on toward champagne and becomes denser.
+        public var oldAge: Float = 2500
+        /// How far it goes there: 0 stays ivory, 1 gets to champagne.
+        public var aging: Float = 0.75
         /// Difference in shade from strand to strand.
         public var strandContrast: Float = 0.14
-        /// How much light from around reaches down between strands, and into pores.
+        /// How much light from around reaches down between strands.
         public var gapOpenness: Float = 0.3
+        /// How much light from around reaches down into pores.
         public var poreOpenness: Float = 0.7
-        /// Strength of the soft highlight, and how narrow it is.
+        /// Strength of the soft highlight.
         public var sheen: Float = 0.05
+        /// How narrow the highlight is on grown tissue; on new tissue it is narrower, on old broader.
         public var shineWidth: Float = 14
         /// How strongly the finest fibres shine toward the outline.
         public var velvet: Float = 1.2
         /// Limbs about as stout as this and finer are closed, and light shines through them.
         public var fineRadius: Float = 0.10
-        /// How deep light gets into tissue, in units of the world, and what colour it takes on.
+        /// How deep light gets into tissue, in units of the world.
         public var scatterDepth: Float = 0.3
+        /// The colour that light takes on there.
         public var scatter = SIMD3<Float>(0.5, 0.25, 0.08)
 
         public init() {}
     }
 
-    /// Light that falls on the organism. Directions are relative to the observer: right, up, back.
+    /// Light that falls on the organism. The direction of the
+    /// key light is no matter of the look: each frame is given its own.
     public struct Light: Codable, Equatable {
-        /// Toward the warm key light, and its colour and strength.
-        public var direction = SIMD3<Float>(-0.62, 0.74, 0.22)
+        /// Colour and strength of the warm key light.
         public var key = SIMD3<Float>(2.6, 2.36, 2.42)
-        /// How far light reaches around into the shade.
+        /// How far the key light reaches around into the shade.
         public var wrap: Float = 0.3
         /// How wide shadows become per distance from what casts them.
         public var lampSize: Float = 0.16
-        /// Toward where the cool rims are lit from.
+        /// Toward where the cool rims are lit from, relative to the observer: right, up, back.
         public var rimDirection = SIMD3<Float>(0.5, 0.5, -0.7)
+        /// Colour and strength of the cool rims.
         public var rim = SIMD3<Float>(0.35, 0.95, 1.15)
-        /// From the surroundings, from below and from above.
+        /// Light of the surroundings from below.
         public var ambientLow = SIMD3<Float>(0.07, 0.125, 0.145)
+        /// Light of the surroundings from above.
         public var ambientHigh = SIMD3<Float>(0.24, 0.35, 0.39)
-        /// How dark places become that limbs close in, and how far away these may be, as a share of
-        /// the height of the picture.
+        /// How dark places become that limbs close in.
         public var occlusion: Float = 1.0
+        /// How far away the limbs may be that do so, as a share of the height of the picture.
         public var occlusionReach: Float = 0.09
+        /// How much two limbs that touch bend toward each other and darken where they meet; 0 is a hard line.
+        public var contact: Float = 0.9
+        /// How far from the line that is to be seen, as a share of the height of the picture.
+        public var contactReach: Float = 0.014
 
         public init() {}
     }
@@ -101,24 +168,33 @@ public struct LookConfig: Codable, Equatable {
     public struct Glow: Codable, Equatable {
         /// Strength of all of it.
         public var strength: Float = 1
-        /// Its colour, and that of its brightest places.
+        /// Its colour.
         public var ember = SIMD3<Float>(1.0, 0.31, 0.03)
+        /// The colour of its brightest places.
         public var core = SIMD3<Float>(1.0, 0.43, 0.07)
-        /// At growing tips, and how far it reaches from there, at scale 1.
+        /// Strength at growing tips.
         public var tip: Float = 6
+        /// How far it reaches from there, at scale 1.
         public var reach: Float = 3
         /// How strongly it comes through strands, compared with the gaps between them.
         public var through: Float = 0.03
-        /// Where a limb has just emerged, and the seconds in which that fades.
+        /// Strength where a limb has just emerged.
         public var birth: Float = 3
+        /// Seconds in which that fades.
         public var birthTime: Float = 60
-        /// Where wounds heal.
+        /// Strength where wounds heal.
         public var healing: Float = 0.8
-        /// Pulses of energy, and the distance from one to the next at scale 1.
-        public var pulse: Float = 1.3
-        public var pulseLength: Float = 34
-        /// Embers in old tissue, and the share of pores that have one.
+        /// Strength of the brightest crests of energy that travel out from the root.
+        public var pulse: Float = 1.6
+        /// Distance from one crest to the next along the body, on average.
+        public var crestSpacing: Float = 42
+        /// How fast they travel, in units of the world per second. A change makes them leap once.
+        public var crestSpeed: Float = 1.5
+        /// Length of the light that a crest trails behind it.
+        public var crestLength: Float = 3.5
+        /// Strength of the embers in old tissue.
         public var embers: Float = 9
+        /// Share of pores that have one.
         public var emberShare: Float = 0.035
         /// Warmth of all gaps and pores, from light that came in elsewhere.
         public var innerWarmth: Float = 0.16
@@ -128,14 +204,17 @@ public struct LookConfig: Codable, Equatable {
 
     /// What is around the organism. Distances count by the distance in focus.
     public struct Atmosphere: Codable, Equatable {
-        /// The background at its darkest, and the haze.
+        /// The background at its darkest, which is below.
         public var deep = SIMD3<Float>(0.005, 0.018, 0.022)
+        /// The haze, and the background above.
         public var haze = SIMD3<Float>(0.015, 0.078, 0.084)
-        /// Where haze begins to veil, how fast it thickens, and how much it may hide.
+        /// Where haze begins to veil.
         public var hazeStart: Float = 0.92
+        /// How fast it thickens.
         public var hazeDensity: Float = 1.1
+        /// How much it may hide at most.
         public var hazeLimit: Float = 0.9
-        /// Faint light from above.
+        /// Faint light that falls in from above.
         public var shafts: Float = 1.4
 
         public init() {}
@@ -143,9 +222,11 @@ public struct LookConfig: Codable, Equatable {
 
     /// The lens and the film.
     public struct Film: Codable, Equatable {
+        /// Brightness of the whole picture; twice as much is one stop.
         public var exposure: Float = 1
-        /// Glow around bright light, and how bright that has to be.
+        /// Strength of the glow around bright light.
         public var bloom: Float = 0.6
+        /// How bright light has to be to have one.
         public var bloomThreshold: Float = 1.6
         /// Darkening of the corners.
         public var vignette: Float = 0.35
@@ -163,9 +244,15 @@ public struct LookConfig: Codable, Equatable {
         public var length: Float = 3
         /// Share of the places for hairs that have one.
         public var density: Float = 0.8
+        /// How brightly they catch the light.
         public var brightness: Float = 0.8
 
         public init() {}
+    }
+
+    /// A value that is used outside of `LookUniforms`; its default if it is no number.
+    func sound(_ value: KeyPath<LookConfig, Float>) -> Float {
+        self[keyPath: value].isFinite ? self[keyPath: value] : LookConfig()[keyPath: value]
     }
 
     /// Linear from a code such as 0xF2E6CA.
@@ -187,16 +274,42 @@ struct LookUniforms {
     var swayLength, gather, poreCount, poreLength: Float
     var poreGirth, poreAge, relief, streakPixels: Float
     var strandContrast, gapOpenness, poreOpenness, matureAge: Float
-    var aging, sheen, shineWidth, wrap: Float
+    var oldAge, aging, sheen, shineWidth, wrap: Float
     var scatterDepth, innerWarmth, glow, glowReach: Float
     var glowThrough, birthGlow, birthGlowTime, healingGlow: Float
-    var pulseGlow, pulseLength, emberGlow, emberShare: Float
+    var pulseGlow, crestSpacing, crestLength, emberGlow, emberShare: Float
     var hazeStart, hazeDensity, hazeLimit, shafts: Float
     var exposure, bloom, bloomThreshold, vignette: Float
     var grain, hairLength, hairDensity, hairLight: Float
-    var tipGlow, fineRadius, velvet: Float
+    var tipGlow, fineRadius, velvet, contact: Float
 
+    /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
+    /// where there has to be some of a thing there is.
     init(_ look: LookConfig) {
+        self.init(raw: look)
+        let usual = LookUniforms(raw: LookConfig())
+        withUnsafeMutableBytes(of: &self) { mine in
+            withUnsafeBytes(of: usual) { usual in
+                for (index, value) in mine.bindMemory(to: Float.self).enumerated() where !value.isFinite {
+                    mine.storeBytes(of: usual.load(fromByteOffset: 4 * index, as: Float.self), toByteOffset: 4 * index, as: Float.self)
+                }
+            }
+        }
+        // Whole numbers of these, or the pattern would not close around the limb.
+        strandCount = min(max(strandCount.rounded(), 4), 1024)
+        poreCount = min(max(poreCount.rounded(), 1), strandCount)
+        gather = min(max(gather, 0), 1)
+        for divisor in [\LookUniforms.strandRadius, \.swayLength, \.poreLength, \.poreGirth, \.poreAge, \.matureAge, \.oldAge, \.scatterDepth,
+                        \.fineRadius, \.glowReach, \.birthGlowTime, \.crestLength, \.streakPixels, \.hairLength, \.bloomThreshold] {
+            self[keyPath: divisor] = max(self[keyPath: divisor], 1e-3)
+        }
+        strandGrowth = max(strandGrowth, 0.05)
+        // A crest has died away before the next one comes.
+        crestSpacing = max(crestSpacing, 5 * crestLength)
+        shineWidth = max(shineWidth, 1)
+    }
+
+    private init(raw look: LookConfig) {
         func color(_ value: SIMD3<Float>) -> SIMD4<Float> { SIMD4(value, 1) }
         let (skin, tissue, light, glow) = (look.skin, look.tissue, look.light, look.glow)
         (pearl, ivory, champagne) = (color(tissue.pearl), color(tissue.ivory), color(tissue.champagne))
@@ -204,24 +317,21 @@ struct LookUniforms {
         (key, rim, ambientLow, ambientHigh) = (color(light.key), color(light.rim), color(light.ambientLow), color(light.ambientHigh))
         (ember, emberCore) = (color(glow.ember), color(glow.core))
         (deep, haze) = (color(look.atmosphere.deep), color(look.atmosphere.haze))
-        // There have to be some, and whole numbers of them, or the pattern would not close around the limb.
-        strandCount = max(skin.strandCount.rounded(), 4)
-        poreCount = max(skin.poreCount.rounded(), 1)
-        (strandRadius, strandGrowth) = (max(skin.strandRadius, 1e-6), max(skin.strandGrowth, 0.05))
+        (strandCount, poreCount, strandRadius, strandGrowth) = (skin.strandCount, skin.poreCount, skin.strandRadius, skin.strandGrowth)
         (swayStrands, swayLength, gather) = (skin.swayStrands, skin.swayLength, skin.gather)
         (poreLength, poreGirth, poreAge) = (skin.poreLength, skin.poreGirth, skin.poreAge)
         (relief, streakPixels) = (skin.relief, skin.streakPixels)
         (strandContrast, gapOpenness, poreOpenness) = (tissue.strandContrast, tissue.gapOpenness, tissue.poreOpenness)
-        (matureAge, aging, sheen, shineWidth) = (tissue.matureAge, tissue.aging, tissue.sheen, tissue.shineWidth)
+        (matureAge, oldAge, aging, sheen, shineWidth) = (tissue.matureAge, tissue.oldAge, tissue.aging, tissue.sheen, tissue.shineWidth)
         (wrap, scatterDepth, innerWarmth) = (light.wrap, tissue.scatterDepth, glow.innerWarmth)
         (self.glow, glowReach, glowThrough) = (glow.strength, glow.reach, glow.through)
         (birthGlow, birthGlowTime, healingGlow) = (glow.birth, glow.birthTime, glow.healing)
-        (pulseGlow, pulseLength, emberGlow, emberShare) = (glow.pulse, glow.pulseLength, glow.embers * glow.strength, glow.emberShare)
+        (pulseGlow, crestSpacing, crestLength, emberGlow, emberShare) = (glow.pulse, glow.crestSpacing, glow.crestLength, glow.embers * glow.strength, glow.emberShare)
         (hazeStart, hazeDensity) = (look.atmosphere.hazeStart, look.atmosphere.hazeDensity)
         (hazeLimit, shafts) = (look.atmosphere.hazeLimit, look.atmosphere.shafts)
         (exposure, bloom, bloomThreshold) = (look.film.exposure, look.film.bloom, look.film.bloomThreshold)
         (vignette, grain) = (look.film.vignette, look.film.grain)
-        (tipGlow, fineRadius, velvet) = (glow.tip, max(tissue.fineRadius, 1e-6), tissue.velvet)
+        (tipGlow, fineRadius, velvet, contact) = (glow.tip, tissue.fineRadius, tissue.velvet, light.contact)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
     }
 }

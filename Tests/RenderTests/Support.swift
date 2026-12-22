@@ -12,6 +12,9 @@ let noGPU: Comment = "there is no Metal device here"
 /// One at a time: the GPU is one, and time on it is what some tests wait for.
 @Suite(.serialized) struct RenderTests {}
 
+/// Where the key light stands in tests.
+let noon = SIMD3<Double>(-0.5, 0.8, 0.4)
+
 func grown(seed: UInt64, to age: Double) -> Organism {
     let organism = Organism(seed: seed, config: .standard)
     organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
@@ -36,11 +39,11 @@ extension NodeStore {
                 abs(record[keyPath: member] - other.record[keyPath: member]) <= 2 * step
             }
             guard isNear(\.life.glow, 0.05), isNear(\.life.vigor, 0.05), isNear(\.life.damage, 0.05), isNear(\.life.porosity, 0.05),
-                  isNear(\.pulseVelocity, 0.1), isNear(\.life.decay, 0.01), girths.count == other.girths.count,
+                  isNear(\.life.decay, 0.01), girths.count == other.girths.count,
                   zip(girths, other.girths).allSatisfy({ abs($0 - $1) <= 2 * 0.01 * max($0, $1) }) else { return false }
             var same = self
             same.girths = other.girths
-            for member in [\LimbRecord.life.glow, \.life.vigor, \.life.damage, \.life.porosity, \.life.decay, \.pulseVelocity, \.pulsePhase] {
+            for member in [\LimbRecord.life.glow, \.life.vigor, \.life.damage, \.life.porosity, \.life.decay] {
                 same.record[keyPath: member] = other.record[keyPath: member]
             }
             return same == other
@@ -77,7 +80,7 @@ extension NodeStore {
             (record.lengthTick, record.girthTick, record.rootTick) = (0, 0, 0)
             (record.lengthTicks, record.girthTicks, record.rootTicks) = (0, 0, 0)
             record.rootBefore = LimbRoot()
-            (record.lifeTick, record.pulseLag, record.lifeBefore) = (0, 0, LimbLife())
+            (record.lifeTick, record.lifeBefore) = (0, LimbLife())
             return (limb.id, Settled(record: record, host: host, shapes: read(copies[1], NodeShape.self, nodes),
                                      girths: read(copies[2], NodeGirth.self, nodes).map(\.now),
                                      origins: read(copies[3], SIMD4<Float>.self, pages), collar: limb.collar))

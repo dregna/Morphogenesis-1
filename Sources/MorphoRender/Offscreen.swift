@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import MorphoCamera
+import simd
 
 /// Pictures without a window.
 public enum Offscreen {
@@ -9,8 +10,8 @@ public enum Offscreen {
     public static let largestTile = 2560
 
     /// Draws the scene that `renderer` has, at the size of its profile, and waits for it. `simTime`
-    /// is the moment to show.
-    public static func render(_ renderer: Renderer, pose: CameraPose, simTime: Double, largestTile: Int = largestTile) throws -> CGImage {
+    /// is the moment to show, `light` the direction toward the key light in the world.
+    public static func render(_ renderer: Renderer, pose: CameraPose, light: SIMD3<Double>, simTime: Double, largestTile: Int = largestTile) throws -> CGImage {
         let width = renderer.profile.width, height = renderer.profile.height
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.outputFormat, width: width,
                                                                   height: height, mipmapped: false)
@@ -20,7 +21,7 @@ public enum Offscreen {
               let commands = renderer.queue.makeCommandBuffer() else {
             throw RenderError.outOfMemory("a picture of \(width) × \(height)")
         }
-        try renderer.encode(pose: pose, simTime: simTime, into: FrameTarget(commands: commands, texture: texture), largestTile: largestTile)
+        try renderer.encode(pose: pose, light: light, simTime: simTime, into: FrameTarget(commands: commands, texture: texture), largestTile: largestTile)
         let blit = commands.makeBlitCommandEncoder()!
         blit.synchronize(resource: texture)
         blit.endEncoding()

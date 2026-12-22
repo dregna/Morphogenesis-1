@@ -46,7 +46,8 @@ vertex HairVertex hairVertex(uint vertexIndex [[vertex_id]], uint instance [[ins
 }
 
 fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
-                             const device LimbRecord *records [[buffer(1)]], constant LookUniforms &look [[buffer(2)]]) {
+                             const device LimbRecord *records [[buffer(1)]], constant LookUniforms &look [[buffer(2)]],
+                             texture2d<float> occlusion [[texture(2)]]) {
     float3 forth = normalize(in.forth), out = normalize(in.normal - dot(in.normal, forth) * forth), view = -normalize(in.place);
     float3 across = cross(forth, out), sight = normalize(view - dot(view, forth) * forth);
     // Where the line of sight is nearest to the axis, and how near.
@@ -84,6 +85,13 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     // They are too fine to be seen out of focus.
     float blur = abs(blurAt(dot(in.place, frame.forward.xyz), frame));
     light = min(light, 1.0f) * (1 - smoothstep(0.35f, 0.7f, perPixel)) * (1 - smoothstep(1.0f, 2.5f, blur));
+    // Not where another limb is close behind them: there they stand in a hollow, and out of the light.
+    if (!is_null_texture(occlusion)) {
+        uint2 spot = min(uint2(0.5f * (in.position.xy + frame.corner)), uint2(occlusion.get_width(), occlusion.get_height()) - 1);
+        float4 behind = occlusion.read(spot);
+        float room = (behind.y - dot(in.place, frame.forward.xyz)) / in.reach;
+        light *= max(smoothstep(6.0f, 30.0f, room), 0.5f * behind.x * behind.x * smoothstep(2.0f, 8.0f, room));
+    }
     float3 color = look.hairLight * (look.rim.rgb * 0.3f + 0.16f * look.key.rgb * look.ivory.rgb * saturate(0.4f + dot(normalize(edge), frame.light.xyz)));
     return float4(sound(throughAir(color, in.place, frame, look)), 1) * light;
 }

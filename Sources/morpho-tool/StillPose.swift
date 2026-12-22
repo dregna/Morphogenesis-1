@@ -24,6 +24,13 @@ enum StillPose {
     /// Diameter of the lens as a share of the distance in focus. The same share gives the same blur at every scale.
     private static let lens = 0.016
 
+    /// Toward the key light in the world: from above, and to the left of the front. A view that would have
+    /// it in its face names one of its own, which is as near as can be. Films keep that of their first frame.
+    static func light(for view: CameraPose) -> SIMD3<Double> {
+        let usual = simd_normalize(SIMD3(-0.55, 0.72, 0.42)), back = -simd_normalize(view.forward)
+        return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
+    }
+
     static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {

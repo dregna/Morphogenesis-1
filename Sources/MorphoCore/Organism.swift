@@ -175,7 +175,21 @@ public final class Organism {
         return index < branches.count && branches[index].id == id ? branches[index] : nil
     }
 
-    /// The branches whose geometry or attributes changed after `revision`, ascending.
+    /// The branches that changed after `revision`, ascending. Retired ones are not among
+    /// them; see `retiredBranches(since:)`.
+    ///
+    /// Reported in the step in which they happen: birth, growth, a change of velocity, a
+    /// change of `state`, `children`, `scars`, `diedAt`, `fusedTo`, `isEngulfed` or
+    /// `closingLength`, and radii that adapt to a new load or age, which they do in steps
+    /// of about 1%.
+    ///
+    /// Reported once they have moved far enough since the last report, which is checked
+    /// every `economyInterval` steps: `glow`, `vigor`, `damage` and `porosity` by more than
+    /// 0.05, `pulseVelocity` by more than 0.1, and `decay`, with the radii that follow from
+    /// it, by more than 0.01.
+    ///
+    /// `energy` and `pulsePhase` change all the time and are never reported for their own
+    /// sake. The phase follows from `pulseVelocity` and `economyTime`.
     public func changedBranches(since revision: Int) -> [BranchID] {
         branches.lazy.filter { $0.revision > revision }.map(\.id)
     }
@@ -261,8 +275,9 @@ public final class Organism {
     }
 
     /// A hash of all state that bears on the future or records the past, by exact bit
-    /// patterns. Left out is what only serves observers: revisions and what was last
-    /// reported.
+    /// patterns. Left out is what only serves observers: revisions, what was last
+    /// reported, and the records waiting in the archive, which depend on who collects them.
+    /// No observer can change the digest.
     public func stateDigest() -> UInt64 {
         var digest = StateDigest()
         config.digest(into: &digest)
@@ -275,7 +290,7 @@ public final class Organism {
         growing.forEach { digest.add($0.id) }
         economy.digest(into: &digest)
         events.digest(into: &digest)
-        archive.digest(into: &digest)
+        digest.add(archive.total)
         return digest.value
     }
 }

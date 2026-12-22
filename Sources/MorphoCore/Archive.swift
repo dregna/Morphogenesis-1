@@ -62,19 +62,6 @@ struct ArchiveQueue {
         total += 1
     }
 
-    func digest(into digest: inout StateDigest) {
-        for value in [total, dropped, records.count] { digest.add(value) }
-        for record in records {
-            for value in [record.id, record.parent ?? -1, record.childOrdinal, record.generation, record.lineage,
-                          record.milestones, record.mutations.count] { digest.add(value) }
-            for value in [record.bornAt, record.diedAt, record.retiredAt, record.scale, record.length, record.radius,
-                          record.attachS] { digest.add(value) }
-            digest.add(record.base)
-            digest.add(record.tip)
-            for mutation in record.mutations { mutation.digest(into: &digest) }
-        }
-    }
-
     mutating func drain() -> [ArchivedBranch] {
         defer { records = [] }
         return records

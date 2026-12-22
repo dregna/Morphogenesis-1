@@ -12,7 +12,9 @@ public struct Node: Codable, Equatable {
     /// Arc length from the base of the branch.
     public var s: Double
     public var radius: Double
-    /// Simulation time at which the tip passed here.
+    /// Simulation time at which the tip passed here. Between lattice nodes it is
+    /// interpolated as if the speed had been steady, so it is approximate in a cell in
+    /// which the branch changed speed. A child's `bornAt` is exact.
     public var birth: Double
 }
 

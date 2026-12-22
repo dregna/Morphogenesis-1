@@ -138,11 +138,31 @@ import simd
         #expect(digest(at: 1) != digest(at: 2))
     }
 
-    @Test func theDigestCoversTheWaitingArchive() {
-        let organism = Self.grown()
-        let before = organism.stateDigest()
-        #expect(!organism.drainArchive().isEmpty)
-        #expect(organism.stateDigest() != before)
+    /// Looking must not change what is seen. In particular, whether anyone collects the
+    /// archive is no part of the organism's state.
+    @Test func observersLeaveTheDigestAlone() {
+        let watched = Organism(seed: 1, config: Self.small), alone = Organism(seed: 1, config: Self.small)
+        var drained = 0
+        for _ in 0..<40 {
+            watched.advance(ticks: 200)
+            alone.advance(ticks: 200)
+            drained += watched.drainArchive().count
+            let before = watched.stateDigest()
+            _ = watched.stats
+            _ = watched.events.recent
+            _ = watched.changedBranches(since: 0)
+            _ = watched.retiredBranches(since: 0)
+            _ = watched.nearestSurface(to: SIMD3(3, 3, 3), within: 5)
+            for branch in watched.branches {
+                _ = watched.mutationHistory(of: branch.id)
+                _ = branch.sample(at: branch.length / 2)
+                _ = branch.nodes.last
+            }
+            #expect(watched.stateDigest() == before)
+        }
+        #expect(drained > 500)
+        #expect(watched.stats.archived == drained && alone.stats.archived == drained)
+        #expect(watched.stateDigest() == alone.stateDigest())
     }
 
     @Test func theDigestCoversEveryFieldOfTheConfiguration() throws {

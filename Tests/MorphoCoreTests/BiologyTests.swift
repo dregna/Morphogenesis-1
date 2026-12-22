@@ -7,7 +7,7 @@ private typealias GeneticTrait = MorphoCore.Trait
 
 @Suite struct BiologyTests {
     /// The standard biology with a smaller seed in poorer surroundings: past its yolk after
-    /// some 220 s, and a tenth of the work.
+    /// some 190 s, and a tenth of the work.
     private static let small: SimConfig = {
         var config = SimConfig.standard
         config.yolk = 170

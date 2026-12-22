@@ -95,6 +95,12 @@ struct FrameUniforms {
     float2 corner;
 };
 
+/// The radius of the disk that a point at this distance becomes through the lens, in pixels; negative in
+/// front of what is in focus.
+float blurAt(float distance, constant FrameUniforms &frame) {
+    return frame.blur * (1 - frame.focusDistance / distance);
+}
+
 struct ShadowUniforms {
     float4x4 clipFromEye[2];
     float2 texel, uvPerUnit, size, search;

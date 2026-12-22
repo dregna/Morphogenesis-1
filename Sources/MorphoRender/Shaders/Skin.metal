@@ -156,7 +156,7 @@ Pores poresAt(float turn, float along, float length, float count, float aperture
         float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
         if (abs(x) >= 1) continue;
         // Few are wide, many are narrow slits.
-        float wide = aperture * (0.12f + 0.31f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
+        float wide = aperture * (0.12f + 0.24f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
         wide *= mix(1 - x * x, sqrt(1 - x * x), saturate(1.4f * aperture - 0.3f));
         float y = place - column - 0.5f - aside, side = y < 0 ? -1 : 1, d = abs(y);
         float edge = 0.5f - side * aside;
@@ -199,7 +199,8 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
                                   seed ^ uint(i == 0 ? level.strands : strands), look);
             shift += pores.shift;
             press *= pores.press;
-            open = max(open, pores.open);
+            // Those of a level that just begins to show open from nothing.
+            open = max(open, pores.open - 0.05f * (1 - saturate(10 * aperture * share)));
             result.ember = max(result.ember, share * pores.ember);
         }
     }
@@ -245,15 +246,21 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
     // Too far off for single strands: what these are on average, and bundles of them as streaks that
     // are always a few pixels wide.
     if (result.relief < 1) {
-        float octave = log2(max(footprint * look.streakPixels, 1.0f)), lower = floor(octave), t = octave - lower, streak = 0;
-        Sway sway = layerSway(angle, place.along, level.width.y, strands, 0, scatter(seed, 1), look);
-        for (int i = 0; i < 2; i++) {
-            float size = exp2(lower + float(i));
-            uint lanes = uint(max(rint(strands / size), 4.0f));
-            float v = place.along / (level.width.y * size * 8);
-            streak += (i == 0 ? 1 - t : t) * (2 * valueNoise(float2((turn + sway.turn) * float(lanes), v), lanes, seed + uint(lower) + uint(i)) - 1);
+        float far = 1 - result.relief, streaks = 1 - smoothstep(1.5f, 3.0f, footprint), streak = 0;
+        Sway sway = { 0, 0 };
+        // On a limb of a few pixels not even these are seen.
+        if (streaks > 0) {
+            float octave = log2(max(footprint * look.streakPixels, 1.0f)), lower = floor(octave), t = octave - lower;
+            sway = layerSway(angle, place.along, level.width.y, strands, 0, scatter(seed, 1), look);
+            for (int i = 0; i < 2; i++) {
+                float size = exp2(lower + float(i));
+                uint lanes = uint(max(rint(strands / size), 4.0f));
+                float v = place.along / (level.width.y * size * 8);
+                streak += (i == 0 ? 1 - t : t) * (2 * valueNoise(float2((turn + sway.turn) * float(lanes), v), lanes, seed + uint(lower) + uint(i)) - 1);
+            }
+            streak *= streaks;
+            sway.gathered *= streaks;
         }
-        float far = 1 - result.relief;
         result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
         result.inside = mix(mix(0.12f, 0.5f, hollow), result.inside, result.relief);
         result.round = mix(0.6f, result.round, result.relief);

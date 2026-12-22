@@ -30,8 +30,8 @@ public struct RenderProfile: Equatable {
                                                   largestTurn: 0.35, minimumRadius: 0.6, shadowSize: 1024, shadowTaps: 6,
                                                   occlusionTaps: 6, lensTaps: 0, hasBloom: true, hasHairs: false)
     /// 1920 × 1080.
-    public static let interactive = RenderProfile(kind: .interactive, width: 1920, height: 1080, tolerance: 0.25,
-                                                  largestTurn: 0.25, minimumRadius: 0.6, shadowSize: 2048, shadowTaps: 8,
+    public static let interactive = RenderProfile(kind: .interactive, width: 1920, height: 1080, tolerance: 0.4,
+                                                  largestTurn: 0.35, minimumRadius: 0.6, shadowSize: 2048, shadowTaps: 8,
                                                   occlusionTaps: 12, lensTaps: 40, hasBloom: true, hasHairs: true)
     /// Any size up to 5120 × 2880.
     public static func exhibition(width: Int = 3840, height: Int = 2160) -> RenderProfile {

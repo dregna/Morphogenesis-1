@@ -117,7 +117,7 @@ extension RenderTests {
 
     /// As a limb thickens tenfold, in small steps, its strands part little by little: nothing leaps.
     @Test(.enabled(if: hasGPU, noGPU)) func strandsPartGradually() throws {
-        let rounds = 20000, spots = 60
+        let rounds = 60000, spots = 60
         let places = (0..<spots).flatMap { spot -> [SIMD4<Float>] in
             let angle = Float(spot) * 2.399963, along = 40 + Float(spot) * 0.31
             return (0..<rounds).map { place(angle, along, 0.4 * pow(10, Float($0) / Float(rounds))) }
@@ -132,9 +132,10 @@ extension RenderTests {
                     sum += step
                 }
             }
-            // Heights range over about 3. Even the edge of a strand takes many steps to pass over a place.
+            // Heights range over about 3. A step is what a stout limb gains in a few frames. Even the edge of a
+            // pore takes several to pass over a place, while what leaps does so at any step.
             #expect(greatest < 0.25, "\(greatest)")
-            #expect(sum / Float(spots * rounds) < 0.002, "\(sum / Float(spots * rounds))")
+            #expect(sum / Float(spots * rounds) < 0.0007, "\(sum / Float(spots * rounds))")
         }
     }
 

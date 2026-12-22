@@ -13,11 +13,10 @@ vertex ScreenVertex screenVertex(uint index [[vertex_id]]) {
 
 constexpr sampler smoothly(coord::normalized, filter::linear, address::clamp_to_edge);
 
-/// The radius of the disk that a point becomes, in pixels of the full picture; negative in front of
-/// what is in focus.
+/// As `blurAt`, no more than `widest`.
 float blurOf(float depth, constant FrameUniforms &frame, float widest) {
     // `depth` is the near distance over the distance.
-    return clamp(frame.blur * (1 - depth * frame.focusDistance / near), -widest, widest);
+    return clamp(blurAt(near / max(depth, 1e-20f), frame), -widest, widest);
 }
 
 struct LensUniforms {

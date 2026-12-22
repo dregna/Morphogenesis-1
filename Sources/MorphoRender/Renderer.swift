@@ -477,7 +477,7 @@ public final class Renderer {
         uniforms.tolerance = profile.tolerance
         uniforms.minimumRadius = profile.minimumRadius
         uniforms.focusDistance = Float(max(space.pose.focusDistance, 1e-6))
-        uniforms.blur = 0.5 * Float(space.pose.aperture) * space.focal / uniforms.focusDistance
+        uniforms.blur = profile.lensTaps == 0 ? 0 : 0.5 * Float(space.pose.aperture) * space.focal / uniforms.focusDistance
         let ticks = simTime / timeStep, tick = (ticks + 1e-6).rounded(.down)
         uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))

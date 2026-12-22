@@ -98,6 +98,8 @@ extension RenderTests {
     /// Every tube that is more than a thread is closed where its limb begins: a mother may be too thin to hide it.
     @Test(.enabled(if: hasGPU, noGPU)) func tubesAreClosedAtTheirBase() throws {
         let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        // Fine enough for many limbs to have rings of more than eight corners.
+        renderer.profile.tolerance = 0.25
         let organism = grown(seed: 4, to: 200)
         try renderer.apply(SceneBuilder().delta(from: organism))
         let pose = CameraPose(position: SIMD3(0, 0, 60), forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), fovY: 0.8, focusDistance: 60, aperture: 0)

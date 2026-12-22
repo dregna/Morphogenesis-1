@@ -70,6 +70,9 @@ struct Centreline: Equatable {
         return Station(position: station.position + step.displacement, frame: step.frame)
     }
 
+    /// The bend of the cell that contains `s`.
+    func bend(at s: Double) -> SIMD2<Double> { SIMD2<Double>(bends[node(at: s)]) }
+
     /// A stored position at or shortly before `s`: cheap, for where exactness is no matter.
     func landmark(near s: Double) -> SIMD3<Double> {
         stations[min(Int(s / spacing) / Self.stride, stations.count - 1)].position

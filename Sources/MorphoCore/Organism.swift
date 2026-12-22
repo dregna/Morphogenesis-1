@@ -19,6 +19,11 @@ public final class Organism {
     private var structureTurns: [[Branch]]
     /// Where the organism is, for steering and for `nearestSurface`.
     var tissue = SpatialHash()
+    /// In ascending ID order.
+    public internal(set) var membranes: [Membrane] = []
+    private var nextMembraneID = 1
+    /// Where membranes are, for steering alone. An entry's `branch` is the membrane's ID.
+    var veil = SpatialHash()
     private(set) var nextID: BranchID = 1
     /// The living economy; idle unless `config.energyLimited`.
     var economy: Economy
@@ -85,6 +90,9 @@ public final class Organism {
 
     /// Removes branches whose tissue is gone, and archives them.
     func retire(_ retired: [Branch]) {
+        // They have faded by now: a sheet lets go long before a dead limb is gone.
+        let orphans = retired.flatMap(\.membranes)
+        if !orphans.isEmpty { loseMembranes(Set(orphans).sorted()) }
         let ids = Set(retired.map(\.id))
         for branch in retired {
             branch.tissueHandles.forEach { tissue.remove($0) }
@@ -145,7 +153,7 @@ public final class Organism {
         // another.
         if config.steeringStrength > 0 {
             var buffer: [SpatialHash.Entry] = []
-            for branch in sensing { branch.sense(tissue, config: config, buffer: &buffer) }
+            for branch in sensing { branch.sense(tissue, veil: veil, config: config, buffer: &buffer) }
         }
         for branch in growing where branch.length == branch.closingLength && branch.velocity > 0 { settle(branch) }
         markChanged(growing)
@@ -213,6 +221,54 @@ public final class Organism {
         for branch in branches { branch.revision = revision }
     }
 
+    // MARK: Membranes
+
+    public func membrane(id: Int) -> Membrane? {
+        membraneIndex(id: id).map { membranes[$0] }
+    }
+
+    private func membraneIndex(id: Int) -> Int? {
+        let index = membranes.partitioningIndex { $0.id >= id }
+        return index < membranes.count && membranes[index].id == id ? index : nil
+    }
+
+    /// The membranes that changed after `revision`, ascending. Those that are gone are not
+    /// among them: they are no longer in `membranes`, and `revision` has risen.
+    ///
+    /// Reported in the step in which they happen: formation, and any change of the ranges.
+    /// Reported once they have moved by more than 0.05 since the last report: `tension`,
+    /// `perforation`, `ruffle`, `vitality` and `tear`; and `thickness`, by more than 0.0025
+    /// × `scale`. `age` and `energy` change all the time and are never reported.
+    public func changedMembranes(since revision: Int) -> [Int] {
+        membranes.lazy.filter { $0.revision > revision }.map(\.id)
+    }
+
+    func addMembrane(_ site: MembraneSite, seed: UInt32) -> Int {
+        var membrane = Membrane(id: nextMembraneID, site: site, seed: seed)
+        nextMembraneID += 1
+        revision += 1
+        membrane.revision = revision
+        membranes.append(membrane)
+        site.a.membranes.append(membrane.id)
+        site.b.membranes.append(membrane.id)
+        return membrane.id
+    }
+
+    func markMembranesChanged(_ indices: [Int]) {
+        revision += 1
+        for index in indices { membranes[index].revision = revision }
+    }
+
+    /// `ids` must be of present membranes.
+    func removeMembranes(_ ids: [Int]) {
+        for id in ids {
+            let membrane = membranes.remove(at: membraneIndex(id: id)!)
+            membrane.handles.forEach { veil.remove($0) }
+            for end in [membrane.branchA, membrane.branchB] { branch(id: end)?.membranes.removeAll { $0 == id } }
+        }
+        revision += 1
+    }
+
     /// Every mutation on the way from the founder to this branch, oldest first.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
@@ -225,7 +281,7 @@ public final class Organism {
     }
 
     /// The branch surface nearest to `point`, if any is within `limit`. The distance is
-    /// negative inside the tissue. Equal distances go to the lower ID.
+    /// negative inside the tissue. Equal distances go to the lower ID. Membranes do not count.
     public func nearestSurface(to point: SIMD3<Double>, within limit: Double)
         -> (distance: Double, branch: BranchID)? {
         // Search outward, so that the cost depends on how near the surface is.
@@ -288,6 +344,9 @@ public final class Organism {
         branches.forEach { $0.digest(into: &digest, tissue: tissue) }
         // Those that the next step has to visit, some of which may have just stopped.
         growing.forEach { digest.add($0.id) }
+        digest.add(nextMembraneID)
+        digest.add(membranes.count)
+        membranes.forEach { $0.digest(into: &digest) }
         economy.digest(into: &digest)
         events.digest(into: &digest)
         digest.add(archive.total)

@@ -231,6 +231,11 @@ private typealias GeneticTrait = MorphoCore.Trait
     @Test func theYolkPaysEveryCostOnce() {
         let organism = Organism(seed: 1, config: .standard)
         func stores() -> Double { organism.branches.reduce(0) { $0 + $1.energy } }
+        /// What membranes hold, and what they have used up or let go.
+        func sheets() -> Double {
+            let accounts = organism.economy.membranes
+            return organism.membranes.reduce(0) { $0 + $1.energy } + accounts.burned + accounts.shed
+        }
         let provided = organism.economy.yolk + stores()
         var spent = 0.0, turns = 0
         while true {
@@ -239,8 +244,9 @@ private typealias GeneticTrait = MorphoCore.Trait
             // On the yolk, throughput is what a branch has just used.
             spent += organism.branches.reduce(0) { $0 + $1.ledger.throughput }
             turns += 1
-            #expect(abs(organism.economy.yolk + stores() + spent - provided) < 1e-6)
+            #expect(abs(organism.economy.yolk + stores() + sheets() + spent - provided) < 1e-6)
         }
+        #expect(sheets() > 1)
         #expect(turns > 100 && spent > 50)
     }
 

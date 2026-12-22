@@ -152,6 +152,8 @@ extension SimConfig {
         config.maintenanceCost *= genome[.maintenanceCost]
         config.regenerationRate *= genome[.regenerationTendency]
         config.lifespan *= genome[.longevity]
+        config.membraneDensity *= genome[.membraneFormation]
+        config.membraneElasticity *= genome[.membraneElasticity]
         return config
     }
 }

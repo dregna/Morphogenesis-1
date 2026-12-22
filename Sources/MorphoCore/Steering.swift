@@ -108,9 +108,12 @@ struct Steering {
 }
 
 extension Branch {
+    /// How much a membrane weighs as an obstacle, relative to a limb.
+    private static let membraneWeight = 0.6
+
     /// Looks around from the tip and turns `steering` toward what it finds.
     /// `buffer` is scratch space, reused between calls.
-    func sense(_ tissue: SpatialHash, config: SimConfig, buffer: inout [SpatialHash.Entry]) {
+    func sense(_ tissue: SpatialHash, veil: SpatialHash, config: SimConfig, buffer: inout [SpatialHash.Entry]) {
         let config = config.expressed(by: genome)
         let tip = sample(at: length)
         let range = config.sensingRange * scale
@@ -131,6 +134,18 @@ extension Branch {
             view.neighbours.append(.init(direction: offset / distance,
                                          proximity: min(max(1 - gap / range, 0), 1),
                                          weight: min(1, Double(entry.radius) / tip.radius)))
+        }
+        if veil.count > 0 {
+            veil.collect(around: tip.position, reach: range + tip.radius, into: &buffer)
+            // Those that hang on this branch follow its tip and are not in its way.
+            for entry in buffer where entry.radius > 0 && !membranes.contains(entry.branch) {
+                let offset = entry.position - tip.position
+                let distance = simd_length(offset)
+                guard distance > 1e-9 else { continue }
+                let gap = distance - Double(entry.radius) - tip.radius
+                view.neighbours.append(.init(direction: offset / distance, proximity: min(max(1 - gap / range, 0), 1),
+                                             weight: Self.membraneWeight))
+            }
         }
         isCrowded = !view.neighbours.isEmpty
         // Halfway at a time, so that the curvature changes gradually.

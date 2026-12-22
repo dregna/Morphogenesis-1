@@ -4,12 +4,16 @@ import simd
 /// What a branch's own genome makes of the economy's prices.
 struct Metabolism {
     let collectionRate, maintenanceCost, regenerationRate, lifespan: Double
+    /// Inclination to form membranes, and how far they stretch before they tear.
+    let membraneTendency, membraneElasticity: Double
 
     /// `config` is the branch's own, as its genome expresses it.
     init(scale: Double, identity: UInt64, config: SimConfig) {
         collectionRate = config.collectionRate * scale
         maintenanceCost = config.maintenanceCost * scale
         regenerationRate = config.regenerationRate * pow(scale, 1.5)
+        membraneTendency = config.membraneDensity
+        membraneElasticity = config.membraneElasticity
         // Individuals differ, so that limbs born together do not fail together.
         let constitution = 0.6 + 0.9 * Double(identity >> 20 & 0xFFFF) / 0xFFFF
         lifespan = config.lifespan * pow(scale, 0.8) * constitution
@@ -66,6 +70,7 @@ struct Economy {
     var income = 0.0
     var deaths = 0
     var mutations = 0
+    var membranes = MembraneAccounts()
 
     init(config: SimConfig) {
         environment = Environment(config: config)
@@ -76,6 +81,7 @@ struct Economy {
     func digest(into digest: inout StateDigest) {
         for value in [yolk, pressure.living, pressure.tips, pressure.retained, time, income] { digest.add(value) }
         for value in [turns, deaths, mutations] { digest.add(value) }
+        membranes.digest(into: &digest)
         random.digest(into: &digest)
         environment.digest(into: &digest)
     }
@@ -131,6 +137,7 @@ extension Organism {
                 report()
             }
         }
+        if economy.turns > 0 { runMembranes() }
     }
 
     private func settleAccounts(for duration: Double) {

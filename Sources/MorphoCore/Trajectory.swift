@@ -70,6 +70,9 @@ struct Trajectory: Equatable {
         var steering: SIMD2<Double>
     }
 
+    /// Arc length at which the closing section starts, once there is one.
+    var closingStart: Double? { closing?.start }
+
     /// Guidance fades by this factor per cell once a branch closes.
     static let steeringFade = 0.8
     /// A closing spiral winds once to twice. Plans keep a little inside of that.

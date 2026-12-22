@@ -22,6 +22,8 @@ public struct OrganismStats: Codable, Equatable {
     /// Living branches whose tip lies inside another limb.
     public var engulfed = 0
     public var fused = 0
+    /// Membranes present.
+    public var membranes = 0
     public var deepestLivingGeneration = 0
     public var activeLineages = 0
 
@@ -58,6 +60,7 @@ extension Organism {
         stats.collapses = events.count(of: .collapse)
         stats.deaths = economy.deaths
         stats.mutations = economy.mutations
+        stats.membranes = membranes.count
         stats.income = economy.income
         stats.yolk = economy.yolk
         var lineages: Set<BranchID> = []

@@ -76,6 +76,8 @@ public final class Branch {
     let fullVelocity: Double
     /// The length at which the branch ends, once its closing spiral has begun.
     public private(set) var closingLength: Double?
+    /// The length at which that spiral began.
+    var closingStart: Double? { trajectory.closingStart }
     /// Milestones reached so far. Their children may be gone.
     public var milestoneCount: Int { clock.eventCount }
 
@@ -114,6 +116,14 @@ public final class Branch {
     /// Has stopped for good, after its closing spiral or by joining another limb.
     var isAtRest = false
     let metabolism: Metabolism
+    /// Membranes attached to this branch, ascending. The record is `Organism.membranes`.
+    var membranes: [Int] = []
+    /// How many it has ever had, and until when it forms no other.
+    var membraneCount = 0
+    var membraneRestUntil = 0.0
+    /// Inherited inclination to form membranes. Follows from the identities of the branch
+    /// and its ancestors.
+    let membraneAffinity: Double
     /// What the branch has lately been able to collect, relative to the richest
     /// surroundings without competitors. 0 to 1.
     var outlook = 1.0
@@ -234,6 +244,7 @@ public final class Branch {
         clock = FibonacciClock(unit: config.fibonacciUnit * origin.scale,
                                firstIndex: config.firstThresholdIndex)
         metabolism = Metabolism(scale: origin.scale, identity: origin.identity, config: config)
+        membraneAffinity = Self.membraneAffinity(identity: origin.identity, mother: origin.mother)
         taper = Taper(scale: origin.scale, config: config)
         let spacing = config.latticeSpacing * origin.scale
         random = origin.random
@@ -407,12 +418,13 @@ public final class Branch {
                       energy, clock.unit, clock.previousThreshold, clock.nextThreshold, anchorTime,
                       anchorLength, lengthTime, nextBirthTime, nextBirthExact, steering.x, steering.y,
                       nextAzimuth, mass, energyFlow, fullVelocity, closingLength ?? -1, vigor, outlook, glow,
-                      pulsePhase, pulseVelocity, damage, porosity, decay, diedAt ?? -1] {
+                      pulsePhase, pulseVelocity, damage, porosity, decay, diedAt ?? -1,
+                      membraneRestUntil, membraneAffinity] {
             digest.add(value)
         }
         digest.add(energyOpportunity)
         digest.add(identity)
-        for value in [regenerationCount, fusedTo ?? -1, contact ?? -1, isEngulfed ? 1 : 0,
+        for value in [regenerationCount, membraneCount, fusedTo ?? -1, contact ?? -1, isEngulfed ? 1 : 0,
                       isCollapsing ? 1 : 0, isCrowded ? 1 : 0, isAtRest ? 1 : 0, scars.count] {
             digest.add(value)
         }

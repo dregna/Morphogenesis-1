@@ -1,0 +1,544 @@
+import Foundation
+import Testing
+import simd
+@testable import MorphoCore
+
+@Suite struct MembraneTests {
+    /// As in `BiologyTests`: past its yolk after some 190 s.
+    static let small: SimConfig = {
+        var config = SimConfig.standard
+        config.yolk = 170
+        config.environmentSupply = 4
+        config.maxLiving = 1200
+        config.maxActiveTips = 300
+        config.maxRetained = 2400
+        return config
+    }()
+
+    private static func grown(seconds: Double, seed: UInt64 = 1, _ config: SimConfig = small) -> Organism {
+        let organism = Organism(seed: seed, config: config)
+        organism.advance(ticks: Int((seconds / config.timeStep).rounded()))
+        return organism
+    }
+
+    // MARK: A long life, watched step by step
+
+    /// Everything a membrane must keep to from one step to the next.
+    @Test(arguments: [1, 2] as [UInt64])
+    func membranesKeepToTheirLawsThroughoutALongLife(seed: UInt64) {
+        let organism = Organism(seed: seed, config: Self.small), config = organism.config
+        var violations: [String: Int] = [:]
+        func check(_ holds: Bool, _ what: @autoclosure () -> String) {
+            if !holds { violations[what(), default: 0] += 1 }
+        }
+        var known: [Int: Membrane] = [:], reported: [Int: Membrane] = [:]
+        var seen: [String: Int] = [:]
+        var largestID = 0
+        let turn = Double(config.economyInterval) * config.timeStep
+
+        for _ in 0..<20_000 {
+            let revision = organism.revision
+            organism.step()
+            // Membranes only change on their own steps.
+            let isTheirs = organism.tick % 4 == 2
+            let changed = Set(organism.changedMembranes(since: revision))
+            if !isTheirs {
+                check(changed.isEmpty && organism.membranes.count == known.count, "they change only on their steps")
+                continue
+            }
+            check(organism.membranes.count <= config.maxMembranes, "bounded count")
+            check(zip(organism.membranes, organism.membranes.dropFirst()).allSatisfy { $0.id < $1.id }, "ID order")
+            var present: [Int: Membrane] = [:]
+            for m in organism.membranes {
+                present[m.id] = m
+                guard let a = organism.branch(id: m.branchA), let b = organism.branch(id: m.branchB) else {
+                    check(false, "both branches exist")
+                    continue
+                }
+                check(a.membranes.contains(m.id) && b.membranes.contains(m.id), "the branches know of it")
+                for (range, branch) in [(m.rangeA, a), (m.rangeB, b)] {
+                    check(range.start >= 0 && range.start <= range.end && range.end <= branch.length, "ranges are valid")
+                    check(range.end <= branch.closingStart ?? .infinity, "ranges keep out of closing spirals")
+                }
+                let shares = [m.perforation, m.ruffle, m.vitality, m.tear, m.tension / 2, m.nourishment]
+                check(shares.allSatisfy { $0 >= 0 && $0 <= 1 }, "attributes are bounded")
+                check(m.thickness >= 0 && m.thickness <= config.membraneThickness * m.scale, "thickness is bounded")
+                check(m.energy >= 0 && m.energy.isFinite, "energy is bounded")
+
+                guard let before = known[m.id] else {
+                    check(m.id > largestID, "IDs are never reused")
+                    largestID = max(largestID, m.id)
+                    check(m.rangeA.length == 0 && m.vitality == 0 && m.thickness == 0, "they begin from nothing")
+                    check(changed.contains(m.id), "formation is reported")
+                    reported[m.id] = m
+                    seen["formed \(m.kind)", default: 0] += 1
+                    continue
+                }
+                check(m.age >= before.age, "age only rises")
+                check(m.rangeA.start == before.rangeA.start && m.rangeB.start == before.rangeB.start, "starts stay")
+                for (now, then, branch) in [(m.rangeA, before.rangeA, a), (m.rangeB, before.rangeB, b)] {
+                    check(now.end >= then.end && now.end - then.end <= branch.fullVelocity * turn + 1e-9,
+                          "ends advance no faster than tips")
+                }
+                check(abs(m.vitality - before.vitality) <= turn / min(config.membraneFade, 40) + 1e-9, "vitality is gradual")
+                check(abs(m.thickness - before.thickness) < 0.08 * config.membraneThickness * m.scale, "thickness is gradual")
+                check(abs(m.perforation - before.perforation) < 0.05 && abs(m.ruffle - before.ruffle) < 0.05,
+                      "openings and folds are gradual")
+                check(m.tear - before.tear <= turn / 15 + 1e-9, "tears open gradually")
+                if m.rangeA != before.rangeA || m.rangeB != before.rangeB {
+                    check(changed.contains(m.id), "growth is reported in its step")
+                }
+                if changed.contains(m.id) { reported[m.id] = m }
+                let last = reported[m.id]!
+                for (now, then) in [(m.tension, last.tension), (m.perforation, last.perforation), (m.ruffle, last.ruffle),
+                                    (m.vitality, last.vitality), (m.tear, last.tear),
+                                    (20 * m.thickness / m.scale, 20 * last.thickness / m.scale)] {
+                    check(abs(now - then) <= 0.05 + 1e-6, "gradual change is reported past its threshold")
+                }
+
+                // The biggest gap anywhere along it. A dead limb's own withdrawal does not count.
+                if m.id % 7 == organism.tick / 4 % 7, a.decay == 0, b.decay == 0 {
+                    for u in stride(from: 0, through: 1, by: 0.25) {
+                        let (sA, sB) = m.places(at: u)
+                        let width = membraneGap(a, sA, b, sB).width
+                        check(width <= organism.membraneReach(m.scale) * 1.02, "never wider than the limit")
+                    }
+                }
+                if m.perforation > 0.3 { seen["perforated", default: 0] += 1 }
+                if m.thickness > 0.6 * config.membraneThickness * m.scale { seen["thickened", default: 0] += 1 }
+                if m.tear < before.tear { seen["healed", default: 0] += 1 }
+                if m.tear > before.tear { seen["tearing", default: 0] += 1 }
+                if m.vitality < before.vitality { seen["fading", default: 0] += 1 }
+                if m.vitality > before.vitality, before.age > 200 { seen["recovering", default: 0] += 1 }
+            }
+            for (id, last) in known where present[id] == nil {
+                seen["lost", default: 0] += 1
+                check(last.vitality <= turn / config.membraneFade + 1e-9, "none is removed while visible")
+                check(last.thickness <= 0.05 * config.membraneThickness * last.scale, "nor while it has any thickness")
+                check(organism.revision > revision, "loss raises the revision")
+                // The safeguard has had nothing to do.
+                check(organism.branch(id: last.branchA) != nil && organism.branch(id: last.branchB) != nil,
+                      "membranes go before their branches")
+                reported[id] = nil
+            }
+            known = present
+        }
+        #expect(violations == [:])
+        for what in ["formed web", "formed frill", "perforated", "thickened", "tearing", "healed", "fading",
+                     "recovering", "lost"] {
+            #expect(seen[what, default: 0] > 0, "\(what)")
+        }
+        #expect(seen["lost"]! > 50)
+        #expect(organism.economy.membranes.formed == organism.economy.membranes.lost + organism.membranes.count)
+        #expect(organism.veil.count == organism.membranes.reduce(0) { $0 + $1.handles.count })
+    }
+
+    // MARK: Attachment
+
+    @Test func edgesLieOnTheirBranches() {
+        var kinds: Set<Membrane.Kind> = [], crotches = 0
+        for seed in 1...3 as ClosedRange<UInt64> {
+            let organism = Self.grown(seconds: 180, seed: seed)
+            for m in organism.membranes {
+                kinds.insert(m.kind)
+                let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                let start = m.places(at: 0), end = m.places(at: 1)
+                #expect(start == (m.rangeA.start, m.rangeB.start) && end == (m.rangeA.end, m.rangeB.end))
+                for u in [0, 0.3, 0.7, 1] {
+                    let (sA, sB) = m.places(at: u)
+                    // The very place asked for: `sample` clamps to the branch.
+                    #expect(a.sample(at: sA).s == sA && b.sample(at: sB).s == sB)
+                }
+                if b.parent == a.id {
+                    crotches += 1
+                    #expect(m.kind == .web && m.rangeA.start == b.attachS && m.rangeB.start == 0)
+                    #expect(simd_distance(a.sample(at: start.a).position, b.sample(at: start.b).position) < 1e-9)
+                }
+                // Its presence for other tips lies midway between its sides.
+                for (k, handle) in m.handles.enumerated() {
+                    let s = Double(k + 1) * Membrane.ballSpacing * m.scale
+                    let middle = (a.sample(at: m.rangeA.start + s).position + b.sample(at: m.rangeB.start + s).position) / 2
+                    let found = organism.veil.query(middle, reach: 1e-3).contains { $0.branch == m.id && $0.node == k }
+                    #expect(found && abs(organism.veil.radius(of: handle) - m.ballRadius) < 1e-6)
+                }
+            }
+        }
+        #expect(kinds == [.web, .frill] && crotches > 10)
+    }
+
+    // MARK: Formation
+
+    @Test func onlyAFewNeighboursConnectAndThoseInClusters() {
+        var made = 0, open = 0, nearMade = 0, nearOpen = 0
+        var inclination = (made: 0.0, open: 0.0), dispersion = 0.0, regions = 0.0
+        for seed in 1...4 as ClosedRange<UInt64> {
+            let organism = Self.grown(seconds: 600, seed: seed)
+            for _ in 0..<8 {
+                organism.advance(ticks: 1000)
+                let pairs = organism.branches.flatMap { organism.membraneSites(of: $0) }
+                open += pairs.count
+                nearOpen += pairs.filter { !$0.a.membranes.isEmpty || !$0.b.membranes.isEmpty }.count
+                made += organism.membranes.count
+                nearMade += organism.membranes.filter { m in
+                    organism.branch(id: m.branchA)!.membranes.count + organism.branch(id: m.branchB)!.membranes.count > 2
+                }.count
+
+                // By regions of 12 units: how much their shares differ, relative to chance.
+                var cells: [SIMD3<Int>: (made: Double, all: Double)] = [:]
+                func count(_ a: Branch, _ s: Double, _ b: Branch, made: Double) {
+                    let cell = (a.sample(at: s).position / 12).rounded(.down)
+                    cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z)), default: (0, 0)].made += made
+                    cells[SIMD3(Int(cell.x), Int(cell.y), Int(cell.z))]!.all += 1
+                    let affinity = (a.membraneAffinity + b.membraneAffinity) / 2
+                    if made > 0 { inclination.made += affinity } else { inclination.open += affinity }
+                }
+                for pair in pairs { count(pair.a, pair.startA, pair.b, made: 0) }
+                for m in organism.membranes {
+                    count(organism.branch(id: m.branchA)!, m.rangeA.start, organism.branch(id: m.branchB)!, made: 1)
+                }
+                let share = Double(organism.membranes.count) / Double(organism.membranes.count + pairs.count)
+                for cell in cells.values where cell.all >= 8 && share > 0 {
+                    let expected = cell.all * share
+                    dispersion += (cell.made - expected) * (cell.made - expected) / (expected * (1 - share))
+                    regions += 1
+                }
+            }
+        }
+        let share = Double(made) / Double(made + open)
+        #expect(share > 0.03 && share < 0.2, "\(share)")
+        // Next to one membrane there is likely another.
+        #expect(Double(nearMade) / Double(nearMade + nearOpen) > 2 * share)
+        // Were they spread at random, this would be 1.
+        #expect(dispersion / regions > 2, "\(dispersion / regions)")
+        // Families differ in their inclination, whose deviation is 1.
+        let excess = inclination.made / Double(made) - inclination.open / Double(open)
+        #expect(excess > 0.5, "\(excess)")
+    }
+
+    @Test func theCountIsCappedAndDensityZeroPreventsThem() {
+        var config = Self.small
+        config.maxMembranes = 5
+        let few = Self.grown(seconds: 150, config)
+        #expect(few.membranes.count == 5 && few.economy.membranes.formed >= 5)
+        config = Self.small
+        config.membraneDensity = 0
+        let none = Self.grown(seconds: 150, config)
+        #expect(none.economy.membranes.formed == 0 && none.veil.count == 0)
+        #expect(Self.grown(seconds: 150, .referenceLaw).membranes.isEmpty)
+    }
+
+    @Test func everyFactorCounts() {
+        let config = SimConfig.standard
+        let factors: [WritableKeyPath<MembraneScore, Double>] = [
+            \.proximity, \.ancestry, \.curvature, \.tension, \.velocity, \.age, \.energy, \.space,
+        ]
+        var score = MembraneScore(), last = 0.0
+        #expect(score.total(config) == 0)
+        for factor in factors {
+            score[keyPath: factor] = 1
+            #expect(score.total(config) > last)
+            last = score.total(config)
+        }
+        #expect(abs(last - 1) < 1e-12)
+        // And each of them tells real places apart.
+        let organism = Self.grown(seconds: 900)
+        let scores = organism.branches.flatMap { organism.membraneSites(of: $0) }.map(organism.score)
+        #expect(scores.count > 30)
+        for factor in factors {
+            let values = scores.map { $0[keyPath: factor] }
+            #expect(values.allSatisfy { $0 >= 0 && $0 <= 1 })
+            #expect(values.max()! - values.min()! > 0.3)
+        }
+    }
+
+    @Test func theGenomeInclinesToMembranes() {
+        func formed(_ trait: MorphoCore.Trait, _ value: Double) -> Int {
+            var config = Self.small, genome = Genome()
+            config.mutationIntensity = 0
+            genome[trait] = value
+            return Self.grown(seconds: 180, config, founder: genome).economy.membranes.formed
+        }
+        #expect(formed(.membraneFormation, 1.3) > formed(.membraneFormation, 1))
+        #expect(formed(.membraneFormation, 1) > formed(.membraneFormation, 0.7))
+        func torn(_ elasticity: Double) -> Double {
+            var config = Self.small, genome = Genome()
+            config.mutationIntensity = 0
+            genome[.membraneElasticity] = elasticity
+            return Self.grown(seconds: 180, config, founder: genome).membranes.reduce(0) { $0 + $1.tear }
+        }
+        #expect(torn(0.5) > 1.5 * torn(1.6))
+    }
+
+    private static func grown(seconds: Double, _ config: SimConfig, founder: Genome) -> Organism {
+        let organism = Organism(seed: 1, config: config, founder: founder)
+        organism.advance(ticks: Int((seconds / config.timeStep).rounded()))
+        return organism
+    }
+
+    /// Fewer membranes elsewhere must not change the look of those that both have.
+    @Test func seedsFollowFromTheTwoBranchesAlone() {
+        func firstSeeds(_ threshold: Double) -> [[UInt64]: UInt32] {
+            var config = Self.small
+            config.membraneThreshold = threshold
+            let organism = Organism(seed: 1, config: config)
+            var seeds: [[UInt64]: UInt32] = [:], known: Set<Int> = []
+            for _ in 0..<1800 {
+                organism.step()
+                for m in organism.membranes where known.insert(m.id).inserted {
+                    let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+                    seeds[[a.identity, b.identity, UInt64(a.membraneCount), UInt64(b.membraneCount)]] = m.seed
+                }
+            }
+            return seeds
+        }
+        let many = firstSeeds(0.65), few = firstSeeds(0.85)
+        let shared = few.keys.filter { many[$0] != nil }
+        #expect(shared.count >= 5 && many.count > few.count)
+        #expect(shared.allSatisfy { few[$0] == many[$0] })
+        #expect(Set(many.values).count == many.count)
+    }
+
+    // MARK: Economy
+
+    @Test func branchesPayForMembranesAndGetBackNoMoreThanTheyGave() {
+        let organism = Organism(seed: 2, config: Self.small)
+        func stores() -> Double { organism.branches.reduce(0) { $0 + $1.energy } }
+        func held() -> Double { organism.membranes.reduce(0) { $0 + $1.energy } }
+        var largestError = 0.0, overdrawn = 0
+        for _ in 0..<12_000 {
+            let before = stores(), accounts = organism.economy.membranes
+            let isTheirs = (organism.tick + 1) % 4 == 2
+            let energies = isTheirs ? organism.branches.map { ($0, $0.energy) } : []
+            organism.step()
+            let now = organism.economy.membranes
+            // All that was ever paid is accounted for.
+            largestError = max(largestError, abs(held() + now.burned + now.returned + now.shed - now.paid))
+            guard isTheirs else {
+                if now != accounts, organism.membranes.count > 0 { overdrawn += 1 }
+                continue
+            }
+            // Nothing else moves energy in or out of stores on these steps; births only share it.
+            largestError = max(largestError, abs(before - stores() - (now.paid - accounts.paid)
+                                                 + (now.returned - accounts.returned)))
+            for (branch, energy) in energies where !branch.membranes.isEmpty && branch.energy < energy
+                && branch.children.last.map({ organism.branch(id: $0)!.bornAt < organism.time - 0.1 }) ?? true {
+                // What a vigour of 0.6 takes, at which a branch still grows at full pace.
+                if branch.energy < 0.6 * Branch.comfort * branch.capacity(organism.config) { overdrawn += 1 }
+            }
+        }
+        #expect(largestError < 1e-6)
+        #expect(overdrawn == 0)
+        let total = organism.economy.membranes
+        #expect(total.paid > 10 && total.burned > 1 && total.returned > 0.1)
+        #expect(total.returned + total.shed < total.paid / 2)
+    }
+
+    @Test func famineStarvesMembranesBeforeBranches() {
+        let organism = Self.grown(seconds: 185)
+        var known: [Int: Membrane] = [:], starved = 0, orphaned = 0
+        let count = organism.membranes.count
+        #expect(count > 15)
+        organism.economy.yolk = 0
+        for _ in 0..<600 where starved + orphaned < count {
+            for x in stride(from: -92.5, to: 95, by: 5) {
+                for y in stride(from: -92.5, to: 95, by: 5) {
+                    for z in stride(from: -92.5, to: 95, by: 5) where simd_length(SIMD3(x, y, z)) < 60 {
+                        organism.economy.environment.take(1000, at: SIMD3(x, y, z))
+                    }
+                }
+            }
+            for _ in 0..<16 {
+                organism.step()
+                let present = Set(organism.membranes.map(\.id))
+                for (id, m) in known where !present.contains(id) {
+                    let ends = [m.branchA, m.branchB].map { organism.branch(id: $0)! }
+                    if ends.allSatisfy(\.isLiving) { starved += 1 } else { orphaned += 1 }
+                }
+                known = Dictionary(uniqueKeysWithValues: organism.membranes.map { ($0.id, $0) })
+            }
+        }
+        #expect(starved + orphaned >= count)
+        #expect(starved > 9 * orphaned, "\(starved) starved, \(orphaned) lost a branch first")
+    }
+
+    // MARK: Loss
+
+    @Test func membranesFadeOnceABranchLetsGo() throws {
+        let organism = Self.grown(seconds: 180)
+        let limb = try #require(organism.branches.first { $0.generation > 0 && $0.membranes.count > 1
+            && organism.membrane(id: $0.membranes[0])!.vitality > 0.8 })
+        let id = limb.membranes[0]
+        limb.isCollapsing = true
+        var last = organism.membrane(id: id)!, steps = 0
+        while let now = organism.membrane(id: id) {
+            #expect(now.rangeA == last.rangeA)
+            #expect(now.vitality <= last.vitality && last.vitality - now.vitality < 0.05)
+            last = now
+            steps += 1
+            organism.step()
+            try #require(steps < 1000)
+        }
+        #expect(steps > 250 && last.vitality < 0.05)
+        #expect(!limb.membranes.contains(id))
+        let event = organism.events.recent.last { $0.membrane?.id == id }
+        #expect(event?.membrane?.change == .lost && event?.kind == .membrane)
+    }
+
+    /// The safeguard: it never comes to this in life.
+    @Test func membranesGoWithARetiringBranch() throws {
+        let organism = Self.grown(seconds: 180)
+        let twig = try #require(organism.branches.first { !$0.membranes.isEmpty && $0.children.isEmpty })
+        let gone = twig.membranes, others = organism.membranes.map(\.id).filter { !gone.contains($0) }
+        organism.die(twig)
+        twig.mother!.children.removeAll { $0 == twig.id }
+        organism.retire([twig])
+        #expect(organism.membranes.map(\.id) == others)
+        #expect(organism.branches.allSatisfy { Set($0.membranes).isDisjoint(with: gone) })
+        #expect(organism.veil.count == organism.membranes.reduce(0) { $0 + $1.handles.count })
+        organism.advance(ticks: 100)
+    }
+
+    @Test func formationTearingAndLossAreEvents() throws {
+        let organism = Self.grown(seconds: 700)
+        let events = organism.events.recent.filter { $0.kind == .membrane }
+        for change in BioEvent.MembraneChange.Change.allCases {
+            #expect(events.contains { $0.membrane?.change == change }, "\(change)")
+        }
+        #expect(organism.events.recent.allSatisfy { ($0.membrane != nil) == ($0.kind == .membrane) })
+        #expect(events.last!.id == "MEMBRANE-" + String(format: "%06d", organism.events.count(of: .membrane)))
+        #expect(Set(events.map(\.id)).count == events.count)
+        #expect(organism.stats.membranes == organism.membranes.count)
+        let last = events.last!
+        #expect(try JSONDecoder().decode(BioEvent.self, from: JSONEncoder().encode(last)) == last)
+    }
+
+    // MARK: Obstacles
+
+    @Test func tipsFeelMembranesButNotTheirOwn() {
+        func steering(_ change: (Organism, Branch) -> Void) -> SIMD2<Double> {
+            var config = SimConfig.standard
+            config.membraneDensity = 0
+            let organism = Organism(seed: 1, config: config)
+            organism.advance(ticks: 200)
+            let root = organism.root, tip = root.sample(at: root.length)
+            let ahead = tip.position + 0.8 * tip.frame.tangent + 0.3 * tip.frame.normal
+            _ = organism.veil.insert(position: ahead, radius: 0.4, branch: 7, node: 0)
+            change(organism, root)
+            var buffer: [SpatialHash.Entry] = []
+            root.sense(organism.tissue, veil: organism.veil, config: organism.config, buffer: &buffer)
+            #expect(root.contact == nil && !root.isEngulfed)
+            return root.steering
+        }
+        let free = steering { organism, _ in organism.veil = SpatialHash() }
+        let blocked = steering { _, _ in }
+        // It turns away from where the membrane hangs, toward −normal.
+        #expect(blocked.x < free.x - 0.01)
+        #expect(steering { _, root in root.membranes = [7] } == free)
+    }
+
+    @Test func theNearestSurfaceIsAlwaysABranch() throws {
+        let organism = Self.grown(seconds: 180)
+        var checked = 0
+        for m in organism.membranes where m.kind == .web && m.vitality > 0.5 && m.span > m.scale {
+            let a = organism.branch(id: m.branchA)!, b = organism.branch(id: m.branchB)!
+            let (sA, sB) = m.places(at: 1)
+            let middle = (a.sample(at: sA).position + b.sample(at: sB).position) / 2
+            let found = try #require(organism.nearestSurface(to: middle, within: 10))
+            #expect(organism.branch(id: found.branch) != nil)
+            // Not the sheet, which passes through this very point.
+            var brute = Double.infinity
+            for node in organism.branches.flatMap({ Array($0.nodes) }) {
+                brute = min(brute, simd_distance(node.position, middle) - node.radius)
+            }
+            #expect(abs(found.distance - brute) < 0.05)
+            checked += 1
+            if checked == 5 { break }
+        }
+        #expect(checked == 5)
+    }
+
+    // MARK: State
+
+    @Test func milestonesAreLawfulWhereMembranesAbound() {
+        var config = Self.small
+        config.membraneDensity = 1.5
+        let organism = Organism(seed: 3, config: config)
+        var violations = 0, most = 0
+        for _ in 0..<100 {
+            organism.advance(ticks: 100)
+            most = max(most, organism.membranes.count)
+            for branch in organism.branches {
+                let unit = config.fibonacciUnit * branch.genome[.thresholdScale] * branch.scale
+                let lawful: [Double] = (5...).lazy.map { unit * Fibonacci.value($0) }.prefix { $0 <= branch.length }.map { $0 }
+                if branch.milestoneCount != lawful.count { violations += 1; continue }
+                for child in branch.children.compactMap({ organism.branch(id: $0) })
+                where !child.isRegeneration && child.attachS != lawful[child.childOrdinal] { violations += 1 }
+            }
+        }
+        #expect(violations == 0)
+        #expect(most > 50)
+    }
+
+    @Test func theSameLifeHoweverTheStepsAreBatched() {
+        func digest(_ batch: Int) -> UInt64 {
+            let organism = Organism(seed: 6, config: Self.small)
+            while organism.tick < 9000 {
+                organism.advance(ticks: min(batch, 9000 - organism.tick))
+                // Looking makes no difference.
+                _ = organism.changedMembranes(since: 0)
+                _ = organism.membranes.last.map { $0.places(at: 0.5) }
+            }
+            #expect(organism.economy.membranes.formed > 50)
+            return organism.stateDigest()
+        }
+        let whole = digest(9000)
+        #expect(digest(1) == whole)
+        #expect(digest(37) == whole)
+    }
+
+    @Test func theDigestCoversMembranes() throws {
+        let organism = Self.grown(seconds: 160)
+        let original = organism.stateDigest(), index = organism.membranes.count / 2
+        try #require(organism.membranes.count > 5)
+        func isNoticed(_ change: (inout Membrane) -> Void) -> Bool {
+            let kept = organism.membranes[index]
+            defer { organism.membranes[index] = kept }
+            change(&organism.membranes[index])
+            return organism.stateDigest() != original
+        }
+        let fields: [(String, WritableKeyPath<Membrane, Double>)] = [
+            ("tension", \.tension), ("thickness", \.thickness), ("perforation", \.perforation), ("ruffle", \.ruffle),
+            ("age", \.age), ("vitality", \.vitality), ("tear", \.tear), ("energy", \.energy), ("span", \.span),
+            ("restWidth", \.restWidth), ("nourishment", \.nourishment), ("startA", \.rangeA.start), ("endA", \.rangeA.end),
+            ("startB", \.rangeB.start), ("endB", \.rangeB.end),
+        ]
+        for (name, field) in fields { #expect(isNoticed { $0[keyPath: field] += 1e-9 }, "\(name)") }
+        #expect(isNoticed { $0.isTorn.toggle() })
+        // What only observers use is left out.
+        #expect(!isNoticed { $0.revision += 1 })
+        #expect(!isNoticed { $0.reported[0] += 1 })
+        #expect(organism.stateDigest() == original)
+
+        let branch = organism.root
+        branch.membraneCount += 1
+        #expect(organism.stateDigest() != original)
+        branch.membraneCount -= 1
+        branch.membraneRestUntil += 1
+        #expect(organism.stateDigest() != original)
+        branch.membraneRestUntil -= 1
+        organism.economy.membranes.shed += 1
+        #expect(organism.stateDigest() != original)
+    }
+
+    @Test func membranesSurviveCoding() throws {
+        let membranes = Self.grown(seconds: 160).membranes
+        #expect(membranes.count > 5)
+        for var membrane in membranes {
+            let copy = try JSONDecoder().decode(Membrane.self, from: JSONEncoder().encode(membrane))
+            // Both follow from the rest.
+            membrane.handles = []
+            membrane.reported = .zero
+            #expect(copy == membrane)
+        }
+    }
+}

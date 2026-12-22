@@ -88,7 +88,7 @@ public struct SimConfig: Codable, Equatable {
     public var economyInterval: Int = 16
     /// Energy laid down in the seed. While it lasts it meets every need, so the young
     /// organism grows by the law alone; after that it lives on what it collects.
-    public var yolk: Double = 250
+    public var yolk: Double = 258
     /// Energy a branch can store, at scale 1. All energies are proportional to scale.
     public var energyCapacity: Double = 2
     /// Energy per second a growing tip collects in the richest surroundings, at scale 1.
@@ -132,6 +132,47 @@ public struct SimConfig: Codable, Equatable {
     public var matureRadius: Double = 6
     /// Radius of curvature in the heart of a closed fiddlehead, at scale 1.
     public var closingRadius: Double = 0.35
+
+    // Membranes, see `Membrane`. `membraneDensity` scales their score; zero prevents them.
+    /// Widest gap between the surfaces of two branches that a membrane spans, at scale 1.
+    public var membraneSpan: Double = 5
+    /// Longest stretch of a branch that one membrane takes up, at scale 1.
+    public var membraneLength: Double = 13
+    /// Score, 0 to 1, that a pair of branches needs to form a membrane.
+    public var membraneThreshold: Double = 0.65
+    /// What the threshold rises by for each membrane per living branch.
+    public var membraneRestraint: Double = 2
+    /// How far the threshold moves with a family's inherited affinity, per deviation.
+    public var membraneClustering: Double = 0.28
+    /// What the threshold is lower for frills, whose places are few.
+    public var membraneFrillBonus: Double = 0.3
+    /// Speed at which a web follows its branches, relative to the slower one in full vigour.
+    public var membraneGrowth: Double = 0.6
+    /// Thickness of a mature sheet at scale 1.
+    public var membraneThickness: Double = 0.05
+    /// Relative stretch at which a sheet begins to tear.
+    public var membraneElasticity: Double = 0.35
+    /// Seconds in which well-fed tissue widens to 1/e of what it is stretched by.
+    public var membraneRelaxation: Double = 12
+    /// Energy bound in a sheet per unit area, at scale 1. Finer sheets take more per area.
+    public var membraneCost: Double = 0.05
+    /// Share of that energy that a young sheet uses per second.
+    public var membraneUpkeep: Double = 0.004
+    /// Age in seconds at which a sheet of scale 1 begins to fail.
+    public var membraneLifespan: Double = 1500
+    /// Seconds in which a sheet fades away once a branch lets go of it. Hunger takes twice as long.
+    public var membraneFade: Double = 40
+    /// Membranes that may exist at once.
+    public var maxMembranes: Int = 400
+    /// Weights of the factors in the score, see `MembraneScore`.
+    public var membraneProximityWeight: Double = 1
+    public var membraneAncestryWeight: Double = 0.75
+    public var membraneCurvatureWeight: Double = 0.5
+    public var membraneTensionWeight: Double = 1
+    public var membraneVelocityWeight: Double = 0.4
+    public var membraneAgeWeight: Double = 0.75
+    public var membraneEnergyWeight: Double = 0.5
+    public var membraneSpaceWeight: Double = 1
 
     public static let standard = SimConfig()
 
@@ -213,6 +254,29 @@ public struct SimConfig: Codable, Equatable {
         try read(.maxRetained, into: &maxRetained)
         try read(.matureRadius, into: &matureRadius)
         try read(.closingRadius, into: &closingRadius)
+        try read(.membraneSpan, into: &membraneSpan)
+        try read(.membraneLength, into: &membraneLength)
+        try read(.membraneThreshold, into: &membraneThreshold)
+        try read(.membraneRestraint, into: &membraneRestraint)
+        try read(.membraneClustering, into: &membraneClustering)
+        try read(.membraneFrillBonus, into: &membraneFrillBonus)
+        try read(.membraneGrowth, into: &membraneGrowth)
+        try read(.membraneThickness, into: &membraneThickness)
+        try read(.membraneElasticity, into: &membraneElasticity)
+        try read(.membraneRelaxation, into: &membraneRelaxation)
+        try read(.membraneCost, into: &membraneCost)
+        try read(.membraneUpkeep, into: &membraneUpkeep)
+        try read(.membraneLifespan, into: &membraneLifespan)
+        try read(.membraneFade, into: &membraneFade)
+        try read(.maxMembranes, into: &maxMembranes)
+        try read(.membraneProximityWeight, into: &membraneProximityWeight)
+        try read(.membraneAncestryWeight, into: &membraneAncestryWeight)
+        try read(.membraneCurvatureWeight, into: &membraneCurvatureWeight)
+        try read(.membraneTensionWeight, into: &membraneTensionWeight)
+        try read(.membraneVelocityWeight, into: &membraneVelocityWeight)
+        try read(.membraneAgeWeight, into: &membraneAgeWeight)
+        try read(.membraneEnergyWeight, into: &membraneEnergyWeight)
+        try read(.membraneSpaceWeight, into: &membraneSpaceWeight)
     }
 
     func digest(into digest: inout StateDigest) {

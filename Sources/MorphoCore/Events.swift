@@ -6,6 +6,14 @@ public struct BioEvent: Codable, Equatable {
         case branch, mutation, regeneration, collapse, lineage, dormancy, awakening, fusion, membrane, death
     }
 
+    /// What happened to a membrane.
+    public struct MembraneChange: Codable, Equatable {
+        public enum Change: Int, Codable, CaseIterable { case formed, torn, lost }
+        /// `Membrane.id`.
+        public let id: Int
+        public let change: Change
+    }
+
     /// Persistent and unique, such as "BRANCH-000184".
     public let id: String
     public let kind: Kind
@@ -15,6 +23,8 @@ public struct BioEvent: Codable, Equatable {
     /// How much it matters: the scale of the branch concerned, or for a mutation the
     /// largest relative change.
     public let magnitude: Double
+    /// For events of kind `membrane`; `branch` is then its `branchB`.
+    public let membrane: MembraneChange?
 }
 
 /// The latest events in chronological order, and how many there ever were of each kind.
@@ -29,13 +39,13 @@ public struct EventLog {
     public func count(of kind: BioEvent.Kind) -> Int { counts[kind.rawValue] }
 
     mutating func record(_ kind: BioEvent.Kind, time: Double, branch: Branch, magnitude: Double? = nil,
-                         at position: SIMD3<Double>? = nil) {
+                         at position: SIMD3<Double>? = nil, membrane: BioEvent.MembraneChange? = nil) {
         counts[kind.rawValue] += 1
         let digits = String(counts[kind.rawValue])
         let padding = String(repeating: "0", count: max(0, 6 - digits.count))
         let event = BioEvent(id: "\(kind)".uppercased() + "-" + padding + digits, kind: kind, time: time,
                              branch: branch.id, position: position ?? branch.base.position,
-                             magnitude: magnitude ?? branch.scale)
+                             magnitude: magnitude ?? branch.scale, membrane: membrane)
         if ring.count < Self.capacity {
             ring.append(event)
         } else {
@@ -53,6 +63,8 @@ public struct EventLog {
             digest.add(event.branch)
             digest.add(event.position)
             digest.add(event.magnitude)
+            digest.add(event.membrane?.id ?? -1)
+            digest.add(event.membrane?.change.rawValue ?? -1)
         }
     }
 }

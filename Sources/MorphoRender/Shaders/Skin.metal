@@ -174,13 +174,16 @@ Pores poresAt(float turn, float along, float length, float count, float strands,
         }
         // A narrow one is shallow too.
         float open = d < wide ? 1 - d / wide : (wide - d) / edge, broad = 2 * wide * strands;
-        result.hollow = max(result.hollow, smoothstep(0.15f, 0.7f, broad) * smoothstep(-0.03f, 0.12f, open));
+        // How far it is open at all. One that is hardly wider than a strand is not: a strand that crosses it
+        // would be cut off, and go on beside itself. And it pushes strands aside only as far as it hides them.
+        float parted = smoothstep(0.5f, 3.0f, broad);
+        result.hollow = max(result.hollow, parted * smoothstep(-0.03f, 0.12f, open));
         result.deep = max(result.deep, smoothstep(0.6f, 3.0f, broad) * smoothstep(0.0f, 0.5f, open));
         if (d < wide) {
-            result.shift -= y;
+            result.shift -= parted * y;
         } else {
-            result.press *= edge / (edge - wide);
-            result.shift += side * ((d - wide) * edge / (edge - wide) - d);
+            result.press *= mix(1.0f, edge / (edge - wide), parted);
+            result.shift += parted * side * ((d - wide) * edge / (edge - wide) - d);
         }
     }
     return result;

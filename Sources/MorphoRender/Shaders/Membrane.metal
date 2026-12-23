@@ -240,8 +240,12 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         // Not the same on both sides.
         float4 h = chanceOf(sheet, posts.x, 4);
         x = pow(x, exp2(0.45f * (h.y - 0.5f)));
-        float back = 4 * x * (1 - x) * (0.7f + 0.6f * h.x);
-        return line.reach - min(look.scallop * width * back, 0.4f * line.reach);
+        // Round at the bottom, and pointed only a little where a rib holds it.
+        float wave = sin(M_PI_F * x), back = (0.45f * 4 * x * (1 - x) + 0.55f * wave * wave) * (0.5f + 0.9f * h.x);
+        // Ribs that have grown far beyond their neighbours do not drag the margin along as spikes.
+        float side = 1.2f / (ribCount - 1), near = 0.5f * (fanLine(sheet, across - side).reach + fanLine(sheet, across + side).reach);
+        float reach = min(line.reach, mix(line.reach, near, 0.65f));
+        return reach - min(look.scallop * width * back, 0.35f * reach);
     }
     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
     float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f, f = fract(turn * webScallops);
@@ -522,7 +526,7 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     float open = 1 - smoothstep(0.1f, 1.25f, inward - 1.6f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
     open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
     // Half the thickness of a wall, as a share of a cell.
-    float thick = 0.085f + 0.05f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
+    float thick = 0.065f + 0.055f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
     // Between them each cell opens by itself, from its middle.
     float hole = mix(0.7f, 1.3f * thick, smoothstep(0.45f, 0.85f, open + 0.6f * (chance - 0.5f)));
     film.wall = open * (1 - smoothstep(0.0f, 2.6f * thick, wall));

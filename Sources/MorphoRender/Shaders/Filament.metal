@@ -123,7 +123,7 @@ StrandSpot ribSpot(Limbs limbs, Sheet sheet, uint index, uint kind, float t, con
 
 /// How stout the margin is. It swells where ribs end.
 float rimGirth(Sheet sheet, float toPost, float chance, constant LookUniforms &look) {
-    return look.rimGirth * sheet.state.size * (0.75f + 0.75f * exp(-14 * toPost) + 0.25f * chance);
+    return look.rimGirth * sheet.state.size * (0.75f + 0.35f * exp(-9 * toPost) + 0.35f * chance) * mix(0.45f, 1.0f, smoothstep(0.0f, 0.14f, toPost));
 }
 
 StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookUniforms &look) {
@@ -411,7 +411,7 @@ vertex BeadVertex beadVertex(uint index [[vertex_id]], uint instance [[instance_
     float chance = fractions(scatter(scatter(items[instance].owner, items[instance].index), 41)).x;
     uint kind = items[instance].kind;
     bool isThread = kind == strandThread || kind == strandWebThread;
-    float radius = p.cool > 0.5f ? look.beadSize * p.radius * (2.4f + 2.4f * chance) : isThread && chance > 0.6f ? 3.2f * p.radius : 0;
+    float radius = p.cool > 0.5f ? look.beadSize * p.radius * (chance < 0.45f ? 0.9f : 1.2f + 3.6f * chance * chance) : isThread && chance > 0.6f ? 3.2f * p.radius : 0;
     BeadVertex v = beadCorner(index, p.place, radius, p.share, frame);
     v.heat = 0;
     v.cool = p.cool;

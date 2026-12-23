@@ -267,9 +267,9 @@ public struct LookConfig: Codable, Equatable {
         /// Share of the key light that film keeps from what lies behind.
         public var shadow: Float = 0.3
         /// Width of a cell of the lace.
-        public var laceCell: Float = 0.27
+        public var laceCell: Float = 0.20
         /// How far lace reaches in from the margin.
-        public var laceWidth: Float = 0.24
+        public var laceWidth: Float = 0.20
         /// How readily worn tissue opens all over.
         public var laceWear: Float = 0.8
         /// How far the margin hangs back between two ribs, as a share of the distance between these.

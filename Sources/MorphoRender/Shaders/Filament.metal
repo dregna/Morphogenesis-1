@@ -84,15 +84,18 @@ StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float 
 
 /// A rib of a fan at the part `t` of its way, or a fork that leaves it for the middle between two, or one
 /// of the strands of the limb that come together in it. `index` is the number of the rib, for these three to each.
-StrandSpot ribSpot(Limbs limbs, Sheet sheet, uint index, uint kind, float t, const device LimbFlow *flows, constant LookUniforms &look) {
-    Limb limb = limbAt(limbs, sheet.record.limbA);
+/// `way` is that of the rib it belongs to, and `end` where a fork ends; neither changes along a strand.
+uint ribOf(Sheet sheet, uint index, uint kind) {
+    if (kind == strandFork) return index + (chanceOf(sheet, int(index), 11 + kind).x > 0.5f ? 1 : 0);
+    return kind == strandRoot ? index / 3 : index;
+}
+
+StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, uint index, uint kind, float t, const device LimbFlow *flows, constant LookUniforms &look) {
+    uint k = ribOf(sheet, index, kind);
     float size = sheet.state.size, girth = look.ribGirth * size, last = ribCount - 1;
     float4 h = chanceOf(sheet, int(index), 11 + kind);
     if (kind == strandFork) {
-        bool fromRight = h.x > 0.5f;
-        uint k = index + (fromRight ? 1 : 0);
-        RibWay way = ribWay(limbs, limb, sheet, k, look);
-        float to = (float(index) + 0.5f) / last, end = edgeAt(limbs, sheet, to, look), begin = max(forkOf(sheet, int(index)).x, 2.1f * way.leave);
+        float to = (float(index) + 0.5f) / last, begin = max(forkOf(sheet, int(index)).x, 2.1f * way.leave);
         float grown = smoothstep(0.0f, 1.0f, (end - begin) / (1.2f * sheet.record.gauge)), d = mix(min(begin, end), end, t);
         float y = smoothstep(0.0f, 1.0f, (d - begin) / max(min(0.7f * (end - begin), 4 * sheet.record.gauge), 1e-6f));
         StrandSpot spot = ribAt(limbs, limb, sheet, way, k, min(d, way.end), 0, 0);
@@ -104,8 +107,7 @@ StrandSpot ribSpot(Limbs limbs, Sheet sheet, uint index, uint kind, float t, con
         return spot;
     }
     bool isRoot = kind == strandRoot;
-    uint k = isRoot ? index / 3 : index, side = index % 3;
-    RibWay way = ribWay(limbs, limb, sheet, k, look);
+    uint side = index % 3;
     float run = ribRun(sheet, way) * (isRoot ? 0.6f + 0.9f * h.x : 1), from = -run, to = isRoot ? min((2.0f + 1.5f * h.y) * way.leave, way.end) : way.end;
     float d = mix(from, to, t), v = saturate(d / max(way.end, 1e-6f));
     float strand = strandGirth(way.base.whole, look), rise = smoothstep(0.0f, 0.6f, (d + run) / run), aside;
@@ -269,11 +271,17 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
                 place += way * whole / count;
             }
         } else {
+            bool isRib = item.kind == strandRib || item.kind == strandFork || item.kind == strandRoot;
+            Limb limb = limbAt(limbs, sheet.record.limbA);
+            RibWay way;
+            float end = 0;
+            if (isRib) way = ribWay(limbs, limb, sheet, ribOf(sheet, item.index, item.kind), look);
+            if (item.kind == strandFork) end = edgeAt(limbs, sheet, (float(item.index) + 0.5f) / (ribCount - 1), look);
             for (int i = 0; i <= count; i++) {
                 // The first and the last make round ends.
                 float t = saturate(float(i - 1) / float(count - 2));
                 StrandSpot spot;
-                if (item.kind == strandRib || item.kind == strandFork || item.kind == strandRoot) spot = ribSpot(limbs, sheet, item.index, item.kind, t, flows, look);
+                if (isRib) spot = ribSpot(limbs, limb, sheet, way, end, item.index, item.kind, t, flows, look);
                 else if (item.kind == strandArc) spot = arcSpot(limbs, sheet, item.index, t, flows, look);
                 else spot = rimSpot(limbs, sheet, item.index, t, look);
                 places[i] = spot.place;

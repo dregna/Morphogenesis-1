@@ -111,10 +111,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func windowDidBecomeKey(_ notification: Notification) { isKey = true; setKeys() }
     func windowDidResignKey(_ notification: Notification) { isKey = false; setKeys() }
 
-    /// All keys belong to the picture, except for what the instrument that has the keyboard needs itself.
+    /// All keys belong to the picture, except for what whoever has the keyboard needs itself: words need all of them, and a button SPACE.
     private func setKeys() {
         guard let menu = NSApp.mainMenu else { return }
-        let responder = window?.firstResponder, keys: MainMenu.Keys = !isKey || responder is NSText ? .none : responder is ArtView || responder is NSWindow ? .all : .allButSpace
+        let responder = window?.firstResponder, keys: MainMenu.Keys = !isKey || responder is NSText ? .none : responder is QuietButton ? .allButSpace : .all
         MainMenu.setKeys(keys, in: menu, action: #selector(choose(_:)))
     }
 

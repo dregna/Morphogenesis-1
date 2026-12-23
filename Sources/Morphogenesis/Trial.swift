@@ -21,6 +21,7 @@ final class Trial {
     var words: [String] = []
     /// What it will answer when it is asked something. The first answer if there is nothing here.
     var answers: [Int] = []
+    private var guardian: Any?
 
     init(options: LaunchOptions, session: Session, loop: FrameLoop, view: ArtView, bench: Bench, studio: Studio, command: @escaping (Command) -> Void) {
         (self.options, self.session, self.loop, self.view, self.bench, self.studio, self.command) = (options, session, loop, view, bench, studio, command)
@@ -36,6 +37,7 @@ final class Trial {
 
     func begin() {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        if options.autotest != nil { shutOut() }
         // On a thread of its own, as somebody who sits in front of it.
         Thread { [self] in
             if waitForLife() {
@@ -43,6 +45,25 @@ final class Trial {
             }
             end()
         }.start()
+    }
+
+    /// Keeps the keys and the mouse of whoever uses the machine meanwhile from the window, so that what is found is of the trial alone. Its close button,
+    /// Command-Q and the menu bar still work: with these the trial can be broken off.
+    private func shutOut() {
+        var isClosing = false
+        guardian = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+                                                               .otherMouseDown, .otherMouseDragged, .otherMouseUp, .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify]) { [weak self] event in
+            switch event.type {
+            case .keyDown, .keyUp: return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "q" ? event : nil
+            case .leftMouseDown:
+                let button = self?.view.window?.standardWindowButton(.closeButton)
+                isClosing = button.map { $0.window === event.window && $0.convert($0.bounds, to: nil).contains(event.locationInWindow) } ?? false
+                return isClosing ? event : nil
+            case .leftMouseDragged, .leftMouseUp: return isClosing || event.eventNumber == Self.ownNumber ? event : nil
+            default: return nil
+            }
+        }
+        say("Keys and the mouse are shut out of the window. Its close button or Command-Q breaks the trial off.")
     }
 
     /// What the user would have been told.
@@ -106,12 +127,16 @@ final class Trial {
         }
     }
 
+    /// By which the events of the mouse are known that are its own.
+    static let ownNumber = 0x6d6f
+
+    func keyEvent(_ characters: String, code: UInt16 = 0, isDown: Bool = true) -> NSEvent? {
+        NSEvent.keyEvent(with: isDown ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+    }
+
     func press(_ characters: String, code: UInt16 = 0, isDown: Bool = true) {
-        main {
-            guard let window = view.window, let event = NSEvent.keyEvent(with: isDown ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                                                        context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { return }
-            window.sendEvent(event)
-        }
+        main { if let window = view.window, let event = keyEvent(characters, code: code, isDown: isDown) { window.sendEvent(event) } }
     }
 
     private func drag(_ right: Double, _ down: Double) {

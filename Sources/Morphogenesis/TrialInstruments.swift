@@ -102,6 +102,8 @@ extension Trial {
         check("Tab goes to the instruments", main { (view.window?.firstResponder as? NSView).map { $0 !== view && $0.isDescendant(of: bench) } ?? false }, main { "\(type(of: view.window?.firstResponder as Any))" })
         press("\u{1b}", code: 53)
         check("and Esc back", main { view.window?.firstResponder === view })
+        check("both keys are lit", main { bench.panel?.button(.research)?.isOn == true })
+        testKeyboard()
         testNumbers()
         testDials()
         for part in [nil, "Life"] as [String?] {
@@ -130,6 +132,84 @@ extension Trial {
         let before = processorTime, start = Date(), found = measured(for: 5)
         say(String(format: "       %@: frames %@; GPU %@; processor for a frame %@; all threads %.0f%% of one", words, found.begun.summary.text, FrameLog.Summary(of: found.gpu).text, FrameLog.Summary(of: found.cpu).text,
                    100 * (processorTime - before) / Date().timeIntervalSince(start)))
+    }
+
+    /// A key as it comes from the keyboard: the menu bar has the first choice, and what has the focus gets what it leaves.
+    private func strike(_ characters: String, code: UInt16) {
+        main {
+            guard let menu = NSApp.mainMenu, let window = view.window, let event = keyEvent(characters, code: code) else { return }
+            window.delegate?.windowDidBecomeKey?(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+            if !menu.performKeyEquivalent(with: event) { window.sendEvent(event) }
+            window.delegate?.windowDidResignKey?(Notification(name: NSWindow.didResignKeyNotification, object: window))
+        }
+    }
+
+    /// The mouse goes down and up again at this place of a view, so many hundredths of the way across it.
+    private func click(_ view: NSView, across share: CGFloat = 0.5, down: CGFloat = 0.5) {
+        main {
+            view.scrollToVisible(view.bounds)
+            view.window?.contentView?.layoutSubtreeIfNeeded()
+            let place = view.convert(NSPoint(x: view.bounds.width * share, y: view.bounds.height * (view.isFlipped ? down : 1 - down)), to: nil)
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil,
+                                   eventNumber: Self.ownNumber, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+            }
+            // A button that is pressed waits for the end of it.
+            if let end = event(.leftMouseUp) { view.window?.postEvent(end, atStart: true) }
+            if let start = event(.leftMouseDown) { view.window?.sendEvent(start) }
+        }
+        sleep(0.1)
+    }
+
+    /// SPACE holds the life and lets it go on, whatever was used last, unless the keyboard has gone to a button.
+    private func testKeyboard() {
+        func checkSpace(_ what: String, _ isWell: Bool, _ alsoThen: () -> Bool = { true }) {
+            let focus = main { view.window?.firstResponder.map { "\(type(of: $0)) \(($0 as? QuietButton)?.title ?? "")" } ?? "nobody" }
+            strike(" ", code: 49)
+            let (holds, goesOnThen) = (main { session.isPaused }, alsoThen())
+            strike(" ", code: 49)
+            let (goesOn, isStillWell) = (main { !session.isPaused }, alsoThen())
+            check(what, isWell && holds && goesOnThen && goesOn && isStillWell, "came about \(isWell), holds \(holds), \(goesOnThen), goes on \(goesOn), \(isStillWell); the keyboard was with \(focus)")
+            main { session.pause(false) }
+        }
+        main { bench.panel?.open("Life") }
+        settle()
+        guard let dial = main({ bench.panel?.dialView("lifeSpeed") }), let record = main({ bench.panel?.button(.record) }), let cinematic = main({ bench.panel?.button(.cinematic) }) else { return check("the panel has its parts", false) }
+        click(dial, across: 0.9, down: 0.75)
+        checkSpace("SPACE holds the life after a dial was turned", main { dial.value > 2 && view.window?.firstResponder === dial })
+        turn("lifeSpeed", 51)
+        main { bench.research?.chooseEvent(0) }
+        checkSpace("and after a line of a list was chosen", main { view.window?.firstResponder is NSTableView })
+        main { command(.realTime) }
+        main { _ = view.window?.makeFirstResponder(record) }
+        click(cinematic)
+        checkSpace("and after a button was clicked", main { session.timeMode == .cinematic })
+        main { command(.realTime); _ = view.window?.makeFirstResponder(cinematic) }
+        strike(" ", code: 49)
+        check("but it presses the button that Tab has gone to", main { session.timeMode == .cinematic && !session.isPaused && view.window?.firstResponder === cinematic })
+        main { command(.cinematic); session.pause(false); bench.panel?.open("Pictures and Films") }
+        settle()
+        click(record)
+        checkSpace("a recording that was begun with the mouse goes on over SPACE", wait(10) { main { studio.isRecording } }) { main { studio.isRecording } }
+        main { if studio.isRecording { command(.record) } }
+        _ = wait(15) { main { studio.isIdle } }
+        main { _ = view.window?.makeFirstResponder(record) }
+        strike(" ", code: 49)
+        let begins = wait(10) { main { studio.isRecording } }
+        sleep(0.5)
+        strike(" ", code: 49)
+        check("and with the keyboard the same button begins and ends it", begins && wait(15) { main { studio.isIdle } } && main { view.window?.firstResponder === record && studio.latestFilm != nil })
+        main { if studio.isRecording { command(.record) } }
+        _ = wait(15) { main { studio.isIdle } }
+
+        // As the system hands them over when somebody else uses the machine meanwhile.
+        main {
+            _ = view.window?.makeFirstResponder(view)
+            if let key = keyEvent("m") { NSApp.postEvent(key, atStart: false) }
+        }
+        sleep(0.5)
+        check("keys of the user do not disturb the trial", main { !session.isManual })
+        main { if session.isManual { command(.autonomous) } }
     }
 
     private func testNumbers() {
@@ -170,6 +250,8 @@ extension Trial {
         sleep(1.5)
         let bright = brightness("dial bright.png")
         check("a dial changes the picture", bright > 1.3 * usual, String(format: "from %.1f to %.1f", usual, bright))
+        let plan = main { session.keeper.settings.value.film }, promised = main { bench.panel?.promised } ?? ""
+        check("the size of a film is told before", promised.hasPrefix("\(plan.seconds) s of ") && promised.contains("MB"), promised)
         for (part, share) in [("Life", 0.0), ("Pictures and Films", 0.4), ("The Next Life", 1.0)] {
             main { bench.panel?.open(part); bench.layoutSubtreeIfNeeded(); bench.panel?.scroll(to: share); bench.research?.scroll(to: share) }
             settle()

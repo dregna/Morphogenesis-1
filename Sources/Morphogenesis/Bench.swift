@@ -27,7 +27,7 @@ final class Bench: NSView {
 
     func equip(session: Session, loop: FrameLoop, studio: Studio, command: @escaping (Command) -> Void) {
         (self.session, self.loop) = (session, loop)
-        makePanel = { ControlPanel(session: session, studio: studio, command: command) }
+        makePanel = { [unowned self] in ControlPanel(session: session, studio: studio, bench: self, command: command) }
         studio.onChange = { [weak self] in self?.panel?.refresh() }
     }
 

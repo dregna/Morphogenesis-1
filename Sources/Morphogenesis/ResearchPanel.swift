@@ -135,6 +135,7 @@ final class ResearchPanel: NSView {
     // MARK: For trials
 
     var listed: [String] { log.lines.map(\.id) }
+    func chooseEvent(_ row: Int) { log.take(row) }
     func scroll(to share: Double) {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: max(numbers.frame.height - scroll.contentView.bounds.height, 0) * share))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -280,6 +281,12 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate, Piece 
     }
 
     private var heights: [String: CGFloat] = [:], measuredFor: CGFloat = 0
+
+    /// As a click on it does.
+    func take(_ row: Int) {
+        window?.makeFirstResponder(table)
+        choose(row)
+    }
 
     func choose(_ row: Int) { table.selectRowIndexes([row], byExtendingSelection: false) }
 

@@ -7,18 +7,21 @@ import MorphoRender
 final class ControlPanel: NSView {
     static let width: CGFloat = 308
     private let session: Session, studio: Studio
+    private weak var bench: Bench?
     private let command: (Command) -> Void
     private let plate = Plate(), scroll: NSScrollView
     private var dials: [(view: DialView, read: (AppSettings) -> Double)] = []
     private var buttons: [(button: QuietButton, command: Command)] = []
     private var choices: [(button: QuietButton, isOn: (AppSettings) -> Bool)] = []
-    private let seed = SeedField(), news = Words(Style.text("", Style.small, Style.quiet, wraps: true))
+    private let seed = SeedField(), news = Words(Style.text("", Style.small, Style.quiet, wraps: true)), promise = Words(Style.text("", Style.small, Style.quiet, wraps: true))
+    /// In what this computer would write a film of so many lines. It takes a moment to find out.
+    private var codecs: [Int: FilmFile.Codec] = [:]
     private var sections: [Section] = []
     /// For trials: a fault to be found. Turned dials change nothing.
     var isStuck = false
 
-    init(session: Session, studio: Studio, command: @escaping (Command) -> Void) {
-        (self.session, self.studio, self.command) = (session, studio, command)
+    init(session: Session, studio: Studio, bench: Bench, command: @escaping (Command) -> Void) {
+        (self.session, self.studio, self.bench, self.command) = (session, studio, bench, command)
         let column = Column([], gap: 6, inset: 14)
         scroll = Plate.scroll(column)
         super.init(frame: .zero)
@@ -46,7 +49,11 @@ final class ControlPanel: NSView {
     // MARK: What is on it
 
     private func key(_ command: Command, _ title: String? = nil, help: String? = nil) -> QuietButton {
-        let button = QuietButton(title ?? command.title, isChoice: command.isChoice, help: help ?? command.key.map { "Key: " + ($0 == " " ? "SPACE" : $0.uppercased()) }) { [unowned self] in self.command(command); refresh() }
+        let button = QuietButton(title ?? command.title, isChoice: command.isChoice, help: help ?? command.key.map { "Key: " + ($0 == " " ? "SPACE" : $0.uppercased()) }) { [unowned self] in
+            // While it has the keyboard it looks as if it could be pressed: see `refresh`.
+            if session.state(of: command, studio: studio, bench: bench).isEnabled { self.command(command) } else { NSSound.beep() }
+            refresh()
+        }
         buttons.append((button, command))
         return button
     }
@@ -91,10 +98,11 @@ final class ControlPanel: NSView {
                 }),
                 key(.capture),
                 key(.record, help: "Films what is seen, in real time. A frame that is left out leaves the one before it in its place"),
-                note("Or a film of what comes next, every frame in full quality. It is made with a copy of this life, which rests meanwhile."),
+                note("Or a film of what comes next, every frame in full quality, in which the camera leads itself. It is made with a copy of this life. The life itself rests until the film is done."),
                 Row(FilmPlan.lengths.map { seconds in choice(seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min", isOn: { $0.film.seconds == seconds }) { $0.film.seconds = seconds } }),
                 Row(FilmPlan.heights.map { height in choice(height == 2160 ? "4K" : "\(height)p", isOn: { $0.film.height == height }) { $0.film.height = height } }
                     + FilmPlan.rates.map { rate in choice("\(rate) fps", isOn: { $0.film.framesPerSecond == rate }) { $0.film.framesPerSecond = rate } }),
+                promise,
                 key(.makeFilm),
                 key(.showFiles),
                 news,
@@ -123,17 +131,36 @@ final class ControlPanel: NSView {
         for (view, read) in dials { view.value = read(settings) }
         for (button, isOn) in choices { button.isOn = isOn(settings) }
         for (button, command) in buttons {
-            let state = session.state(of: command, studio: studio)
-            (button.isOn, button.isEnabled) = (state.isOn, state.isEnabled)
+            let state = session.state(of: command, studio: studio, bench: bench)
+            // AppKit hands the keyboard from a button that is switched off to the next one, where SPACE would do something that nobody meant. So
+            // the button that begins a recording stays the one that ends it.
+            (button.isOn, button.isEnabled) = (state.isOn, state.isEnabled || window?.firstResponder === button)
             if command == .pause { button.title = state.isOn ? "Go On" : "Pause" }
             if command == .record { button.title = state.isOn ? "End the Recording" : command.title }
             if command == .makeFilm { button.title = state.isOn ? "End the Film Here" : command.title }
         }
         let words = Style.text(studio.news, Style.small, studio.isBusy ? Style.amber : Style.quiet, wraps: true)
-        guard words != news.text else { return }
-        news.text = words
+        let told = Style.text(promise(of: settings.film), Style.small, Style.quiet, wraps: true)
+        guard words != news.text || told != promise.text else { return }
+        (news.text, promise.text) = (words, told)
         needsLayout = true
     }
+
+    private func promise(of plan: FilmPlan) -> String {
+        guard let window = bench?.bounds.size, window.width > 0, window.height > 0 else { return "" }
+        let aspect = window.width / window.height, size = plan.size(aspect: aspect)
+        if codecs[plan.height] == nil {
+            codecs[plan.height] = .hevc
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard !FilmFile.canWrite(.hevc, size) else { return }
+                DispatchQueue.main.async { self?.codecs[plan.height] = .h264; self?.refresh() }
+            }
+        }
+        return plan.promise(aspect: aspect, codec: codecs[plan.height] ?? .hevc)
+    }
+
+    /// What is said of a film before it is begun, for trials.
+    var promised: String { promise.text.string }
 
     // MARK: For trials
 
@@ -150,6 +177,8 @@ final class ControlPanel: NSView {
     }
 
     func typeSeed(_ words: String) { seed.stringValue = words }
+
+    func button(_ command: Command) -> QuietButton? { buttons.first { $0.command == command }?.button }
 
     func dialView(_ id: String) -> DialView? { dials.first { $0.view.dial.id == id }?.view }
 }

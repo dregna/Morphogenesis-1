@@ -69,7 +69,7 @@ struct GPUTypesTests {
                 ("lengthBefore", \.lengthBefore), ("length", \.length), ("azimuth", \.azimuth), ("gauge", \.gauge), ("scale", \.scale), ("bornTick", \.bornTick), ("growthTick", \.growthTick), ("growthTicks", \.growthTicks),
                 ("stateTick", \.stateTick), ("stateTicks", \.stateTicks), ("before", \.before), ("now", \.now),
             ]),
-            Layout(SheetPosts.self, [("widths", \.widths)]),
+            Layout(SheetPosts.self, [("widths", \.widths), ("fill", \.fill)]),
             Layout(SheetColumn.self, [
                 ("place", \.place), ("along", \.along), ("outside", \.outside), ("nextPlace", \.nextPlace), ("nextAlong", \.nextAlong), ("nextOutside", \.nextOutside), ("course", \.course), ("nextCourse", \.nextCourse),
                 ("radius", \.radius), ("whole", \.whole), ("arc", \.arc), ("edge", \.edge),
@@ -100,7 +100,7 @@ struct GPUTypesTests {
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
                 ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
                 ("filmDensity", \.filmDensity), ("fibreDensity", \.fibreDensity), ("filmGlow", \.filmGlow), ("filmPearl", \.filmPearl), ("filmShadow", \.filmShadow), ("laceCell", \.laceCell), ("laceWidth", \.laceWidth), ("laceWear", \.laceWear), ("scallop", \.scallop), ("ribGirth", \.ribGirth),
-                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare),
+                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath),
             ]),
         ]
     }

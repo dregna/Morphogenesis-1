@@ -264,6 +264,10 @@ public struct LookConfig: Codable, Equatable {
         public var glow: Float = 1.1
         /// Strength of the pearly shimmer where one looks along it.
         public var pearl: Float = 1.0
+        /// How much colour that shimmer has: 0 is none, 1 all that so thin a film can have.
+        public var iridescence: Float = 0.4
+        /// How far the folds of a sheet fill as a crest of energy passes in its limb.
+        public var breath: Float = 1
         /// Share of the key light that film keeps from what lies behind.
         public var shadow: Float = 0.3
         /// Width of a cell of the lace.
@@ -345,6 +349,7 @@ struct LookUniforms {
     var scallop, ribGirth, rimGirth, rootReach: Float
     var rimGlow, threadLength, sprayLength, sprayGirth: Float
     var beadSize, beadLight, budSize, budShare: Float
+    var iridescence, breath: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
     /// where there has to be some of a thing there is.
@@ -374,9 +379,11 @@ struct LookUniforms {
                      \.sprayGirth, \.beadSize, \.beadLight, \.budSize, \.laceWear] {
             self[keyPath: size] = max(self[keyPath: size], 0)
         }
-        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
+        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth, \.iridescence] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
         laceCell = max(laceCell, 0.02)
         rootReach = max(rootReach, 0.05)
+        // More than that would tear a sheet from what it lies against.
+        breath = min(max(breath, 0), 3)
         // Beyond that scallops would reach the limb.
         scallop = min(max(scallop, 0), 1)
     }
@@ -411,6 +418,7 @@ struct LookUniforms {
         (rimGlow, threadLength, sprayLength, sprayGirth) = (sheets.rimGlow, filaments.threadLength, filaments.sprayLength, filaments.sprayGirth)
         (beadSize, beadLight, budSize, budShare) = (filaments.beadSize, filaments.beadLight, filaments.budSize, filaments.budShare)
         bead = color(filaments.bead)
+        (iridescence, breath) = (sheets.iridescence, sheets.breath)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
     }
 }

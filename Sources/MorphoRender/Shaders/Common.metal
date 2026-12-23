@@ -140,6 +140,7 @@ struct LookUniforms {
     float scallop, ribGirth, rimGirth, rootReach;
     float rimGlow, threadLength, sprayLength, sprayGirth;
     float beadSize, beadLight, budSize, budShare;
+    float iridescence, breath;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.

@@ -187,6 +187,7 @@ struct SheetVertex {
 /// See `Membrane.metal`, where alone these are used.
 struct SheetPosts {
     var widths: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+    var fill: Float
 }
 
 struct SheetColumn {

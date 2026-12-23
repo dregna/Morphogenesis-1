@@ -35,7 +35,9 @@ struct SheetVertex {
 /// What all lines of a sheet have to know of its neighbours: how far apart the ends of its ribs are, or
 /// for a web first how wide it is at its end.
 struct SheetPosts {
-    float widths[12];
+    alignas(16) float widths[12];
+    /// How far a crest of energy in the limb fills the folds at the moment.
+    float fill;
 };
 
 /// What all places in a column of the grid of a fan have in common, and the edge of any sheet.
@@ -277,7 +279,11 @@ SheetPoint hung(RestPoint rest, Sheet sheet, float across, float out, float edge
     SheetPoint p;
     p.rest = rest;
     p.spread = length(p.rest.across);
-    p.fold = foldAt(sheet, across, out, edge, p.spread) * smoothstep(0.0f, 2.5f, p.rest.skin);
+    p.fold = foldAt(sheet, across, out, edge, p.spread);
+    // As a crest of energy passes in the limb the folds fill a little, and ease back. What holds the sheet does not move.
+    float v = saturate(out / max(edge, 1e-6f));
+    p.fold += sheet.posts->fill * (0.14f * p.fold + 0.05f * sheet.state.size * sin(M_PI_F * across) * v * (2 - v));
+    p.fold *= smoothstep(0.0f, 2.5f, p.rest.skin);
     p.place = p.rest.place + p.fold * p.rest.normal;
     return p;
 }
@@ -312,11 +318,14 @@ struct SheetItem {
 kernel void sheetPosts(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
                        const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
                        const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
-                       const device SheetItem *items [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device SheetPosts *posts [[buffer(12)]]) {
+                       const device SheetItem *items [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]],
+                       constant LookUniforms &look [[buffer(10)]], const device LimbFlow *flows [[buffer(11)]], device SheetPosts *posts [[buffer(12)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     uint index = items[id].sheet;
     Sheet sheet = sheetAt(sheets[index], frame);
     Limb limb = limbAt(limbs, sheet.record.limbA);
+    Flow flow = flowAt(flows[sheet.record.limbA], sheet.record.startA + 0.5f * sheet.record.length);
+    posts[index].fill = look.breath * saturate(crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power);
     if (!sheet.isFan) {
         posts[index].widths[0] = length(webRest(limbs, limb, limbAt(limbs, sheet.record.limbB), sheet, 0.5f, sheet.length).across);
         return;
@@ -361,9 +370,9 @@ kernel void sheetPlaces(uint3 id [[thread_position_in_grid]], constant FrameUnif
                         const device SheetItem *items [[buffer(5)]], constant SheetGrid &grid [[buffer(6)]],
                         const device SheetRecord *sheets [[buffer(7)]], const device SheetColumn *columns [[buffer(8)]],
                         device SheetVertex *vertices [[buffer(9)]], constant LookUniforms &look [[buffer(10)]],
-                        const device LimbFlow *flows [[buffer(11)]]) {
+                        const device LimbFlow *flows [[buffer(11)]], const device SheetPosts *posts [[buffer(12)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
-    Sheet sheet = sheetAt(sheets[items[id.z].sheet], frame);
+    Sheet sheet = sheetAt(sheets[items[id.z].sheet], frame, posts + items[id.z].sheet);
     float t = float(id.x) / grid.columns, across = sheet.isFan ? t : 0.5f - 0.5f * cos(M_PI_F * t);
     const device SheetColumn &column = columns[id.z * (grid.columns + 1) + id.x];
     float edge = column.edge, out = edge * float(id.y) / grid.rows;
@@ -503,6 +512,9 @@ float fibresAt(Sheet sheet, float across, float out, float spread, texture2d<flo
     return sum;
 }
 
+/// How much finer each level of the lace is than the last: the golden ratio to the third power.
+constant float laceStep = 4.236068f;
+
 /// `lace` holds how far a place is from the wall between two cells, and a number for each cell.
 Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3d<float> lace, texture2d<float> tangle) {
     float gauge = sheet.record.gauge, cell = look.laceCell * gauge;
@@ -535,6 +547,37 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     film.firm = firm > 0 ? 1 - smoothstep(firm - soft, firm + soft, wall) : 0;
     float r = saturate(1 - wall / max(firm, 1e-4f));
     film.height = cell * firm * sqrt(r * (2 - r));
+
+    // The same again, smaller by the third power of the golden ratio, and once more: walls send finer cords
+    // into some of the cells, and those into theirs. Each level is there only as far as a pixel can show it.
+    float room = film.open, size = cell, share = 0.62f, lines = print, veins = 0.40f * (1 - smoothstep(0.0f, 0.10f, wall)) * (1 - film.lost);
+    for (int i = 0; i < 2; i++) {
+        spot = spot.yzx * laceStep + float3(0.31f, 0.67f, 0.13f);
+        lines *= laceStep;
+        size /= laceStep;
+        float shown = 1 - smoothstep(0.35f, 0.8f, lines);
+        if (shown <= 0) {
+            // Too fine to be seen one by one, they still veil the opening.
+            film.open -= room * share * 0.22f * smoothstep(0.35f, 1.0f, chance);
+            break;
+        }
+        float2 next = lace.sample(tissueSampler, spot, level(log2(max(lines * 16, 1.0f)))).rg;
+        // They grow from the walls into a cell, some farther than others, and leave many cells free.
+        float reach = share * 2.4f * smoothstep(0.35f, 1.0f, chance) + 1e-3f, held = 1 - smoothstep(0.5f * reach, reach, wall / 0.42f);
+        float girth = 0.075f * held * smoothstep(0.1f, 0.6f, open), blur = max(0.7f * lines, 0.03f);
+        float line = girth > 0.004f ? (1 - smoothstep(girth - blur, girth + blur, next.x)) * shown * smoothstep(0.0f, 0.03f, girth) : 0;
+        float bend = saturate(1 - next.x / max(girth, 1e-4f));
+        film.height = max(film.height, size * girth * sqrt(bend * (2 - bend)) * shown);
+        film.firm = max(film.firm, line * room);
+        film.open = min(film.open, room * (1 - max(line, (1 - shown) * share * 0.22f * held)));
+        veins = max(veins, (0.26f - 0.08f * i) * (1 - smoothstep(0.0f, 0.12f, next.x)) * shown);
+        room = film.open;
+        wall = next.x;
+        chance = next.y;
+        share *= 0.62f;
+    }
+    // In plain film the same net is laid out as faint veins, denser here and there.
+    film.wall = max(film.wall, veins * smoothstep(0.30f, 0.62f, film.cloud + 0.25f * film.margin));
 
     film.fibres = fibresAt(sheet, in.across, in.out, in.spread, tangle);
     return film;
@@ -637,10 +680,16 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     color *= mix(float3(0.80f, 1.0f, 1.10f), float3(1), saturate(film.wall + root));
     // Walls that are lost in a pixel are still as bright as firm tissue.
     color *= 1 + 1.6f * film.firm * film.lost;
-    // Pearl, where one looks along it: a breath of rose and blue that changes with the angle and the thickness.
-    float edge = 1 - abs(dot(normal, view)), grazing = edge * edge * edge;
-    float3 pearl = 0.5f + 0.5f * cos(2 * M_PI_F * (1.6f * edge + 0.9f * film.cloud + float3(0.0f, 0.36f, 0.62f)));
-    color += look.pearl.rgb * mix(float3(0.6f), pearl, 0.65f) * look.filmPearl * grazing * (0.35f * key.share * dot(look.key.rgb, 0.33f) + around.g);
+    // Pearl: light from the two faces of the film meets again, and which colours are left depends on how thick
+    // it is and on the angle. Young film and thin margins have it, and most where one looks along it.
+    float facingEye = abs(dot(normal, view)), edge = 1 - facingEye, grazing = edge * edge * edge;
+    // In millionths of a metre, as in the wall of a bubble: this film is thinnest at its margin.
+    float layer = mix(0.46f, 0.22f, smoothstep(0.2f, 1.0f, film.margin)) * (0.75f + 0.5f * film.cloud) * (0.92f + 0.16f * fibres);
+    float way = 2 * 1.38f * layer * sqrt(1 - (1 - facingEye * facingEye) / (1.38f * 1.38f));
+    float3 pearl = 0.5f - 0.5f * cos(2 * M_PI_F * way / float3(0.61f, 0.54f, 0.46f));
+    float young = 0.45f + 0.55f * tissue.freshness;
+    color += look.pearl.rgb * mix(float3(dot(pearl, 0.333f)), pearl, look.iridescence) * look.filmPearl * (grazing + 0.10f * young + 0.12f * film.margin)
+        * (0.35f * key.share * dot(look.key.rgb, 0.33f) + around.g);
     float3 between = normalize(frame.light.xyz + view);
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.

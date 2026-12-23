@@ -1,0 +1,162 @@
+import Foundation
+import MorphoCore
+import simd
+
+/// What the camera remembers of what it has seen (SPEC §21). Of bounded size, and in definite order.
+struct CameraMemory: Codable, Equatable {
+    struct Visit: Codable, Equatable {
+        let key: RegionKey
+        /// In the camera's own seconds.
+        var lastTime: Double
+        var count: Int
+        /// From it toward the eye, and the distance of that.
+        var direction: SIMD3<Double>, distance: Double
+        /// `Region.size` at that time.
+        var size: Double
+        var firstSize: Double
+    }
+
+    /// Seconds lately spent with something, of which half is forgotten in `halfLife`.
+    struct Share: Codable, Equatable {
+        let id: Int
+        var seconds: Double
+    }
+
+    struct Whole: Codable, Equatable {
+        var time: Double, radius: Double, mass: Double, living: Double
+    }
+
+    /// In ascending order of their keys.
+    private(set) var visits: [Visit] = []
+    /// Great limbs and lineages, by ID.
+    private(set) var families: [Share] = [], lineages: [Share] = []
+    /// Parts of space by when they were last looked at, in ascending order of their numbers.
+    private(set) var cells: [Int] = []
+    private(set) var cellTimes: [Double] = []
+    /// When the body was last seen from about each of some even directions.
+    private(set) var sides = [Double](repeating: -3600, count: Self.sideCount)
+    private(set) var whole: Whole?
+
+    static let mostVisits = 600, mostCells = 1500, mostShares = 200, sideCount = 20
+    static let halfLife = 1500.0
+    /// Edge of a part of space.
+    static let cellSize = 8.0
+
+    func visit(_ key: RegionKey) -> Visit? {
+        let index = visits.partitioningIndex { $0.key >= key }
+        return index < visits.count && visits[index].key == key ? visits[index] : nil
+    }
+
+    /// A region has come to be the subject.
+    mutating func begin(_ region: Region, from eye: SIMD3<Double>, at time: Double) {
+        let way = eye - region.center, distance = max(simd_length(way), 1e-9), index = visits.partitioningIndex { $0.key >= region.key }
+        if index < visits.count, visits[index].key == region.key {
+            visits[index].lastTime = time
+            visits[index].count += 1
+            (visits[index].direction, visits[index].distance, visits[index].size) = (way / distance, distance, region.size)
+        } else {
+            visits.insert(Visit(key: region.key, lastTime: time, count: 1, direction: way / distance, distance: distance, size: region.size, firstSize: region.size), at: index)
+        }
+        if visits.count > Self.mostVisits { visits.remove(at: visits.indices.min { visits[$0].lastTime < visits[$1].lastTime }!) }
+    }
+
+    /// The subject has been in view for `seconds` more.
+    mutating func dwell(on region: Region, from eye: SIMD3<Double>, for seconds: Double, at time: Double) {
+        let index = visits.partitioningIndex { $0.key >= region.key }
+        if index < visits.count, visits[index].key == region.key {
+            visits[index].lastTime = time
+            visits[index].size = region.size
+        }
+        guard region.key.kind != .body else { return }
+        Self.add(seconds, to: region.family, in: &families)
+        Self.add(seconds, to: region.lineage, in: &lineages)
+    }
+
+    /// What is around `point` has been looked at.
+    mutating func see(_ point: SIMD3<Double>, at time: Double) {
+        let cell = Self.cell(point), index = cells.partitioningIndex { $0 >= cell }
+        if index < cells.count, cells[index] == cell {
+            cellTimes[index] = time
+            return
+        }
+        cells.insert(cell, at: index)
+        cellTimes.insert(time, at: index)
+        if cells.count > Self.mostCells {
+            let oldest = cellTimes.indices.min { cellTimes[$0] < cellTimes[$1] }!
+            cells.remove(at: oldest)
+            cellTimes.remove(at: oldest)
+        }
+    }
+
+    mutating func seeWhole(_ world: WorldView, from eye: SIMD3<Double>, at time: Double) {
+        sides[Self.side(eye - world.center)] = time
+        whole = Whole(time: time, radius: world.radius, mass: world.mass, living: Double(world.living))
+    }
+
+    private static func cell(_ point: SIMD3<Double>) -> Int {
+        let at = simd_clamp((point / cellSize).rounded(.down) + 512, .zero, SIMD3(repeating: 1023))
+        return (Int(at.x) * 1024 + Int(at.y)) * 1024 + Int(at.z)
+    }
+
+    private static func side(_ way: SIMD3<Double>) -> Int {
+        (0..<sideCount).max { simd_dot(evenDirection($0, of: sideCount), way) < simd_dot(evenDirection($1, of: sideCount), way) }!
+    }
+
+    /// How long ago something around there was looked at, as a share of ten minutes, at most 1.
+    func isUnexplored(_ point: SIMD3<Double>, at time: Double) -> Double {
+        let cell = Self.cell(point), index = cells.partitioningIndex { $0 >= cell }
+        guard index < cells.count, cells[index] == cell else { return 1 }
+        return min(max((time - cellTimes[index]) / 600, 0), 1)
+    }
+
+    /// The same for the side of the body that is seen from there.
+    func isUnseen(side way: SIMD3<Double>, at time: Double) -> Double { min(max((time - sides[Self.side(way)]) / 900, 0), 1) }
+
+    /// The share of the time lately that went to a great limb, and to a lineage.
+    func share(ofFamily id: Int) -> Double { Self.share(id, in: families) }
+    func share(ofLineage id: Int) -> Double { Self.share(id, in: lineages) }
+
+    /// How much the body has changed since it was last seen as a whole.
+    func change(of world: WorldView) -> Double {
+        guard let whole else { return 1 }
+        func shift(_ now: Double, _ then: Double) -> Double { abs(log(max(now, 1e-6) / max(then, 1e-6))) }
+        return 3 * shift(world.radius, whole.radius) + shift(world.mass, whole.mass) + 0.5 * shift(Double(world.living), whole.living)
+    }
+
+    mutating func forget(for seconds: Double) {
+        let left = pow(0.5, seconds / Self.halfLife)
+        for index in families.indices { families[index].seconds *= left }
+        for index in lineages.indices { lineages[index].seconds *= left }
+    }
+
+    private static func add(_ seconds: Double, to id: Int, in shares: inout [Share]) {
+        let index = shares.partitioningIndex { $0.id >= id }
+        if index < shares.count, shares[index].id == id {
+            shares[index].seconds += seconds
+        } else {
+            shares.insert(Share(id: id, seconds: seconds), at: index)
+        }
+        if shares.count > mostShares { shares.remove(at: shares.indices.min { shares[$0].seconds < shares[$1].seconds }!) }
+    }
+
+    private static func share(_ id: Int, in shares: [Share]) -> Double {
+        let index = shares.partitioningIndex { $0.id >= id }
+        guard index < shares.count, shares[index].id == id else { return 0 }
+        // In the first minutes little has been seen of anything, which means nothing yet.
+        return shares[index].seconds / max(shares.reduce(0) { $0 + $1.seconds }, 240)
+    }
+
+    var isSound: Bool { cells.count == cellTimes.count && sides.count == Self.sideCount }
+}
+
+extension Array {
+    /// Binary search: the first index at which `predicate` holds, given that it holds for every element after that.
+    func partitioningIndex(where predicate: (Element) -> Bool) -> Int {
+        var low = 0, high = count
+        while low < high {
+            let middle = (low + high) / 2
+            if predicate(self[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
+    }
+}

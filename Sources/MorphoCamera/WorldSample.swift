@@ -1,0 +1,135 @@
+import MorphoCore
+import simd
+
+/// What an observer takes along from one look at the living organism. Shares nothing with it, so it
+/// may be handed to any thread, there to be made into a `WorldView`.
+public struct WorldSample: Sendable {
+    struct Limb: Sendable {
+        var id: BranchID, parent: BranchID?, lineage: BranchID, generation: Int
+        var scale, radius, length, velocity, glow, vigor, porosity: Double
+        var bornAt: Double, attachS: Double
+        var isLiving: Bool, isDormant: Bool, isRegeneration: Bool, isEngulfed: Bool
+        var childCount: Int
+        /// Where it goes on growing.
+        var tipDirection: SIMD3<Double>
+        /// Its outline within `points`.
+        var points: Range<Int>
+    }
+
+    struct Sheet: Sendable {
+        var isFan: Bool, id: Int
+        /// The limbs that bear it; twice the same for a fan.
+        var limbs: (BranchID, BranchID)
+        var size, vitality, perforation, tear, age, thickness: Double
+        /// Whether it is still spreading.
+        var isYoung: Bool
+        /// Rows from the root to the margin, or along a web, of `columns + 1` places each.
+        var grid: [SIMD3<Float>]
+        static let columns = 8, rows = 3
+    }
+
+    let tick: Int
+    let time: Double
+    let revision: Int
+    var limbs: [Limb]
+    var points: [SIMD4<Float>]
+    var sheets: [Sheet]
+    var events: [BioEvent]
+}
+
+/// Looks at the organism for the camera, on whatever thread owns that, and changes nothing in it. It
+/// remembers the shapes of sheets, which seldom change, so keep one for each organism.
+///
+///     let sample = observer.look(at: organism)               // where the organism lives, some milliseconds
+///     let world = WorldView(sample)                          // on any other thread, some tens of milliseconds
+///     let pose = director.update(world: world, dt: elapsed)  // before each frame, some microseconds
+public final class WorldObserver {
+    /// Real seconds after which it is time for another look. Meanwhile the camera reckons with growth.
+    public static let interval = 1.5
+    /// Events older than this are no news, in simulated seconds.
+    static let memory = 120.0
+
+    private struct Known { var revision: Int, grid: [SIMD3<Float>] }
+    private weak var organism: Organism?
+    private var fans: [Int: Known] = [:], webs: [Int: Known] = [:]
+
+    public init() {}
+
+    public func look(at organism: Organism) -> WorldSample {
+        if organism !== self.organism { (fans, webs) = ([:], [:]) }
+        self.organism = organism
+        let time = organism.time
+        var points: [SIMD4<Float>] = [], limbs: [WorldSample.Limb] = []
+        limbs.reserveCapacity(organism.branches.count)
+        points.reserveCapacity(organism.branches.count * 16)
+        for branch in organism.branches {
+            let first = points.count
+            points.append(contentsOf: organism.outline(of: branch))
+            let isGrowing = branch.velocity > 0 && branch.isLiving
+            limbs.append(.init(id: branch.id, parent: branch.parent, lineage: branch.lineage, generation: branch.generation,
+                               scale: branch.scale, radius: Double(points[first].w), length: branch.length,
+                               velocity: isGrowing ? branch.velocity : 0, glow: branch.glow, vigor: branch.vigor,
+                               porosity: branch.porosity, bornAt: branch.bornAt, attachS: branch.attachS,
+                               isLiving: branch.isLiving, isDormant: branch.state == .dormant,
+                               isRegeneration: branch.isRegeneration, isEngulfed: branch.isEngulfed, childCount: branch.children.count,
+                               tipDirection: isGrowing ? branch.sample(at: branch.length).frame.tangent : .zero,
+                               points: first..<points.count))
+        }
+        let sheets = fans(of: organism) + webs(of: organism)
+        let events = organism.events.recent.filter { $0.time > time - Self.memory }
+        return WorldSample(tick: organism.tick, time: time, revision: organism.revision, limbs: limbs, points: points,
+                           sheets: sheets, events: events)
+    }
+
+    private func fans(of organism: Organism) -> [WorldSample.Sheet] {
+        var known: [Int: Known] = [:]
+        defer { fans = known }
+        return organism.fans.compactMap { fan in
+            guard let limb = organism.branch(id: fan.branch) else { return nil }
+            let shape: Known
+            if let old = fans[fan.id], old.revision == fan.revision {
+                shape = old
+            } else {
+                let columns = WorldSample.Sheet.columns, rows = WorldSample.Sheet.rows
+                shape = Known(revision: fan.revision, grid: (0...rows).flatMap { row in
+                    (0...columns).map { SIMD3<Float>(fan.point(along: Double($0) / Double(columns), out: Double(row) / Double(rows), on: limb)) }
+                })
+            }
+            known[fan.id] = shape
+            return .init(isFan: true, id: fan.id, limbs: (fan.branch, fan.branch), size: fan.size, vitality: fan.vitality,
+                         perforation: fan.perforation, tear: fan.tear, age: fan.age, thickness: fan.thickness,
+                         isYoung: fan.ribs.contains { !$0.isStalled } && fan.age < 200, grid: shape.grid)
+        }
+    }
+
+    private func webs(of organism: Organism) -> [WorldSample.Sheet] {
+        var known: [Int: Known] = [:]
+        defer { webs = known }
+        return organism.membranes.compactMap { web in
+            guard let a = organism.branch(id: web.branchA), let b = organism.branch(id: web.branchB) else { return nil }
+            let shape: Known
+            if let old = webs[web.id], old.revision == web.revision {
+                shape = old
+            } else {
+                let columns = WorldSample.Sheet.columns, rows = WorldSample.Sheet.rows
+                var grid = [SIMD3<Float>](repeating: .zero, count: (rows + 1) * (columns + 1))
+                for column in 0...columns {
+                    let places = web.places(at: Double(column) / Double(columns))
+                    let from = a.sample(at: places.a), to = b.sample(at: places.b)
+                    // From skin to skin, where there is anything between them.
+                    let width = max(simd_distance(from.position, to.position), 1e-9), open = max(width - from.radius - to.radius, 0)
+                    let start = open > 0 ? from.radius / width : from.radius / max(from.radius + to.radius, 1e-9)
+                    for row in 0...rows {
+                        let share = start + open / width * Double(row) / Double(rows)
+                        grid[row * (columns + 1) + column] = SIMD3<Float>(from.position + share * (to.position - from.position))
+                    }
+                }
+                shape = Known(revision: web.revision, grid: grid)
+            }
+            known[web.id] = shape
+            return .init(isFan: false, id: web.id, limbs: (web.branchA, web.branchB), size: web.size, vitality: web.vitality,
+                         perforation: web.perforation, tear: web.tear, age: web.age, thickness: web.thickness,
+                         isYoung: web.age < 200, grid: shape.grid)
+        }
+    }
+}

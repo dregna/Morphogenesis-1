@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+import simd
+@testable import MorphoCamera
+@testable import MorphoCore
+
+@Suite struct BodyTests {
+    /// The copy of the tissue says what the organism itself says, as nearly as a coarse outline can.
+    @Test func distancesAgreeWithTheOrganism() {
+        let organism = Organism(seed: 4, config: .standard)
+        organism.advance(ticks: 3000)
+        let world = WorldView(of: organism)
+        var random = RandomStream(seed: 1, label: "test"), compared = 0
+        for _ in 0..<3000 {
+            let point = world.center + world.radius * SIMD3(random.range(-0.7, 0.7), random.range(-0.7, 0.7), random.range(-0.7, 0.7))
+            guard let near = organism.nearestSurface(to: point, within: 3), near.distance > 0 else { continue }
+            compared += 1
+            // Without sheets, of which the organism's own query knows nothing.
+            let known = world.tree.nearest(to: point, within: 6)
+            #expect((known?.distance ?? 6) <= near.distance + 1e-3, "keeps clear of less than there is")
+            if known?.kind == .limb, let bare = world.tree.nearest(to: point, within: 6, padded: false), bare.kind == .limb {
+                #expect(abs(bare.distance - near.distance) < 0.12)
+            }
+        }
+        #expect(compared > 300)
+    }
+
+    /// Against trying every solid in turn.
+    @Test func theTreeFindsWhatIsNearestAndFirst() {
+        var random = RandomStream(seed: 2, label: "test")
+        func point(_ size: Double) -> SIMD3<Double> { SIMD3(random.range(-size, size), random.range(-size, size), random.range(-size, size)) }
+        for count in [0, 1, 3, 4, 5, 70, 400] {
+            let solids = (0..<count).map { index -> SolidTree.Solid in
+                let a = point(10), b = a + point(2), c = a + point(2)
+                return index % 3 == 0 ? .init(a: SIMD4(SIMD3<Float>(a), 0), b: SIMD4(SIMD3<Float>(b), 0), c: SIMD4(SIMD3<Float>(c), 0), owner: Int32(index), kind: .sheet)
+                    : .init(a: SIMD4(SIMD3<Float>(a), 0.3), b: SIMD4(SIMD3<Float>(b), 0.3), c: .zero, owner: Int32(index), kind: .limb)
+            }
+            let tree = SolidTree(solids), alone = solids.map { SolidTree([$0]) }
+            for _ in 0..<60 {
+                let place = point(12), way = simd_normalize(point(1))
+                let nearest = alone.compactMap { $0.nearest(to: place, within: 50)?.distance }.min()
+                #expect(tree.nearest(to: place, within: 50)?.distance == nearest)
+                #expect(tree.cast(from: place, along: way, within: 50).limb?.distance == alone.compactMap { $0.cast(from: place, along: way, within: 50).limb?.distance }.min())
+            }
+        }
+        #expect(SolidTree([]).nearest(to: SIMD3(.nan, 0, 0), within: 1) == nil)
+    }
+
+    /// Ways of the roadmap are as free as they say.
+    @Test func waysAreFree() async {
+        let world = await grown.value[40], map = world.roadmap
+        #expect(map.places.count > 80)
+        for (from, ways) in map.ways.enumerated() {
+            for way in ways {
+                for step in 0...20 {
+                    let point = map.places[from].position + Double(step) / 20 * (map.places[way.to].position - map.places[from].position)
+                    #expect(world.tree.nearest(to: point, within: map.least * 0.7) == nil)
+                }
+            }
+        }
+    }
+
+    /// Tissue grows toward a camera that wants to stay: it gives way smoothly and is never reached.
+    @Test func itYieldsToGrowth() {
+        func world(_ tip: Double) -> WorldView { straightLimb(to: tip) }
+        var body = CameraBody(position: SIMD3(6, 0.05, 0), forward: SIMD3(-1, 0, 0), focusDistance: 4), frames: [(pose: CameraPose, dt: Double)] = []
+        var here = world(0)
+        for index in 0..<3000 {
+            // Three tenths of a unit in a second, known once in a second and a half.
+            if index % 45 == 0 { here = world(Double(index) / 100) }
+            body.follow(.init(position: SIMD3(6, 0.05, 0), forward: SIMD3(-1, 0, 0), fovY: 0.6, focus: 4, berth: 1), in: here, for: 1.0 / 30)
+            frames.append((body.pose, 1.0 / 30))
+            #expect(world(Double(index) / 100).distance(to: body.position, within: 9) ?? 9 > 0.1)
+        }
+        let motion = Motion(frames)
+        #expect(motion.speed < CameraBody.Limits.speed)
+        #expect(motion.acceleration < CameraBody.Limits.acceleration)
+    }
+
+    /// From the director to the user and back, in the middle of movements.
+    @Test func handsChangeWithoutAJump() async {
+        let world = await grown.value[25], director = Director(seed: 14), dt = 1.0 / 60
+        var frames: [CameraPose] = []
+        for round in 0..<6 {
+            for _ in 0..<(1500 + 700 * round) { frames.append(director.update(world: world, dt: dt)) }
+            var manual = ManualCamera(taking: director.body!)
+            for index in 0..<900 {
+                if index == 100 { manual.orbit(right: 0.6, up: -0.3) }
+                if index == 250 { manual.zoom(by: 0.5) }
+                if index == 400 { manual.look(right: 0.4, up: 0.2) }
+                manual.fly(right: 0, up: 0, ahead: index > 500 && index < 700 ? 1 : 0)
+                frames.append(manual.update(world: world, dt: dt))
+                #expect(world.distance(to: manual.body.position, within: 1) ?? 1 > 0)
+            }
+            director.take(over: manual.body)
+        }
+        // A jump would show as a speed or a turn far beyond what the hand may do.
+        let motion = Motion(frames.map { ($0, dt) })
+        #expect(motion.speed < 6 * CameraBody.Limits.speed)
+        #expect(motion.acceleration < 14 * CameraBody.Limits.speed)
+        #expect(motion.spin < 6.5 * CameraBody.Limits.spin)
+        #expect(motion.spinUp < 60 * CameraBody.Limits.spinUp)
+    }
+
+    @Test func theUserGoesWhereHeWants() async {
+        let world = await grown.value[25]
+        var manual = ManualCamera(taking: CameraBody(position: world.center + SIMD3(0, 0, 4 * world.radius), forward: SIMD3(0, 0, -1), focusDistance: 4 * world.radius))
+        func run(_ seconds: Double) { for _ in 0..<Int(seconds * 60) { _ = manual.update(world: world, dt: 1.0 / 60) } }
+        manual.orbit(right: .pi / 2, up: 0)
+        run(20)
+        let side = simd_normalize(manual.body.position - world.center)
+        #expect(simd_dot(side, SIMD3(1, 0, 0)) > 0.99)
+        #expect(simd_dot(manual.body.forward, side) < -0.99)
+        manual.zoom(by: 0.6)
+        run(20)
+        #expect(abs(simd_distance(manual.body.position, world.center) - 2.4 * world.radius) < 0.1 * world.radius)
+        manual.fly(right: 0, up: 0, ahead: -1)
+        run(60)
+        #expect(simd_distance(manual.body.position, world.center) <= 12.1 * world.radius)
+        manual.fly(right: 0, up: 0, ahead: 0)
+        manual.frameWholeBody(in: world)
+        run(40)
+        #expect(simd_distance(manual.body.position, world.center) < 6 * world.radius)
+    }
+}

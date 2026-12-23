@@ -1,0 +1,388 @@
+import Foundation
+import MorphoCore
+import simd
+
+/// Thinks out the next movement, in small steps so that no frame has to wait: what to do, which
+/// region to do it with, from where to see that, how to get there, and how to stay.
+struct Planner {
+    let world: WorldView
+    let scout: ViewScout
+    let body: CameraBody
+    let memory: CameraMemory
+    let grammar: ShotGrammar
+    let time: Double
+    /// Until when the camera means to stay inside the organism.
+    let insideUntil: Double
+    let hasBeenInside: Bool
+
+    private static let candidates = 3, directions = 18, stays = 10, relaxations = 30, relaxationsAtOnce = 3, tries = 5
+    private static let points = 44
+
+    private var isInside: Bool { time < insideUntil }
+    /// What is in view now.
+    private var gaze: SIMD3<Double> { body.position + body.focusDistance * body.forward }
+
+    func step(_ plan: inout Plan, _ random: inout RandomStream) {
+        switch plan.stage {
+        case .choose: choose(&plan, &random)
+        case .scout: look(&plan, &random)
+        case .route: findWay(&plan, &random)
+        case .relax: relax(&plan)
+        case .stay: settle(&plan, &random)
+        case .gaze: compose(&plan)
+        case .ready: break
+        }
+    }
+
+    /// Nothing came of it: another behaviour.
+    private func fail(_ plan: inout Plan) {
+        plan = Plan(isOrdered: plan.isOrdered, failed: plan.failed + [plan.behaviour])
+        // If nothing at all can be done, everything may be tried again, since the camera moves and the organism grows.
+        if plan.failed.count > 6 { plan.failed = [] }
+    }
+
+    // MARK: What to do, and with what
+
+    private func choose(_ plan: inout Plan, _ random: inout RandomStream) {
+        if plan.isOrdered {
+            plan.behaviour = plan.failed.count % 2 == 0 ? .reveal : .establish
+        } else {
+            let fresh = world.regions.filter { $0.key.kind == .event && memory.visit($0.key) == nil }.reduce(0) { max($0, $1.rarity * $1.openness.squareRoot()) }
+            let context = ShotGrammar.Context(time: time, scale: body.focusDistance / world.radius, sinceWhole: time - (memory.whole?.time ?? -600),
+                                              change: memory.change(of: world), isInside: isInside, hasBeenInside: hasBeenInside, events: fresh,
+                                              tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
+            plan.behaviour = grammar.choose(context, without: plan.failed, &random)
+        }
+        let behaviour = plan.behaviour, model = InterestModel(world: world, memory: memory, time: time)
+        let near: (SIMD3<Double>, Double)?
+        switch behaviour {
+        case .microscopic: near = (gaze, 0.16 * world.radius)
+        case .follow, .observe: near = (gaze, 0.5 * world.radius)
+        case .approach where body.focusDistance < 0.6 * world.radius: near = (gaze, 0.5 * world.radius)
+        case .traverse where isInside: near = (gaze, 0.6 * world.radius)
+        default: near = nil
+        }
+        let toEye = simd_normalize(body.position - world.center + SIMD3(1e-9, 0, 0))
+        var found: [Plan.Candidate] = []
+        for region in world.regions {
+            var interest = model.interest(in: region, for: behaviour, near: near)
+            guard interest.value > 0 else { continue }
+            let offset = region.center - world.center, isCentral = simd_length(offset) < 0.65 * world.radius
+            if isInside, !isCentral { continue }
+            if behaviour == .circumnavigate, region.key.kind == .limb {
+                // Something on the far side.
+                guard region.radius > 0.2 * world.radius, simd_dot(offset, toEye) < 0.1 * world.radius else { continue }
+            }
+            if behaviour == .traverse, simd_distance(region.center, body.position) < 0.35 * world.radius { interest.value *= 0.3 }
+            if region.key.kind == .limb, isInside, region.radius > 0.5 * world.radius { continue }
+            if region.key.kind == .body {
+                interest.reason = memory.change(of: world) > 0.35 ? "it has changed as a whole" : hasBeenInside ? "after a long stay inside" : "to see it as a whole again"
+            }
+            interest.value *= exp(0.35 * random.gaussian())
+            found.append(.init(key: region.key, interest: interest.value, reason: interest.reason, size: size(of: region, for: behaviour, &random), turn: random.range(0, 2 * .pi)))
+        }
+        guard !found.isEmpty else { return fail(&plan) }
+        found.sort { ($0.interest, $1.key) > ($1.interest, $0.key) }
+        plan.candidates = Array(found.prefix(Self.candidates))
+        switch behaviour {
+        case .establish, .reveal: plan.fovY = random.range(0.54, 0.64)
+        case .traverse: plan.fovY = random.range(0.72, 0.86)
+        case .microscopic: plan.fovY = random.range(0.46, 0.60)
+        default: plan.fovY = random.range(0.56, 0.72)
+        }
+        (plan.stage, plan.index) = (.scout, 0)
+    }
+
+    private func size(of region: Region, for behaviour: Behaviour, _ random: inout RandomStream) -> Double {
+        switch region.key.kind {
+        // Here it is the share of the picture that the body fills: beyond 1 it runs past the frame.
+        case .body: return behaviour == .establish ? random.range(0.95, 1.35) : random.range(1.0, 1.7)
+        case .limb: return random.range(0.6, 0.95)
+        case .joint: return random.range(1.1, 1.7)
+        case .fan: return random.range(0.95, 1.4)
+        case .web:
+            // A great web fills the picture from limb to limb: about half the length of the body.
+            return region.rarity > 0.6 ? min(max(random.range(0.4, 0.62) * world.radius / region.radius, 1), 2) : random.range(1, 1.5)
+        case .tip: return behaviour == .microscopic ? random.range(1.0, 1.5) : random.range(1.8, 3)
+        case .curl: return random.range(1.0, 1.6)
+        case .margin: return random.range(0.9, 1.6)
+        case .skin: return random.range(1.1, 1.8)
+        case .event: return random.range(1.7, 2.7)
+        }
+    }
+
+    // MARK: From where
+
+    private func look(_ plan: inout Plan, _ random: inout RandomStream) {
+        let at = plan.index / Self.directions, step = plan.index % Self.directions
+        guard at < plan.candidates.count else {
+            guard !plan.options.isEmpty else { return fail(&plan) }
+            (plan.stage, plan.index) = (.route, 0)
+            return
+        }
+        plan.index += 1
+        let candidate = plan.candidates[at]
+        guard let region = world.region(candidate.key) else {
+            plan.index = (at + 1) * Self.directions
+            return
+        }
+        var direction = evenDirection(step, of: Self.directions, turned: candidate.turn)
+        // Never from steeply above or below: near the vertical a picture has no horizon.
+        let level = SIMD3(direction.x, 0, direction.z), height = 0.72 * direction.y
+        direction = (1 - height * height).squareRoot() * (simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(1, 0, 0)) + SIMD3(0, height, 0)
+        if region.key.kind == .skin, let out = region.normal, simd_dot(direction, out) < 0 { direction -= 2 * simd_dot(direction, out) * out }
+        var view = ViewScout.View(eye: .zero, subject: region.center, value: 0)
+        if region.key.kind == .body {
+            (view.eye, view.subject) = scout.whole(from: direction, fovY: plan.fovY, share: candidate.size)
+        } else {
+            var distance = candidate.size * region.radius / tan(plan.fovY / 2) * (step % 3 == 2 ? 0.72 : 1)
+            // From inside things are seen from as near as there is room.
+            if isInside { distance = min(distance, 0.45 * world.radius) }
+            view.eye = region.center + max(distance, 0.5) * direction
+        }
+        let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside, last: memory.visit(region.key)?.direction)
+        guard var value = scout.value(of: region, from: view.eye, toward: view.subject, wish: wish) else { return }
+
+        // How it lies to where the camera is now.
+        let center = world.center, from = simd_normalize(body.position - center + SIMD3(1e-9, 0, 0)), to = simd_normalize(view.eye - center + SIMD3(1e-9, 0, 0))
+        let around = acos(min(max(simd_dot(from, to), -1), 1))
+        switch plan.behaviour {
+        case .circumnavigate:
+            guard around > 1.45 else { return }
+            value *= 0.7 + 0.5 * memory.isUnseen(side: to, at: time)
+        case .reveal: value *= 1.15 - 0.35 * around / .pi
+        case .establish: value *= 0.8 + 0.4 * memory.isUnseen(side: to, at: time) - 0.15 * around / .pi
+        case .traverse: value *= 0.75 + 0.35 * around / .pi
+        default:
+            let here = simd_normalize(body.position - region.center + SIMD3(1e-9, 0, 0))
+            value *= 1.1 - 0.3 * acos(min(max(simd_dot(here, direction), -1), 1)) / .pi
+        }
+        view.value = value * pow(candidate.interest, 0.35)
+        let place = plan.options.firstIndex { $0.view.value < view.value } ?? plan.options.count
+        plan.options.insert(.init(candidate: at, view: view), at: place)
+        if plan.options.count > Self.tries { plan.options.removeLast() }
+    }
+
+    // MARK: How to get there
+
+    private func clearance(at point: SIMD3<Double>) -> Double { world.tree.nearest(to: point, within: world.radius)?.distance ?? world.radius }
+
+    private func nextOption(_ plan: inout Plan) {
+        plan.options.removeFirst()
+        if plan.options.isEmpty { fail(&plan) } else { (plan.stage, plan.index) = (.route, 0) }
+    }
+
+    private func findWay(_ plan: inout Plan, _ random: inout RandomStream) {
+        let start = body.position, end = plan.options[0].view.eye, least = world.roadmap.least
+        plan.ends = SIMD2(max(clearance(at: start), 0.02), clearance(at: end))
+        plan.berth = 1.6 * least
+        let need = (0.8 * plan.ends.x, 0.8 * plan.ends.y), way = end - start, length = simd_length(way)
+        var points: [SIMD3<Double>]?
+        switch plan.behaviour {
+        case .circumnavigate: points = arc(from: start, to: end, &random)
+        case .traverse: points = passage(to: end, need: need, &random)
+        default: break
+        }
+        if points == nil, world.tree.clearance(from: start, to: end, enough: min(need.0, need.1, least), within: world.radius) >= min(need.0, need.1, least) {
+            // Straight would be dull.
+            let side = perpendicular(to: way + SIMD3(1e-9, 0, 0)), angle = random.range(0, 2 * .pi), bow = random.range(0.06, 0.16) * length
+            let out = cos(angle) * side + sin(angle) * simd_cross(way / max(length, 1e-9), side)
+            points = (0...12).map { start + Double($0) / 12 * way + sin(.pi * Double($0) / 12) * bow * out }
+        }
+        guard let points = points ?? world.roadmap.route(from: start, to: end, tree: world.tree, clearances: need) else { return nextOption(&plan) }
+        plan.route = Route(points).resampled(Self.points)
+        (plan.stage, plan.index) = (.relax, 0)
+    }
+
+    /// Around the body, by 90 to 240 degrees.
+    private func arc(from start: SIMD3<Double>, to end: SIMD3<Double>, _ random: inout RandomStream) -> [SIMD3<Double>] {
+        let center = world.center, a = start - center, b = end - center, (near, far) = (max(simd_length(a), 1e-6), max(simd_length(b), 1e-6))
+        var axis = simd_cross(a, b), angle = atan2(simd_length(axis), simd_dot(a, b))
+        axis = simd_length(axis) > 1e-6 * near * far ? simd_normalize(axis) : perpendicular(to: a)
+        // Now and then the longer way.
+        if angle > 2.2, random.unit() < 0.4 { (axis, angle) = (-axis, 2 * .pi - angle) }
+        let orbit = random.range(1.35, 1.75) * world.radius
+        return (0...24).map { step in
+            let t = Double(step) / 24, height = sin(.pi * t)
+            let radius = exp(log(near) * (1 - t) + log(far) * t), wide = radius + max(orbit - radius, 0) * pow(height, 0.6)
+            return center + simd_quatd(angle: angle * t, axis: axis).act(a / near) * wide
+        }
+    }
+
+    /// Through the inside of the body.
+    private func passage(to end: SIMD3<Double>, need: (Double, Double), _ random: inout RandomStream) -> [SIMD3<Double>]? {
+        let places = world.roadmap.places
+        let inner = places.indices.filter { index in
+            places[index].enclosure > 0.4 && simd_distance(places[index].position, body.position) > 0.15 * world.radius
+                && simd_distance(places[index].position, end) > 0.15 * world.radius
+        }.map { index -> (Double, Int) in
+            let place = places[index], detour = simd_distance(place.position, body.position) + simd_distance(place.position, end)
+            return ((place.enclosure + 4 * place.clearance / world.radius) * random.range(0.7, 1.3) / (1 + detour / (2 * world.radius)), index)
+        }.sorted { $0 > $1 }
+        for (_, index) in inner.prefix(3) {
+            let via = places[index].position, room = places[index].clearance
+            if let one = world.roadmap.route(from: body.position, to: via, tree: world.tree, clearances: (need.0, room), inward: 1.5),
+               let two = world.roadmap.route(from: via, to: end, tree: world.tree, clearances: (room, need.1), inward: 1.5) {
+                return one + two.dropFirst()
+            }
+        }
+        return nil
+    }
+
+    private func relax(_ plan: inout Plan) {
+        for _ in 0..<Self.relaxationsAtOnce { plan.route.relax(in: world.tree, berth: plan.berth, ends: (plan.ends.x, plan.ends.y)) }
+        plan.index += Self.relaxationsAtOnce
+        guard plan.index >= Self.relaxations else { return }
+        let enough = min(0.35 * world.roadmap.least, 0.5 * plan.ends.x, 0.5 * plan.ends.y)
+        guard plan.route.clearance(in: world.tree, enough: enough) >= enough else { return nextOption(&plan) }
+        (plan.stage, plan.index, plan.stayValue) = (.stay, 0, -1)
+        plan.route = plan.route.resampled(Self.points)
+    }
+
+    // MARK: How to stay
+
+    /// A slow drift from the view that was chosen to another good one near it.
+    private func settle(_ plan: inout Plan, _ random: inout RandomStream) {
+        let option = plan.options[0], view = option.view, candidate = plan.candidates[option.candidate]
+        guard let region = world.region(candidate.key) else { return fail(&plan) }
+        let offset = view.eye - view.subject, distance = max(simd_length(offset), 1e-9), direction = offset / distance
+        if plan.index < Self.stays {
+            let isBody = region.key.kind == .body
+            // Less and less, in case there is no room.
+            let modest = 1 - 0.75 * Double(plan.index) / Double(Self.stays - 1)
+            let turn = (isBody ? random.range(0.5, 1.15) : region.key.kind.isSmall ? random.range(0.35, 0.8) : random.range(0.35, 0.85)) * modest
+            let nearer = exp((isBody ? random.range(-0.15, 0.1) : random.range(-0.45, 0.2)) * modest)
+            // Mostly around the vertical: that is how depth shows.
+            let side = simd_normalize(SIMD3(random.gaussian() * 0.35, random.unit() < 0.5 ? 1 : -1, random.gaussian() * 0.35))
+            var goal = view.subject
+            if [.limb, .joint, .fan].contains(region.key.kind) {
+                // Along it, a part of the way.
+                let sample = region.samples[Int(random.unit() * Double(region.samples.count)) % region.samples.count]
+                goal += 0.5 * modest * (sample - view.subject)
+            }
+            let points = (0...10).map { step -> SIMD3<Double> in
+                let t = Double(step) / 10
+                return view.subject + t * (goal - view.subject) + simd_quatd(angle: turn * t, axis: side).act(direction) * distance * pow(nearer, t)
+            }
+            plan.index += 1
+            let berth = min(0.6 * ViewScout.berth(at: distance), 0.7 * plan.ends.y)
+            let route = Route(points)
+            guard route.clearance(in: world.tree, enough: berth) >= berth else { return }
+            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
+            guard let value = scout.value(of: region, from: points[10], toward: goal, wish: wish),
+                  let half = scout.value(of: region, from: points[5], toward: (goal + view.subject) / 2, wish: wish) else { return }
+            let worth = value + 0.5 * half + 0.25 * turn
+            if worth > plan.stayValue { (plan.stay, plan.stayGaze, plan.stayValue) = (points, goal, worth) }
+            return
+        }
+        guard !plan.stay.isEmpty else { return nextOption(&plan) }
+
+        var stayTime: Double
+        switch plan.behaviour {
+        case .establish: stayTime = random.range(30, 52)
+        case .approach: stayTime = random.range(24, 48)
+        case .follow: stayTime = random.range(34, 62)
+        case .traverse: stayTime = random.range(14, 30)
+        case .observe: stayTime = random.range(28, 48)
+        case .microscopic: stayTime = random.range(22, 42)
+        case .reveal: stayTime = random.range(18, 38)
+        case .circumnavigate, .discover: stayTime = random.range(16, 34)
+        }
+        let isGreatWeb = region.key.kind == .web && region.rarity > 0.6
+        if isGreatWeb { stayTime *= 1.6 }
+        let pace: Double
+        switch plan.behaviour {
+        case .establish, .circumnavigate: pace = 0.06
+        case .traverse: pace = 0.09
+        default: pace = 0.085
+        }
+        let isSheet = [.fan, .web, .margin].contains(region.key.kind)
+        var place = SIMD2(random.range(0.08, 0.3) * (random.unit() < 0.5 ? 1 : -1), random.range(-0.12, 0.12))
+        if region.key.kind == .body { place *= 0.7 }
+        plan.shot = Shot(behaviour: plan.behaviour, key: region.key, limb: region.limb, what: Self.words(for: region), why: candidate.reason,
+                         travel: plan.route, stay: Route(plan.stay), pace: pace * random.range(0.85, 1.15), stayTime: stayTime,
+                         gazeFrom: gaze, gaze: view.subject, gazeEnd: plan.stayGaze, fovY: plan.fovY,
+                         bank: region.key.kind == .body ? 0 : random.range(-0.10, 0.10), place: place,
+                         lightFloor: isSheet ? random.range(-0.25, 0.1) : 0.15, anchor: region.center, bodyRadius: world.radius,
+                         berth: 0.8 * plan.berth, stayBerth: 0.5 * min(ViewScout.berth(at: distance), plan.ends.y),
+                         isRare: isGreatWeb || (region.event.map { RegionFinder.weight(of: $0) } ?? 0) > 0.85)
+        (plan.stage, plan.index, plan.glances) = (.gaze, 1, [])
+    }
+
+    // MARK: Where to look on the way
+
+    private static let glances = 9
+
+    /// Looks around at one place after another along the way, and at last chooses among what was seen there.
+    private func compose(_ plan: inout Plan) {
+        guard var shot = plan.shot else { return fail(&plan) }
+        let last = Self.glances - 1
+        if plan.index < last {
+            let progress = Double(plan.index) / Double(last), route = shot.travel, eye = route.place(at: progress * route.length).point
+            let toSubject = shot.gaze - eye, distance = max(simd_length(toSubject), 1e-6), subject = toSubject / distance
+            let from = simd_normalize(shot.gazeFrom - eye), ahead = simd_normalize(route.place(at: min(progress + 0.25, 1) * route.length).point - eye + 1e-6 * subject)
+            let inward = simd_normalize(world.center - eye + 1e-6 * subject)
+            let isPassing = shot.behaviour == .traverse
+            let mixed = turned(from, toward: subject, by: smooth(progress / 0.62))
+            let ways: [(SIMD3<Double>, Double)] = [
+                (mixed, 0.25), (subject, 0.15 + 0.6 * progress), (ahead, isPassing ? 0.5 : 0), (turned(ahead, toward: subject, by: 0.5), 0.1),
+                (inward, 0), (turned(mixed, toward: inward, by: 0.4), 0.1), (turned(ahead, toward: inward, by: 0.5), 0.05),
+            ]
+            let scale = min(distance, body.focusDistance * pow(distance / body.focusDistance, progress))
+            plan.glances.append(ways.map { way, liking in
+                let picture = scout.picture(from: eye, toward: eye + max(distance, 0.3 * scale) * way, fovY: plan.fovY, columns: 10, rows: 6)
+                func below(_ x: Double, _ low: Double, _ high: Double) -> Double { min(max((x - low) / (high - low), 0), 1) }
+                // Neither empty water nor a wall.
+                var worth = liking + 1.0 * below(picture.filled, 0, 0.08) + 1.2 * below(picture.filled, 0.04, 0.25) - 0.9 * below(picture.filled, 0.75, 1)
+                worth += 0.35 * picture.layers + 0.3 * min(picture.light / 0.5, 1) - 0.8 * below(picture.blocked, 0.15, 0.5) - 2.5 * below(abs(way.y), 0.55, 0.85)
+                let depth = simd_dot(way, subject) > 0.97 ? log(distance) : picture.depth ?? log(scale)
+                return Plan.Glance(look: SIMD4(way, min(max(depth, log(scale) - 1.2), log(scale) + 1.6)), worth: worth)
+            })
+            plan.index += 1
+            return
+        }
+        // The best row of looks, each not far from the one before.
+        let first = Plan.Glance(look: SIMD4(body.forward, log(body.focusDistance)), worth: 0), end = shot.gaze - shot.travel.place(at: shot.travel.length).point
+        let final = Plan.Glance(look: SIMD4(simd_normalize(end), log(max(simd_length(end), 1e-3))), worth: 0)
+        let steps = [[first]] + plan.glances + [[final]]
+        var sums = [0.0], before: [[Int]] = []
+        for (row, next) in zip(steps, steps.dropFirst()) {
+            var best: [(Double, Int)] = []
+            for glance in next {
+                let choices = row.enumerated().map { index, old -> (Double, Int) in
+                    let turn = acos(min(max(simd_dot(old.way, glance.way), -1), 1)), change = glance.look.w - old.look.w
+                    // Nor by way of the vertical.
+                    let steep = max(abs(turned(old.way, toward: glance.way, by: 0.5).y) - 0.7, 0)
+                    return (sums[index] - 1.4 * turn * turn - 0.12 * change * change - 8 * steep, index)
+                }
+                let top = choices.max { ($0.0, $1.1) < ($1.0, $0.1) }!
+                best.append((top.0 + glance.worth, top.1))
+            }
+            sums = best.map(\.0)
+            before.append(best.map(\.1))
+        }
+        var index = 0, looks = [final.look]
+        for step in before.indices.reversed() {
+            index = before[step][index]
+            looks.append(steps[step][index].look)
+        }
+        shot.looks = looks.reversed()
+        (plan.shot, plan.stage) = (shot, .ready)
+    }
+
+    static func words(for region: Region) -> String {
+        let limb = "limb \(region.limb)"
+        switch region.key.kind {
+        case .body: return "the whole organism"
+        case .limb: return limb
+        case .tip: return "the tip of \(limb)"
+        case .joint: return "the base of \(limb)"
+        case .fan: return "fan \(region.key.id) on \(limb)"
+        case .web: return "web \(region.key.id) at \(limb)"
+        case .curl: return "the curl of \(limb)"
+        case .margin: return "the margin of fan \(region.key.id) on \(limb)"
+        case .skin: return "the skin of \(limb)"
+        case .event: return region.event.map { "\($0.id) on \(limb)" } ?? limb
+        }
+    }
+}

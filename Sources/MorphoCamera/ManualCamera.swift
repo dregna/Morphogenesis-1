@@ -1,0 +1,101 @@
+import Foundation
+import simd
+
+/// The camera in the hand of the user: around what is in view, through space, nearer and further. It
+/// leads the same `CameraBody` as the director, so either takes over from the other without a jump:
+///
+///     var manual = ManualCamera(taking: director.body!)     // key M
+///     let pose = manual.update(world: world, dt: elapsed)   // before each frame
+///     director.take(over: manual.body)                      // key A
+///
+/// Tissue stays solid: it pushes the camera off as it does the director's.
+public struct ManualCamera: Sendable {
+    public private(set) var body: CameraBody
+    /// Where it is led to: a place, and the way it looks from there.
+    private var position: SIMD3<Double>, forward: SIMD3<Double>
+    /// How far away what it turns around is, and what it is to become.
+    private var reach: Double
+    private var flight = SIMD3<Double>.zero
+
+    /// The nearest and the furthest it may be zoomed, the latter relative to the body.
+    static let nearest = 0.3, furthest = 12.0
+    private static let briskness = 6.0
+
+    public init(taking body: CameraBody) {
+        self.body = body
+        // It runs out softly.
+        position = body.position + 0.5 * body.velocity
+        forward = body.forward
+        reach = body.focusDistance
+    }
+
+    private var pivot: SIMD3<Double> { position + reach * forward }
+
+    /// Turns around what is in the middle, in radians: `right` moves the eye to the right, `up` upward.
+    public mutating func orbit(right: Double, up: Double) {
+        guard right.isFinite, up.isFinite else { return }
+        let pivot = pivot
+        turn(right, up)
+        position = pivot - reach * forward
+    }
+
+    /// Turns the eye itself, in radians.
+    public mutating func look(right: Double, up: Double) {
+        guard right.isFinite, up.isFinite else { return }
+        turn(-right, -up)
+    }
+
+    private mutating func turn(_ right: Double, _ up: Double) {
+        forward = simd_normalize(simd_quatd(angle: right, axis: SIMD3(0, 1, 0)).act(forward))
+        // Not quite up to the vertical, where left and right would change places.
+        let height = asin(min(max(forward.y, -1), 1)), goal = min(max(height - up, -1.5), 1.5)
+        let side = simd_cross(forward, SIMD3(0, 1, 0))
+        guard simd_length(side) > 1e-6 else { return }
+        forward = simd_normalize(simd_quatd(angle: goal - height, axis: simd_normalize(side)).act(forward))
+    }
+
+    /// Goes nearer for a factor below 1, and further for one above.
+    public mutating func zoom(by factor: Double) {
+        guard factor.isFinite, factor > 0 else { return }
+        let pivot = pivot
+        reach = max(reach * factor, Self.nearest)
+        position = pivot - reach * forward
+    }
+
+    /// Flies while a key is held: shares from -1 to 1 of full speed to the right, upward and forward. Zero stops.
+    public mutating func fly(right: Double, up: Double, ahead: Double) {
+        let wanted = SIMD3(right, up, ahead)
+        guard simd_length(wanted).isFinite else { return }
+        flight = clamped(wanted, to: 1)
+    }
+
+    /// Shows the whole body, from the side where it is.
+    public mutating func frameWholeBody(in world: WorldView, aspect: Double = 16.0 / 9) {
+        let way = body.position - world.center, view = ViewScout(world: world, aspect: aspect)
+            .whole(from: simd_length(way) > 1e-6 ? simd_normalize(way) : SIMD3(0, 0, 1), fovY: body.fovY, share: 0.9)
+        (position, forward, reach) = (view.eye, simd_normalize(view.subject - view.eye), simd_distance(view.eye, view.subject))
+    }
+
+    public mutating func update(world: WorldView, dt: Double) -> CameraPose {
+        guard dt.isFinite, dt > 0 else { return body.pose }
+        let dt = min(dt, Director.longestFrame)
+        let furthest = Self.furthest * world.radius
+        reach = min(reach, furthest)
+        let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-6 ? simd_normalize(side) : body.right
+        let speed = 0.5 * max(reach, 0.5), move = flight.x * right + flight.y * SIMD3(0, 1, 0) + flight.z * forward
+        position += speed * dt * move
+        // Neither so far off that the body is lost, nor ahead of the camera by more than it can follow.
+        let isOut = simd_distance(position, world.center) > furthest
+        position = world.center + clamped(position - world.center, to: furthest)
+        if simd_length(flight) > 0 { position = body.position + clamped(position - body.position, to: 0.8 * max(reach, body.focusDistance)) }
+        let aim = CameraBody.Aim(position: position, velocity: isOut ? .zero : speed * move, forward: forward, fovY: body.fovY, focus: sharp(in: world),
+                                 berth: 2 * CameraBody.hardBerth(focus: body.focusDistance), briskness: Self.briskness)
+        body.follow(aim, in: world, for: dt)
+        return body.pose
+    }
+
+    /// In focus is what the middle of the picture shows, if anything.
+    private func sharp(in world: WorldView) -> Double {
+        world.tree.cast(from: body.position, along: body.forward, within: 1.5 * reach).limb?.distance ?? reach
+    }
+}

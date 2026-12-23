@@ -41,8 +41,7 @@ public final class SaveStore: @unchecked Sendable {
 
         /// Its place in the order in which this store has saved, if it has one that can be.
         var sequence: Int? {
-            guard let number = (try? meta.get())?.sequence, (1...SaveStore.highest).contains(number) else { return nil }
-            return number
+            (try? meta.get())?.sequence.flatMap { (1...SaveStore.mostCounted).contains($0) ? $0 : nil }
         }
 
         /// The date decides only between those without a place, which count as older than all with one.
@@ -102,12 +101,14 @@ public final class SaveStore: @unchecked Sendable {
     /// Adds a historical snapshot. If there are more than `limits.snapshots`, one of those goes
     /// that lie closest together, but never the first or the latest: taken at even intervals,
     /// they stay spread over the whole life.
+    ///
+    /// It is read again and compared with `save`, bit by bit, before it counts and before another goes.
     @discardableResult
     public func snapshot(_ save: FrozenSave) throws -> URL {
         try add(save, to: .snapshot) { names in
             var names = names, surplus: [String] = []
             while names.count > max(2, limits.snapshots) {
-                let numbers = names.map { Self.number(of: $0, .snapshot)! }
+                let numbers = names.map { number(of: $0, .snapshot)! }
                 func gap(_ index: Int) -> Int { numbers[index + 1] - numbers[index - 1] }
                 surplus.append(names.remove(at: (1..<names.count - 1).min { gap($0) < gap($1) }!))
             }
@@ -130,19 +131,43 @@ public final class SaveStore: @unchecked Sendable {
         try exclusively {
             let folder = folder(kind), sequence = try nextSequence()
             let url = folder.appendingPathComponent(Self.name(kind, sequence))
-            try SafeFile.write(Self.encode(save, sequence: sequence), to: url, replacing: false, watch: watch)
+            let doubt = Result { try SafeFile.write(Self.encode(save, sequence: sequence), to: url, replacing: false, watch: watch) }
+            // One that is not secured is there, so it is looked at too.
+            if case .failure(let error) = doubt, !Self.isThere(error) { throw error }
+            if kind == .snapshot {
+                do {
+                    try Self.verify(url, against: save)
+                } catch {
+                    try? FileManager.default.removeItem(at: url)
+                    throw error
+                }
+            }
+            try doubt.get()
             // Only now that the new one is safe.
             for name in surplus(try numbered(kind)) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
             return url
         }
     }
 
+    /// Whether a save is in its place in spite of this error, which then only says that a loss of power might take it.
+    public static func isThere(_ error: Error) -> Bool {
+        if case SaveError.notSecured = error { return true }
+        return false
+    }
+
     /// One more than any save here has, by its name or by what it says itself. Looked up each
     /// time, as files may come and go by other hands.
     private func nextSequence() throws -> Int {
-        try Kind.allCases.reduce(0) { highest, kind in
-            try files(kind).reduce(highest) { max($0, Self.number(of: $1, kind) ?? 0, entry($1, kind).sequence ?? 0) }
-        } + 1
+        var next = 1, names: Set<String> = []
+        for kind in Kind.allCases {
+            for file in try files(kind) {
+                next = max(next, (number(of: file, kind) ?? 0) + 1, (entry(file, kind).sequence ?? 0) + 1)
+                names.insert(file)
+            }
+        }
+        // One that is damaged may have the name and be known by nothing else.
+        while Kind.allCases.contains(where: { names.contains(Self.name($0, next)) }) { next += 1 }
+        return next
     }
 
     /// Decodes a file that was stored and compares it with what was to be saved, to the last
@@ -240,7 +265,12 @@ public final class SaveStore: @unchecked Sendable {
     /// For all that writes: with the session's lock on the directory, or else with one for this time.
     private func exclusively<T>(_ body: () throws -> T) throws -> T {
         try locked {
-            try withExtendedLifetime(try session ?? FileLock(lockFile)) { try body() }
+            let lock = try session ?? FileLock(lockFile)
+            return try withExtendedLifetime(lock) {
+                let result = try body()
+                try lock.settle()
+                return result
+            }
         }
     }
 
@@ -259,7 +289,11 @@ public final class SaveStore: @unchecked Sendable {
                 }
             }
             let brokeOff = try SafeFile.exists(marker)
-            try SafeFile.write(Data(), to: marker, replacing: true)
+            do {
+                try SafeFile.write(Data(), to: marker, replacing: true, watch: watch)
+            } catch SaveError.notSecured {
+                // It is there. If a loss of power took it, nobody would be told that this session broke off, and no save is less for it.
+            }
             session = lock
             return brokeOff
         }
@@ -308,20 +342,23 @@ public final class SaveStore: @unchecked Sendable {
 
     /// Files that this store has named, in the order of their numbers. Rotation leaves others alone.
     private func numbered(_ kind: Kind) throws -> [String] {
-        try files(kind).compactMap { name in Self.number(of: name, kind).map { ($0, name) } }.sorted { $0.0 < $1.0 }.map(\.1)
+        try files(kind).compactMap { name in number(of: name, kind).map { ($0, name) } }.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
-    /// Numbers above this, which no store ever reaches, are none.
-    fileprivate static let highest = 1 << 40
+    /// A name may be anybody's. By itself it counts up to this number, which no store ever reaches. If one of just that number
+    /// is put here the store does go on beyond it, and there it knows its files by what they say themselves.
+    private static let highest = 1 << 40
+    /// What a file says itself has a checksum. The bound is only for arithmetic.
+    fileprivate static let mostCounted = 1 << 62
 
     private static func name(_ kind: Kind, _ number: Int) -> String {
         let digits = String(number), padding = String(repeating: "0", count: max(0, 8 - digits.count))
         return "\(kind.rawValue.lowercased().dropLast())-\(padding)\(digits).\(fileExtension)"
     }
 
-    private static func number(of file: String, _ kind: Kind) -> Int? {
-        guard let number = file.dropLast(fileExtension.count + 1).split(separator: "-").last.flatMap({ Int($0) }),
-              (1...highest).contains(number), name(kind, number) == file else { return nil }
+    private func number(of file: String, _ kind: Kind) -> Int? {
+        guard let number = file.dropLast(Self.fileExtension.count + 1).split(separator: "-").last.flatMap({ Int($0) }),
+              number >= 1, Self.name(kind, number) == file, number <= Self.highest || entry(file, kind).sequence == number else { return nil }
         return number
     }
 

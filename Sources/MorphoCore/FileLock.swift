@@ -5,11 +5,13 @@ import Foundation
 /// exists. The system takes it back when the process ends, in whatever way.
 final class FileLock {
     private let file: Int32
+    /// The directories that got a new entry when that of the lock was made, and are not yet seen on the disk.
+    private var unsettled: [URL]
 
     /// Throws `SaveError.inUse` if somebody else has it. The file stays behind, empty: if it
     /// were deleted, two could hold a lock on two files of that name.
     init(_ url: URL) throws {
-        try SafeFile.makeDirectory(url.deletingLastPathComponent())
+        unsettled = try SafeFile.makeDirectory(url.deletingLastPathComponent())
         // Not to be inherited by programs that are started, which would keep it.
         let file = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
         guard file >= 0 else { throw SafeFile.failure() }
@@ -20,6 +22,14 @@ final class FileLock {
             throw error
         }
         self.file = file
+    }
+
+    /// Call after something was written there. Throws `notSecured` if the directory itself might not survive a loss of power.
+    func settle() throws {
+        while let next = unsettled.first {
+            try SafeFile.settleDirectory(next)
+            unsettled.removeFirst()
+        }
     }
 
     deinit { close(file) }

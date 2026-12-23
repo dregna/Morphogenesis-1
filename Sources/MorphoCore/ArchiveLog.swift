@@ -42,7 +42,7 @@ final class ArchiveLog {
         batch.put(SaveContainer.checksum(content.bytes))
         batch.put(raw: content.bytes)
 
-        try SafeFile.makeDirectory(directory)
+        let changed = try SafeFile.makeDirectory(directory)
         let size = try? FileManager.default.attributesOfItem(atPath: current.path)[.size] as? Int
         let isFull = size.map { $0 > 0 && $0 + batch.bytes.count > limit / 2 } ?? false
         if isFull, rename(current.path, older.path) != 0 { throw SafeFile.failure() }
@@ -52,7 +52,7 @@ final class ArchiveLog {
         try SafeFile.append(Data(batch.bytes), to: file)
         // Not down to the disk itself: a batch that a loss of power takes is no great loss.
         guard fsync(file) == 0 else { throw SafeFile.failure() }
-        if size ?? 0 == 0 || isFull { try SafeFile.settleDirectory(directory) }
+        if size ?? 0 == 0 || isFull { try (changed + [directory]).forEach(SafeFile.settleDirectory) }
     }
 
     /// All records that belong to this life, oldest first. One that was taken up from an

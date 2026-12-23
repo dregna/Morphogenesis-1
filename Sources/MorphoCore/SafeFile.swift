@@ -7,7 +7,7 @@ enum SafeFile {
     static let unfinished = ".unfinished-"
 
     /// Moments at which a test can let a write break off.
-    enum Moment { case begun, halfWritten, written }
+    enum Moment { case begun, halfWritten, written, placed }
 
     /// Writes to a file of another name in the same directory, sees it safely on the disk, and
     /// only then gives it its name. Whatever goes wrong before, a file that has that name
@@ -16,7 +16,7 @@ enum SafeFile {
         let directory = url.deletingLastPathComponent(), name = url.lastPathComponent
         // Said before all the work, and once more at the end.
         if !replacing, FileManager.default.fileExists(atPath: url.path) { throw SaveError.alreadyExists(name) }
-        try makeDirectory(directory)
+        let changed = try makeDirectory(directory)
         let temporary = directory.appendingPathComponent(unfinished + UUID().uuidString)
         let file = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard file >= 0 else { throw failure() }
@@ -37,11 +37,13 @@ enum SafeFile {
             unlink(temporary.path)
             throw reason
         }
-        try settleDirectory(directory)
+        try watch?(.placed)
+        // From the top down, and only now: `notSecured` is to say that the file is there.
+        try (changed + [directory]).forEach(settleDirectory)
     }
 
-    /// Makes a directory with all those above it that are missing, and sees them safely on the
-    /// disk. Returns the directories that got a new entry, from the top down.
+    /// Makes a directory with all those above it that are missing. Returns the directories that got a new
+    /// entry, from the top down. It is for the caller to settle them, once what it wants to do in there is done.
     @discardableResult
     static func makeDirectory(_ url: URL) throws -> [URL] {
         var missing: [URL] = [], place = url.standardizedFileURL
@@ -55,9 +57,7 @@ enum SafeFile {
         } catch {
             throw SaveError.notWritten(error.localizedDescription)
         }
-        let changed = missing.map { $0.deletingLastPathComponent() }
-        try changed.forEach(settleDirectory)
-        return changed
+        return missing.map { $0.deletingLastPathComponent() }
     }
 
     private static func move(_ source: URL, to target: URL, replacing: Bool) -> Bool {

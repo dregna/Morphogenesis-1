@@ -232,6 +232,30 @@ import Testing
         }
     }
 
+    /// The largest number that a name may have by itself. The store goes on counting from there.
+    @Test(arguments: [1 << 40, 1 << 40 - 1])
+    func aNumberAtTheLimitDoesNotStopSaving(number: Int) throws {
+        var limits = SaveStore.Limits()
+        limits.autosaves = 3
+        try withStore(limits) { store in
+            let folder = try store.autosave(save(ticks: 10)).deletingLastPathComponent()
+            try Data([1]).write(to: folder.appendingPathComponent("autosave-\(number).morpho"))
+            for step in 1...6 {
+                try store.autosave(save(ticks: 10 + step))
+                #expect(try store.recover()?.file.organism.tick == 10 + step)
+            }
+            // The ring still turns, and nothing of it is taken for a stranger's.
+            #expect(names(folder) == (4...6).map { "autosave-\(number + $0).morpho" })
+            // The latest is damaged: the next does not get its name.
+            try damage(folder.appendingPathComponent("autosave-\(number + 6).morpho"))
+            var file = try Data(contentsOf: folder.appendingPathComponent("autosave-\(number + 6).morpho"))
+            file[30] ^= 1
+            try file.write(to: folder.appendingPathComponent("autosave-\(number + 6).morpho"))
+            try store.autosave(save(ticks: 30))
+            #expect(try store.recover()?.file.organism.tick == 30)
+        }
+    }
+
     /// Never a fresh organism in place of a lost one.
     @Test func recoveryFailsAloudIfNothingIsSound() throws {
         try withStore { store in
@@ -253,6 +277,21 @@ import Testing
             #expect(try SaveStore(directory: store.directory).beginSession() == false)
             #expect(try store.beginSession() == true)
             try store.endSession()
+            try store.endSession()
+            #expect(try store.beginSession() == false)
+        }
+    }
+
+    /// The marker is there, only not confirmed: that is no reason to refuse to begin, nor for the next
+    /// start to speak of a session that broke off.
+    @Test func aSessionBeginsAlsoIfItsMarkerIsNotSecured() throws {
+        try withStore { store in
+            store.watch = { if $0 == .placed { throw SaveError.notSecured("a test") } }
+            #expect(try store.beginSession() == false)
+            store.watch = nil
+            #expect(names(store.directory).contains("session.open"))
+            #expect(throws: SaveError.inUse) { try SaveStore(directory: store.directory).beginSession() }
+            try store.autosave(save(ticks: 1))
             try store.endSession()
             #expect(try store.beginSession() == false)
         }
@@ -378,6 +417,51 @@ import Testing
             #expect(changed == [base.path, store.directory.standardizedFileURL.path,
                                 store.directory.appendingPathComponent("a").standardizedFileURL.path])
             #expect(try SafeFile.makeDirectory(deep) == [])
+        }
+    }
+
+    /// `notSecured` says that the file is in its place. So it must be, also where a directory had to be made for it first.
+    @Test func whatIsNotSecuredIsThere() throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("place-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        // May be written to, but not be opened to settle it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: place.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place.path)
+            try? FileManager.default.removeItem(at: place)
+        }
+        func isNotSecured(_ body: () throws -> Void) -> Bool {
+            do { try body() } catch SaveError.notSecured { return true } catch {}
+            return false
+        }
+        #expect(isNotSecured { try SafeFile.write(Data([1, 2]), to: place.appendingPathComponent("one/file"), replacing: false) })
+        #expect(try Data(contentsOf: place.appendingPathComponent("one/file")) == Data([1, 2]))
+        let store = SaveStore(directory: place.appendingPathComponent("two"))
+        #expect(isNotSecured { try store.save(save(ticks: 7), named: "a") })
+        #expect(try store.recover()?.file.organism.tick == 7)
+        // A session can begin where nothing has been saved yet, and tells of it only when something is.
+        let third = SaveStore(directory: place.appendingPathComponent("three"))
+        #expect(try third.beginSession() == false)
+        #expect(isNotSecured { try third.autosave(save(ticks: 8)) })
+        #expect(try third.recover()?.file.organism.tick == 8)
+    }
+
+    /// A snapshot counts only once it has been read again and compared.
+    @Test func aSnapshotThatDoesNotComeBackIsNoSnapshot() throws {
+        var limits = SaveStore.Limits()
+        limits.snapshots = 2
+        try withStore(limits) { store in
+            for step in 1...2 { try store.snapshot(save(ticks: step)) }
+            let folder = store.directory.appendingPathComponent("Snapshots"), before = names(folder)
+            store.watch = { moment in
+                guard moment == .placed else { return }
+                try self.damage(folder.appendingPathComponent(self.names(folder).last!))
+            }
+            #expect(throws: SaveError.corrupt("checksum of a section")) { try store.snapshot(save(ticks: 3)) }
+            #expect(names(folder) == before)
+            store.watch = nil
+            try store.snapshot(save(ticks: 4))
+            #expect(try store.recover()?.file.organism.tick == 4)
         }
     }
 

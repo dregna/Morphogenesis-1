@@ -8,8 +8,8 @@ import MorphoRender
 /// `soak`: SPEC §32, test 05, and §30. One organism lives for as long as is wished, as fast as the machine can, with all that lasts as long as it does in
 /// the application: its saves by the same rules in a store of its own, the log of what has retired, and, if wished, the scene on the GPU.
 ///
-/// There is no display, and no camera beyond one that shows the whole body. A step that is slow here is slow because of the organism or because the
-/// machine had something else to do; so the slowest is told, but proves nothing by itself.
+/// There is no display, and no camera beyond one that shows the whole body. Steps are measured by the time that their thread was at work, all else by the
+/// clock on the wall, so that the times of saves are only worth what the machine was quiet.
 struct SoakCommand {
     private var seed: UInt64 = 1, duration = 60_000.0, every = 1000.0, config = SimConfig.standard, load: URL?
     private var folder: URL?, output: URL?, hasScene = false, archive = SaveStore.Limits().archive
@@ -55,6 +55,7 @@ struct SoakCommand {
         /// Since the row before.
         var births = 0, regenerations = 0, deaths = 0, collapses = 0, retired = 0
         var vigour = 0.0, income = 0.0
+        /// Of the processor.
         var stepMs = 0.0, slowestStepMs = 0.0
         /// Of the state, and of freezing it on the organism's own thread.
         var saveMB = 0.0, freezeMs = 0.0, saveMs = 0.0, loadMs = 0.0
@@ -86,7 +87,10 @@ struct SoakCommand {
         var row = Row(), before = organism.stats, stepping = 0.0, updating = 0.0, updates = 0, retired = 0
         print("     age  living  active    buds present  births  deaths   ms/step  slowest  save MB  save ms  load ms  files  store MB  log MB  process MB  geometry MB")
         while organism.tick < last {
-            let took = Self.milliseconds { organism.step() }
+            // A step has one thread. Its own time does not count what else the machine had to do.
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            organism.step()
+            let took = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e6
             stepping += took
             row.slowestStepMs = max(row.slowestStepMs, took)
             let tick = organism.tick
@@ -129,6 +133,8 @@ struct SoakCommand {
             (row, before, stepping, updating, updates, retired) = (Row(), now, 0, 0, 0, 0)
         }
         print("digest \(report.digest)")
+        // For test 05 of `bench`.
+        try SaveFile(organism: organism, life: life).encode().write(to: folder!.appendingPathComponent("end.\(SaveStore.fileExtension)"))
     }
 
     /// What the application keeps of an organism on the GPU, drawn small.

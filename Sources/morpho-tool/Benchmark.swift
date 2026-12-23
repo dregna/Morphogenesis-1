@@ -6,7 +6,7 @@ import MorphoCore
 import MorphoLive
 import MorphoRender
 
-/// `bench`: SPEC §32, tests 01 to 04. An organism grows until so many structures are there, and is then watched by the autonomous camera while it
+/// `bench`: SPEC §32, tests 01 to 04, and what `soak` leaves for 05. An organism grows until so many structures are there, and is then watched by the autonomous camera while it
 /// lives on, with the very parts that the application is made of: `Stage`, `SimulationRunner` and `Renderer`.
 ///
 /// Every frame is a thirtieth of a second for the organism and the camera, however long it takes, and the next is begun at once. So if there are more than
@@ -34,7 +34,7 @@ struct BenchmarkCommand {
     private var seed: UInt64 = 1, frames = 900, file: URL?, folder: URL?, timesPasses = false, isSteady = false
 
     static let usage = """
-        morpho-tool bench [--test 01|02|03|04] [--profile development|interactive|exhibition] [--frames N] [--seed N]
+        morpho-tool bench [--test 01|02|03|04|05] [--profile development|interactive|exhibition] [--frames N] [--seed N]
                           [--load FILE] [--passes yes|no] [--steady yes|no] [--out FOLDER]
         """
 
@@ -45,7 +45,7 @@ struct BenchmarkCommand {
             func fail() -> UsageError { UsageError(description: "invalid value \(value) for \(option)") }
             switch option {
             case "--test":
-                guard Self.populations[value] != nil else { throw fail() }
+                guard Self.populations[value] != nil || value == "05" else { throw fail() }
                 tests = [value]
             case "--profile":
                 guard let kind = RenderProfile.Kind(rawValue: value) else { throw fail() }
@@ -68,7 +68,9 @@ struct BenchmarkCommand {
             }
         }
         if !chosen.isEmpty { profiles = chosen }
-        if file != nil { tests = ["file"] }
+        if tests == ["05"] {
+            guard file != nil else { throw UsageError(description: "test 05 needs --load: a save of the life that has gone on for so long, see soak") }
+        } else if file != nil { tests = ["file"] }
     }
 
     /// One test in one profile.

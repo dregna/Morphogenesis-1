@@ -50,7 +50,7 @@ import simd
     /// Sheets have no inside. That none was pierced shows on the way from frame to frame.
     @Test func anHourPiercesNoSheet() async {
         let hour = await Self.hour.value, worlds = await grown.value
-        for (index, (a, b)) in zip(hour.frames, hour.frames.dropFirst()).enumerated() where index % 2 == 0 {
+        for (index, (a, b)) in zip(hour.frames, hour.frames.dropFirst()).enumerated() {
             let way = b.pose.position - a.pose.position, length = simd_length(way)
             guard length > 0 else { continue }
             let world = worlds[index * worlds.count / hour.frames.count], hits = world.tree.cast(from: a.pose.position, along: way / length, within: length)
@@ -104,26 +104,30 @@ import simd
     /// A save at any moment, also in the middle of a thought, goes on to the bit.
     @Test func afterASaveThePathGoesOn() async {
         let worlds = await grown.value, director = Director(seed: 5)
-        var copies: [(Director, from: Int)] = []
+        var copies: [(Director, from: Int)] = [], poses: [CameraPose] = []
         for index in 0..<9000 {
             let world = worlds[index / 150]
             // While it thinks, at every one of its steps; otherwise now and then.
             if director.state.plan != nil && director.state.plan?.stage != .ready && copies.count < 220 || index % 1500 == 0 {
                 copies.append((Director(seed: 99, restoring: director.saved()), index))
             }
-            _ = director.update(world: world, dt: 1.0 / 30)
+            poses.append(director.update(world: world, dt: 1.0 / 30))
         }
         #expect(copies.count > 200)
-        for (copy, from) in copies {
+        for (place, (copy, from)) in copies.enumerated() {
             #expect(copy.time > 0 || from == 0)
-            for index in from..<min(from + 400, 9000) { _ = copy.update(world: worlds[index / 150], dt: 1.0 / 30) }
+            // Some to the end, where all that they know must agree, and every one for some way, pose by pose.
+            let isLong = place % 25 == 1 || place == copies.count - 1, end = isLong ? 9000 : min(from + 400, 9000)
+            // A save before the first update holds nothing yet but the seed's stream.
+            var strayed: Int?
+            for index in from..<end {
+                let pose = copy.update(world: worlds[index / 150], dt: 1.0 / 30), old = poses[index]
+                let isSame = pose.position == old.position && pose.forward == old.forward && pose.up == old.up && pose.fovY == old.fovY && pose.focusDistance == old.focusDistance
+                if !isSame, strayed == nil { strayed = index }
+            }
+            #expect(strayed == nil, "saved at \(from)")
+            if end == 9000 { #expect(copy.state == director.state) }
         }
-        let (copy, from) = copies[1]
-        for index in (from + 400)..<9000 where from + 400 < 9000 { _ = copy.update(world: worlds[index / 150], dt: 1.0 / 30) }
-        #expect(copy.state == director.state)
-        let last = copies.last!
-        for index in (last.from + 400)..<max(last.from + 400, 9000) { _ = last.0.update(world: worlds[index / 150], dt: 1.0 / 30) }
-        #expect(last.0.state == director.state)
     }
 
     @Test func brokenStatesGiveAFreshDirector() async throws {
@@ -132,7 +136,7 @@ import simd
         let saved = director.saved(), text = try #require(String(data: saved, encoding: .utf8))
         #expect(saved.count < 200_000)
         #expect(Director(seed: 1, restoring: saved).state == director.state)
-        var broken: [Data?] = [nil, Data(), Data("{}".utf8), saved.prefix(saved.count / 2), Data(text.replacingOccurrences(of: "\"version\":1", with: "\"version\":2").utf8),
+        var broken: [Data?] = [nil, Data(), Data("{}".utf8), saved.prefix(saved.count / 2), Data(text.replacingOccurrences(of: "\"version\":\(Director.stateVersion)", with: "\"version\":\(Director.stateVersion + 1)").utf8),
                                Data(text.replacingOccurrences(of: "\"focusDistance\":", with: "\"focusDistance\":-").utf8),
                                Data(text.replacingOccurrences(of: "\"elapsed\":", with: "\"elapsed\":1e400").utf8)]
         // Bytes that have been changed anywhere give either a fresh one or one that works.
@@ -180,19 +184,187 @@ import simd
         #expect(director.time > 1.7 * 20_000 / 60)
     }
 
-    /// While the organism is paused the camera goes on.
-    @Test func itGoesOnWhileTheOrganismIsPaused() async {
-        let world = await grown.value[20], director = Director(seed: 2)
-        var last = director.update(world: world, dt: 1.0 / 30), least = Double.infinity
-        for index in 1..<20_000 {
+    /// Movement never quite stops, so that it can be seen, whether the organism lives on or is paused.
+    @Test(arguments: [(2, false), (2, true), (6, true), (9, true), (14, true)]) func movementNeverStops(seed: Int, isLiving: Bool) async {
+        let worlds = await grown.value, director = Director(seed: UInt64(seed))
+        let frames = (0..<18_000).map { index in (pose: director.update(world: worlds[isLiving ? index * worlds.count / 18_000 : 20], dt: 1.0 / 30), dt: 1.0 / 30) }
+        #expect(longestStandstill(frames) <= 2)
+        expectWithinLimits(Motion(frames))
+    }
+
+    /// A web grows right across the way on which the camera already is.
+    @Test func itGoesAroundWhatHasGrownAcrossItsWay() throws {
+        let ends = [(SIMD3(-14.0, 0, -14), SIMD3(14.0, 0, -14)), (SIMD3(-14.0, -9, 0), SIMD3(-14.0, 9, 0)), (SIMD3(14.0, -9, 0), SIMD3(14.0, 9, 0)), (SIMD3(-9.0, 4, -20), SIMD3(9.0, 6, -20))]
+        let before = limbs(ends), after = limbs(ends, webs: [(1, 2, [SIMD3(-13.7, -9, 0), SIMD3(-13.7, 9, 0), SIMD3(13.7, -9, 0), SIMD3(13.7, 9, 0)])], tick: 2)
+        let region = try #require(before.region(RegionKey(kind: .limb, id: 0))), director = Director(seed: 1), eye = SIMD3(1.0, 1, -6), start = SIMD3(0.0, 1, 24)
+        _ = director.update(world: before, dt: 0)
+        var state = director.state, shot = try #require(state.shot)
+        (shot.behaviour, shot.key, shot.limb, shot.gaze, shot.gazeEnd, shot.anchor, shot.bodyRadius) = (.approach, region.key, 0, region.center, region.center, region.center, before.radius)
+        (shot.travel, shot.stay, shot.stayTime, shot.berth, shot.stayBerth) = (Route([start, eye]).resampled(44), Route([eye, eye + SIMD3(2, 0, 0)]), 40, 0.8, 0.8)
+        (shot.isStaying, shot.place) = (false, .zero)
+        (state.shot, state.plan, state.body) = (shot, nil, CameraBody(position: start, forward: region.center - start, focusDistance: 30))
+        let copy = Director(seed: 1, restoring: try Self.encoded(state))
+        #expect(copy.target == region.key)
+        var frames: [(pose: CameraPose, dt: Double)] = [], isCrossed = false
+        for index in 0..<4500 {
+            let world = index < 60 ? before : after, pose = copy.update(world: world, dt: 1.0 / 30)
+            if let last = frames.last?.pose.position, index > 60, last != pose.position {
+                let way = pose.position - last, length = simd_length(way), hits = world.tree.cast(from: last, along: way / length, within: length)
+                if hits.limb != nil || hits.sheet != nil { isCrossed = true }
+            }
+            frames.append((pose, 1.0 / 30))
+        }
+        #expect(!isCrossed)
+        #expect(longestStandstill(frames) <= 2)
+        expectWithinLimits(Motion(frames))
+        // It has come to the other side or has gone to see something else, but is not held up here.
+        #expect(copy.state.stuck < 1)
+    }
+
+    /// What it looks at dies: it goes on gently to something else.
+    @Test func itLeavesTheDeadGently() {
+        let ends = (0..<4).map { (SIMD3(-20, 6.0 * Double($0), 0), SIMD3(0, 6.0 * Double($0), Double($0))) }
+        let living = limbs(ends), dead = limbs(ends, tick: 2, areLiving: false), director = Director(seed: 4)
+        var frames: [(pose: CameraPose, dt: Double)] = [], isLeft = false
+        while frames.count < 40_000, !(director.isStaying && director.target.map { $0.kind != .body } ?? false) { frames.append((director.update(world: living, dt: 1.0 / 30), 1.0 / 30)) }
+        let target = director.target
+        #expect(target != nil && target != .body)
+        for _ in 0..<1800 {
+            frames.append((director.update(world: dead, dt: 1.0 / 30), 1.0 / 30))
+            if director.target != target { isLeft = true }
+        }
+        #expect(isLeft)
+        #expect(longestStandstill(frames) <= 2)
+        expectWithinLimits(Motion(frames))
+    }
+
+    /// It has thought of what comes next by the time that a stay ends, however fast it lives and however few its frames.
+    @Test(arguments: [(1.0, 60.0), (1.0, 15.0), (4.0, 30.0)]) func itThinksInTime(speed: Double, rate: Double) async {
+        let worlds = await grown.value, director = Director(seed: 3), count = Int(400 / speed * rate)
+        director.speed = speed
+        var late = 0.0
+        for index in 0..<count {
+            _ = director.update(world: worlds[index * worlds.count / count], dt: 1 / rate)
+            if let shot = director.state.shot, shot.isStaying { late = max(late, shot.elapsed - shot.stayTime) }
+        }
+        #expect(late < 4)
+    }
+
+    /// A great web that has not been seen is as good as an event; a seam between two limbs, or one seen just now, is not.
+    @Test func aGreatWebIsAnEvent() throws {
+        let ends = [(SIMD3(-14.0, -14, 0), SIMD3(-14.0, 14, 0)), (SIMD3(14.0, -14, 0), SIMD3(14.0, 14, 0)), (SIMD3(-14.0, -20, 0), SIMD3(14.0, -20, 0))]
+        let world = limbs(ends, webs: [(0, 1, [SIMD3(-13.7, -9, 0), SIMD3(-13.7, 9, 0), SIMD3(13.7, -9, 0), SIMD3(13.7, 9, 0)]),
+                                       (0, 2, [SIMD3(-13.7, -14, 0), SIMD3(-13.7, -13, 0), SIMD3(-12.5, -14, 0), SIMD3(-12.5, -13, 0)])])
+        let great = try #require(world.region(RegionKey(kind: .web, id: 0)))
+        #expect(world.greatWebs == [0])
+        var memory = CameraMemory()
+        func worth(_ region: Region) -> Double { InterestModel(world: world, memory: memory, time: 10).interest(in: region, for: .observe, near: (SIMD3(0, 0, 60), 10)).value }
+        let fresh = worth(great)
+        if let small = world.region(RegionKey(kind: .web, id: 1)) { #expect(fresh > 5 * worth(small)) }
+        #expect(fresh > 1.5)
+        memory.begin(great, from: SIMD3(0, 0, 30), at: 5)
+        #expect(worth(great) < 0.2 * fresh)
+    }
+
+    /// A great web that stands small in the body is not only seen from afar: the stay goes nearer.
+    @Test func itGoesNearerToAGreatWeb() throws {
+        let ends = [(SIMD3(-10.0, -60, 0), SIMD3(-10.0, 60, 0)), (SIMD3(10.0, -60, 0), SIMD3(10.0, 60, 0))]
+        let world = limbs(ends, webs: [(0, 1, [SIMD3(-9.7, -2.5, 0), SIMD3(-9.7, 2.5, 0), SIMD3(9.7, -2.5, 0), SIMD3(9.7, 2.5, 0)])])
+        let found = world.regions.first { $0.isGreatWeb }, great = try #require(found), director = Director(seed: 5)
+        var arrival: Double?, nearest = Double.infinity
+        for _ in 0..<(900 * 30) {
             let pose = director.update(world: world, dt: 1.0 / 30)
-            if index % 90 == 0 {
-                // Movement never quite stops.
-                least = min(least, simd_distance(pose.position, last.position) / pose.focusDistance / 3)
-                last = pose
+            guard director.target == great.key, director.isStaying else {
+                if arrival != nil { break }
+                continue
+            }
+            let distance = simd_distance(pose.position, great.center)
+            arrival = arrival ?? distance
+            nearest = min(nearest, distance)
+        }
+        let first = try #require(arrival)
+        #expect(nearest < 0.7 * first)
+    }
+
+    /// The whole body is shown large, from wherever: past the edge if it is long, never small amid the water.
+    @Test func theWholeIsMonumental() async {
+        let world = await grown.value[40], scout = ViewScout(world: world, aspect: 16.0 / 9)
+        for index in 0..<16 {
+            var direction = evenDirection(index, of: 16)
+            direction.y *= 0.6
+            let view = scout.whole(from: simd_normalize(direction), fovY: 0.6, share: 1), way = simd_normalize(view.subject - view.eye)
+            let extent = world.extent(in: CameraPose(position: view.eye, forward: way, up: simd_normalize(SIMD3(0, 1, 0) - way.y * way), fovY: 0.6, focusDistance: 1, aperture: 0), aspect: 16.0 / 9)
+            #expect(max(extent.height, extent.width) > 0.9)
+            // Of a body three times as long as wide, whose ends run past the edges, this much is left.
+            #expect(extent.height * extent.width > 0.4, "\(index): \(extent)")
+        }
+    }
+
+    /// Nothing blurred stands in the way for long, and it never looks long into the haze.
+    @Test func anHourShowsSomething() async {
+        let hour = await Self.hour.value.frames, worlds = await grown.value
+        var blocked = 0, murky = 0, longest = (blocked: 0, murky: 0)
+        for index in stride(from: 0, to: hour.count, by: 30) {
+            let picture = worlds[index * worlds.count / hour.count].composition(of: hour[index].pose, aspect: 16.0 / 9)
+            (blocked, murky) = (picture.blocked > 0.4 ? blocked + 1 : 0, picture.clear < 0.08 ? murky + 1 : 0)
+            longest = (max(longest.blocked, blocked), max(longest.murky, murky))
+        }
+        #expect(longest.blocked <= 12, "seconds")
+        #expect(longest.murky <= 12, "seconds")
+    }
+
+    /// A width over height that makes no sense changes nothing.
+    @Test(arguments: [0, -1, Double.nan, .infinity, 1e-9, 1e9]) func oddAspectsAreIgnored(aspect: Double) async {
+        let world = await grown.value[0], early = Director(seed: 3), late = Director(seed: 3), usual = Director(seed: 3)
+        early.aspect = aspect
+        for index in 0..<900 {
+            if index == 300 { late.aspect = aspect }
+            let pose = usual.update(world: world, dt: 1.0 / 30)
+            #expect(early.update(world: world, dt: 1.0 / 30).position == pose.position)
+            #expect(late.update(world: world, dt: 1.0 / 30).position == pose.position)
+        }
+        var manual = ManualCamera(taking: usual.body!)
+        manual.frameWholeBody(in: world, aspect: aspect)
+        #expect(manual.update(world: world, dt: 1.0 / 30).position.x.isFinite)
+    }
+
+    /// Any number of a save may be damaged. Then it begins afresh, or goes on with something that can be: near the body, and by its limits.
+    @Test func damagedNumbersDoNoHarm() async throws {
+        let world = await grown.value[0], director = Director(seed: 5)
+        var saves: [String] = []
+        for _ in 0..<12_000 where saves.count < 3 {
+            _ = director.update(world: world, dt: 1.0 / 30)
+            let stage = director.state.plan?.stage
+            if saves.isEmpty ? stage == .scout : saves.count == 1 ? stage == .gaze && director.state.plan!.before.count > 3 : director.state.shot?.isStaying == false && director.state.shot!.elapsed > 9 {
+                saves.append(String(decoding: director.saved(), as: UTF8.self))
             }
         }
-        #expect(least > 0.0004)
+        #expect(saves.count == 3)
+        let number = try NSRegularExpression(pattern: "-?[0-9]+(\\.[0-9]+)?(e-?[0-9]+)?"), values = ["0", "-1", "1e300", "9223372036854775807", "9.2e18", "-1e11", "1e-300", "7"]
+        var tried = 0
+        for (index, save) in saves.enumerated() {
+            let places = number.matches(in: save, range: NSRange(save.startIndex..., in: save))
+            // Of the long lists of places seen only some.
+            for (at, place) in places.enumerated() where at % max(places.count / 400, 1) == index {
+                let text = (save as NSString).replacingCharacters(in: place.range, with: values[(at / 3 + index) % values.count])
+                let restored = Director(seed: 1, restoring: Data(text.utf8))
+                tried += 1
+                for _ in 0..<60 {
+                    let pose = restored.update(world: world, dt: 0.1)
+                    #expect(pose.forward.x.isFinite && pose.focusDistance.isFinite && pose.fovY.isFinite)
+                    #expect(simd_distance(pose.position, world.center) < 60 * world.radius)
+                }
+            }
+        }
+        #expect(tried > 600)
+        // Those that have done harm.
+        for (name, value) in [("focusRate", "9.2e18"), ("wanted", "1e300"), ("wideness", "1e300"), ("goalSpeed", "1e11"), ("stayTime", "0"), ("index", "9223372036854775807"), ("count", "9223372036854775807")] {
+            for save in saves {
+                let text = save.replacingOccurrences(of: "\"\(name)\":-?[0-9.e-]+", with: "\"\(name)\":\(value)", options: .regularExpression), restored = Director(seed: 1, restoring: Data(text.utf8))
+                if text != save { #expect(restored.state == Director(seed: 1).state, "\(name)") }
+                for _ in 0..<60 { #expect(restored.update(world: world, dt: 0.1).position.x.isFinite) }
+            }
+        }
     }
 
     @Test func theCameraDoesNotTouchTheOrganism() {
@@ -235,7 +407,7 @@ import simd
         (shot.behaviour, shot.key, shot.limb, shot.gaze, shot.gazeEnd, shot.anchor) = (.follow, region.key, 0, region.center, region.center, region.center)
         (shot.stay, shot.stayTime, shot.berth, shot.stayBerth, shot.tipOffset) = (Route([eye, eye + SIMD3(0.1, 0, 0)]), 60, 0.2, 0.2, region.center - SIMD3(0, 0, 0))
         (state.shot, state.anchor, state.body) = (shot, region.center, CameraBody(position: eye, forward: region.center - eye, focusDistance: 2.6))
-        let copy = Director(seed: 1, restoring: try JSONEncoder().encode(["version": Wrapped.version(1), "state": .state(state)]))
+        let copy = Director(seed: 1, restoring: try Self.encoded(state))
         #expect(copy.target == region.key)
         var here = first, out = 0
         for index in 1...1200 {
@@ -260,7 +432,7 @@ import simd
         var plan = Plan()
         (plan.stage, plan.shot) = (.ready, shot)
         (state.shot, state.plan, state.body) = (nil, plan, CameraBody(position: start, forward: region.center - start, focusDistance: 5.6))
-        let copy = Director(seed: 1, restoring: try JSONEncoder().encode(["version": Wrapped.version(1), "state": .state(state)]))
+        let copy = Director(seed: 1, restoring: try Self.encoded(state))
         for _ in 0..<3600 { _ = copy.update(world: now, dt: 1.0 / 30) }
         #expect(copy.isStaying && copy.target == region.key)
         let way = simd_normalize(SIMD3(1.5, 0, 0) - copy.body!.position)
@@ -283,6 +455,10 @@ import simd
         }
         #expect(left >= 0 && left < 45, "after \(left) seconds")
         expectWithinLimits(Motion(frames))
+    }
+
+    private static func encoded(_ state: Director.State) throws -> Data {
+        try JSONEncoder().encode(["version": Wrapped.version(Director.stateVersion), "state": .state(state)])
     }
 
     private enum Wrapped: Encodable {

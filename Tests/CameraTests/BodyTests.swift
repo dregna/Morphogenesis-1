@@ -46,6 +46,19 @@ import simd
         #expect(SolidTree([]).nearest(to: SIMD3(.nan, 0, 0), within: 1) == nil)
     }
 
+    /// However far it may search, and with leaves that hold nothing; and ways that lead nowhere come to an end.
+    @Test func limitsMayBeEndless() async {
+        for count in [1, 3, 5, 9, 17] {
+            let world = limbs((0..<count).map { (SIMD3(Double($0) * 3, 0, 0), SIMD3(Double($0) * 3, 5, 0)) }), point = SIMD3(1.0, 2, 30)
+            for limit in [Double.infinity, 1e300, 1e30] {
+                #expect(world.tree.nearest(to: point, within: limit)?.distance == world.tree.nearest(to: point, within: 1000)?.distance)
+            }
+            #expect(world.tree.nearest(to: point, within: .nan) == nil)
+            for end in [SIMD3(Double.infinity, 0, 0), SIMD3(Double.nan, 0, 0)] { #expect(world.tree.clearance(from: point, to: end, enough: 0.1, within: 10) <= 0) }
+            #expect(world.tree.clearance(from: point, to: SIMD3(1e12, 0, 0), enough: 0.1, within: 10) <= 10)
+        }
+    }
+
     /// Ways of the roadmap are as free as they say.
     @Test func waysAreFree() async {
         let world = await grown.value[40], map = world.roadmap

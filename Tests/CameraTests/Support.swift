@@ -61,11 +61,37 @@ func straightLimb(to tip: Double) -> WorldView {
 }
 
 /// Some limbs, each from one point to another, with a radius of 0.3.
-func limbs(_ ends: [(SIMD3<Double>, SIMD3<Double>)]) -> WorldView {
+/// `webs` are given by the two limbs that bear them and four corners: two along the one, two along the other.
+func limbs(_ ends: [(SIMD3<Double>, SIMD3<Double>)], webs: [(BranchID, BranchID, [SIMD3<Float>])] = [], tick: Int = 1, areLiving: Bool = true) -> WorldView {
     let limbs = ends.enumerated().map { index, end in
         WorldSample.Limb(id: index, parent: nil, lineage: index, generation: 0, scale: 1, radius: 0.3, length: simd_distance(end.0, end.1), velocity: 0, glow: 1, vigor: 1,
-                         porosity: 0, bornAt: 0, attachS: 0, isLiving: true, isDormant: false, isRegeneration: false, isEngulfed: false, childCount: 0,
+                         porosity: 0, bornAt: 0, attachS: 0, isLiving: areLiving, isDormant: false, isRegeneration: false, isEngulfed: false, childCount: 0,
                          tipDirection: simd_normalize(end.1 - end.0), points: 2 * index..<2 * index + 2)
     }
-    return WorldView(WorldSample(tick: 1, time: 1, revision: 1, limbs: limbs, points: ends.flatMap { [SIMD4(SIMD3<Float>($0.0), 0.3), SIMD4(SIMD3<Float>($0.1), 0.3)] }, sheets: [], events: []))
+    let sheets = webs.enumerated().map { index, web in
+        let (columns, rows, c) = (WorldSample.Sheet.columns, WorldSample.Sheet.rows, web.2)
+        let grid = (0...rows).flatMap { row in
+            (0...columns).map { column -> SIMD3<Float> in
+                let along = Float(column) / Float(columns), a = c[0] + along * (c[1] - c[0]), b = c[2] + along * (c[3] - c[2])
+                return a + Float(row) / Float(rows) * (b - a)
+            }
+        }
+        return WorldSample.Sheet(isFan: false, id: index, limbs: (web.0, web.1), size: 1, vitality: 1, perforation: 0, tear: 0, age: 900, thickness: 0.02, isYoung: false, grid: grid)
+    }
+    return WorldView(WorldSample(tick: tick, time: Double(tick), revision: tick, limbs: limbs, points: ends.flatMap { [SIMD4(SIMD3<Float>($0.0), 0.3), SIMD4(SIMD3<Float>($0.1), 0.3)] }, sheets: sheets, events: []))
+}
+
+/// The longest time in seconds for which nothing could be seen to move. By the second: neither has the camera gone on by
+/// as much as a hundred and fiftieth of the distance in focus, nor turned by such an angle.
+func longestStandstill(_ frames: [(pose: CameraPose, dt: Double)]) -> Double {
+    var mark = frames[0].pose, seconds = 0.0, still = 0.0, longest = 0.0
+    for frame in frames.dropFirst() {
+        seconds += frame.dt
+        guard seconds > 1 - 1e-6 else { continue }
+        let shift = simd_distance(mark.position, frame.pose.position) / frame.pose.focusDistance, turn = acos(min(simd_dot(mark.forward, frame.pose.forward), 1))
+        still = max(shift, turn) / seconds < 0.006 ? still + seconds : 0
+        longest = max(longest, still)
+        (mark, seconds) = (frame.pose, 0)
+    }
+    return longest
 }

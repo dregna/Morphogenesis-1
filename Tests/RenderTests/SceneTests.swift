@@ -1,5 +1,6 @@
 import Metal
 import Testing
+import simd
 @testable import MorphoCore
 @testable import MorphoRender
 
@@ -67,5 +68,30 @@ extension RenderTests {
             }
         }
         #expect(moving > 3)
+    }
+
+    /// The search in the tree against a look at every node, from places in and around limbs, for limits of all sorts.
+    @Test func theNearestPlaceIsFound() {
+        let organism = grown(seed: 1, to: 400), builder = SceneBuilder()
+        _ = builder.delta(from: organism)
+        var random = RandomStream(seed: 5, label: "places"), found = 0, asked = 0
+        for form in builder.forms.values.sorted(by: { $0.id < $1.id }) where form.id % 7 == 0 {
+            for _ in 0..<12 {
+                let node = min(Int(random.unit() * Double(form.count + 1)), form.count), girth = form.roundedGirth(at: node)
+                let point = form.positions[node + 1] + 3 * girth * SIMD3(random.range(-1, 1), random.range(-1, 1), random.range(-1, 1))
+                var best: (u: Int, distance: Double)?
+                for node in 0...form.count {
+                    let distance = simd_distance(form.positions[node + 1], point) - form.roundedGirth(at: node)
+                    if distance < best?.distance ?? .infinity { best = (node, distance) }
+                }
+                for limit in [-girth / 2, 0, girth, .infinity] {
+                    let near = form.nearest(to: point, within: limit), isThere = best!.distance <= limit
+                    #expect((near != nil) == isThere)
+                    if let near { #expect(near.distance == best!.distance) }
+                    (asked, found) = (asked + 1, found + (isThere ? 1 : 0))
+                }
+            }
+        }
+        #expect(asked > 1000 && found > asked / 4 && found < asked)
     }
 }

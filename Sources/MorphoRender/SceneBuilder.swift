@@ -47,12 +47,13 @@ public final class SceneBuilder {
         tick = organism.tick
 
         let removed = (retired ?? []).filter { forms[$0] != nil }
-        for id in removed { forms.removeValue(forKey: id)!.mother.flatMap { forms[$0] }?.children.removeAll { $0 == id } }
+        for id in removed { forms.removeValue(forKey: id)!.mother.flatMap { forms[$0] }?.children.removeAll { $0.id == id } }
 
         // The forms themselves.
         for branch in changed where forms[branch.id] == nil {
-            forms[branch.id] = LimbForm(branch, timeStep: organism.config.timeStep)
-            if let mother = branch.parent { forms[mother]!.children.append(branch.id) }
+            let form = LimbForm(branch, timeStep: organism.config.timeStep)
+            forms[branch.id] = form
+            if let mother = branch.parent { forms[mother]!.children.append(form) }
         }
         let updated = withThickenedMothers(changed, in: organism)
         let updatedForms = updated.map { forms[$0.id]! }
@@ -63,14 +64,16 @@ public final class SceneBuilder {
         }
 
         // Where they rise from each other.
-        var unrooted: Set<BranchID> = isWhole ? Set(forms.keys) : []
-        if !isWhole { for form in updatedForms where !form.changedLeaves.isEmpty { addTouched(by: form, to: &unrooted) } }
-        let rooting = unrooted.sorted().map { forms[$0]! }
-        let ancestors = rooting.map(ancestors(of:))
+        var unrooted = isWhole ? Array(forms.values) : []
+        if !isWhole {
+            round += 1
+            for form in updatedForms where !form.changedLeaves.isEmpty { addTouched(by: form, to: &unrooted) }
+        }
+        let rooting = unrooted.sorted { $0.id < $1.id }
         var results = [Rooting](repeating: Rooting(), count: rooting.count)
         results.withUnsafeMutableBufferPointer { buffer in
             let buffer = UncheckedBuffer(buffer)
-            Self.inParallel(rooting.count) { buffer.base[$0] = Rooting(of: rooting[$0], on: ancestors[$0]) }
+            Self.inParallel(rooting.count) { buffer.base[$0] = Rooting(of: rooting[$0], on: self.ancestors(of: rooting[$0])) }
         }
         let rerooted = zip(rooting, results).filter { $0.take($1, tick: tick, previousTick: previousTick) }.map(\.0.id)
 
@@ -149,29 +152,35 @@ public final class SceneBuilder {
     /// The mother first.
     private func ancestors(of form: LimbForm) -> [LimbForm] {
         var ancestors: [LimbForm] = []
+        ancestors.reserveCapacity(Self.ancestry)
         while ancestors.count < Self.ancestry, let id = (ancestors.last ?? form).mother { ancestors.append(forms[id]!) }
         return ancestors
     }
 
     /// Adds the limbs whose rooting may be different since `form` has changed: the limb itself, and
     /// those of its near descendants that have a changed stretch in their region.
-    private func addTouched(by form: LimbForm, to unrooted: inout Set<BranchID>) {
-        unrooted.insert(form.id)
+    private func addTouched(by form: LimbForm, to unrooted: inout [LimbForm]) {
+        func add(_ limb: LimbForm) {
+            limb.touchedIn = round
+            unrooted.append(limb)
+        }
+        if form.touchedIn != round { add(form) }
         let leaves = form.changedLeaves.map { form.bounds[0, $0] }
         func visit(_ limb: LimbForm, depth: Int) {
-            for id in limb.children {
-                let child = forms[id]!
-                if !unrooted.contains(id) {
+            for child in limb.children {
+                if child.touchedIn != round {
                     let base = SIMD3<Float>(child.positions[1]), region = Float(child.rooting.region)
                     if leaves.contains(where: {
                         simd_distance($0.center, base) < region + $0.reach + $0.girth * LimbForm.excess + 0.01
-                    }) { unrooted.insert(id) }
+                    }) { add(child) }
                 }
                 if depth < Self.ancestry { visit(child, depth: depth + 1) }
             }
         }
         visit(form, depth: 1)
     }
+    /// Counts the updates, so that a limb is added once in each.
+    private var round = 0
 
     private static func inParallel(_ count: Int, _ work: (Int) -> Void) {
         let batch = 16

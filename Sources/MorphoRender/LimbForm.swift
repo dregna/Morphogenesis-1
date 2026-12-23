@@ -7,7 +7,9 @@ final class LimbForm {
     let id: BranchID
     let mother: BranchID?
     /// In ascending order.
-    var children: [BranchID] = []
+    var children: [LimbForm] = []
+    /// The update in which its rooting was last to be looked at, see `SceneBuilder.addTouched`.
+    var touchedIn = -1
     let spacing: Double
     private let timeStep: Double
     /// Node of the mother at or before the attachment.

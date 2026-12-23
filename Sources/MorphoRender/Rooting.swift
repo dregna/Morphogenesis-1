@@ -35,12 +35,19 @@ struct Rooting: Equatable {
         // Its way out, and which limb it leaves last.
         var within: (host: LimbForm, depth: Double, node: Int)?
         var node = 0, exit: Int?
+        // Up to this node it is known to be inside.
+        var inside = -1
         while node <= limb.count {
             let place = limb.positions[node + 1]
             region = max(region, simd_distance(place, base) + 2 * girth)
+            if node <= inside {
+                node += stride
+                continue
+            }
             var deepest: (host: LimbForm, depth: Double)?
             for ancestor in ancestors {
-                if let near = ancestor.nearest(to: place, within: 0), -near.distance > deepest?.depth ?? -1 {
+                // Only what is deeper than the last has a bearing.
+                if let near = ancestor.nearest(to: place, within: -(deepest?.depth ?? 0)), -near.distance > deepest?.depth ?? -1 {
                     deepest = (ancestor, -near.distance)
                 }
             }
@@ -49,6 +56,10 @@ struct Rooting: Equatable {
                 break
             }
             within = (found.host, found.depth, node)
+            // Nothing gets out of a limb by less than the depth at which it is. The last place that is surely inside is looked at,
+            // as what is known of the last one before the exit counts.
+            let sure = Int(0.999 * found.depth / (Double(stride) * spacing))
+            inside = min(node + (sure - 1) * stride, limb.count - stride)
             node += stride
         }
         // Without a way out there is no collar, nor for the last thread of a limb that has decayed.

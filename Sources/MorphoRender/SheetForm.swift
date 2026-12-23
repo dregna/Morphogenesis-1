@@ -68,7 +68,8 @@ final class SheetForm {
             record.reaches = PerRib { SIMD2(isNew ? (previousTick == nil ? reaches[$0] : 0) : old[$0].x + (old[$0].y - old[$0].x) * t, reaches[$0]) }
             setGrowth(Self.fanEase, at: tick, previousTick: previousTick)
             let points = stride(from: 0, through: 12, by: 2).flatMap { u in [0, 0.5, 1].map { fan.point(along: Double(u) / 12, out: $0, on: limb) } }
-            enclose(points, margin: 2 * fan.gauge + fan.size)
+            // Between points the margin may lie a little further out than the ribs reach.
+            enclose(points, margin: 2 * fan.gauge + fan.size + 0.12 * fan.reach)
         }
         takeState(of: SheetState(tension: Float(fan.tension), perforation: Float(fan.perforation), ruffle: Float(fan.ruffle), vitality: Float(fan.vitality),
                                  tear: Float(fan.tear), thickness: Float(fan.thickness), size: Float(fan.size)), hasGrown: hasGrown, at: tick, previousTick: previousTick)

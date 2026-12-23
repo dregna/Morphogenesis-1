@@ -14,7 +14,7 @@ final class Trial {
     private let command: (Command) -> Void
     private let output: URL
     private var lines: [String] = [], faults = 0
-    private let lock = NSLock()
+    private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
     private var words: [String] = []
 
     init(options: LaunchOptions, session: Session, view: ArtView, command: @escaping (Command) -> Void) {
@@ -45,6 +45,9 @@ final class Trial {
         lock.withLock { words.append("\(title): \(text)") }
         then()
     }
+
+    /// The life is saved, and the application would be gone.
+    func hasEnded() { ended.signal() }
 
     // MARK: Tools
 
@@ -201,7 +204,7 @@ final class Trial {
         report(found)
         // The last pictures are of a life at rest, so that others can be made of the same moment.
         press(" ")
-        sleep(3)
+        sleep(8)
         _ = capture("last.png")
         _ = capture("last picture.png", asWindow: false)
         if let seen = session.loop.ask({ $0.captured }) {
@@ -284,7 +287,7 @@ final class Trial {
         check("scrolling goes nearer", isNear, String(format: "from %.0f to %.0f", before.pose.focusDistance, reach))
         press("w")
         check("W shows the whole body", wait(20) { sight!.pose.focusDistance > 1.8 * reach }, String(format: "from %.0f to %.0f", reach, sight!.pose.focusDistance))
-        sleep(3)
+        sleep(8)
         checkPicture("whole.png")
         press("a")
         let back = sight!
@@ -432,9 +435,8 @@ final class Trial {
 
     private func end() {
         let runner = main { session.runner }, tick = runner?.tick ?? 0
-        let done = DispatchSemaphore(value: 0)
-        main { session.end { _ in done.signal() } }
-        check("it ends", done.wait(timeout: .now() + 30) == .success)
+        main { AppDelegate.quit() }
+        check("it ends", ended.wait(timeout: .now() + 30) == .success)
         if let runner {
             // As at the next start.
             let next = LifeKeeper(store: SaveStore(directory: session.keeper.store.directory), settings: session.keeper.settings), opened = DispatchSemaphore(value: 0)

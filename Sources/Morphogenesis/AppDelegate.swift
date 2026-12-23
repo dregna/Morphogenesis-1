@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for number in [SIGTERM, SIGINT] {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { NSApp.terminate(nil) }
+            source.setEventHandler { AppDelegate.quit() }
             source.resume()
             signals.append(source)
         }
@@ -152,8 +152,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // It stays until the life is saved.
-        NSApp.terminate(nil)
+        AppDelegate.quit()
         return false
+    }
+
+    /// From wherever it is called. While AppKit waits for the last save it runs the run loop, but if that happened within a block of the main
+    /// queue, no other block of that queue could come through, and it would wait for ever.
+    static func quit() {
+        RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
     private var isEnding = false
@@ -163,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         isEnding = true
         session.end { [self] mayEnd in
             isEnding = mayEnd
+            // It still has something to look at, and ends by itself.
+            if mayEnd, let trial { return trial.hasEnded() }
             if mayEnd { session.loop.end() }
             application.reply(toApplicationShouldTerminate: mayEnd)
         }

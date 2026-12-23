@@ -68,7 +68,7 @@ final class Session {
     private func cannotStart(_ error: SaveError) {
         let isInUse = error == .inUse
         speak(isInUse ? "Morphogenesis is open already" : "The lives cannot be reached",
-              isInUse ? "Another copy of it is keeping the saves in \(keeper.store.directory.path)." : "\(error). Folder: \(keeper.store.directory.path)", ["Quit"]) { _ in NSApp.terminate(nil) }
+              isInUse ? "Another copy of it is keeping the saves in \(keeper.store.directory.path)." : "\(error). Folder: \(keeper.store.directory.path)", ["Quit"]) { _ in AppDelegate.quit() }
     }
 
     private func begin(with opening: Opening) {
@@ -77,7 +77,7 @@ final class Session {
         case .ask(.otherLife(_, let found)): former = found
         default: break
         }
-        if let file = options.load { return go(to: file, orElse: { NSApp.terminate(nil) }) }
+        if let file = options.load { return go(to: file, orElse: { AppDelegate.quit() }) }
         switch opening {
         case .begin: beginNew()
         case .goOn(let found, let doubts):
@@ -116,7 +116,7 @@ final class Session {
                 if let url { go(to: url, orElse: { self.ask(reason) }) } else { ask(reason) }
             }
             case 2: leaveFormer(for: nil, orElse: { self.ask(reason) }) { self.beginNew() }
-            default: NSApp.terminate(nil)
+            default: AppDelegate.quit()
             }
         }
     }

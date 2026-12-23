@@ -26,10 +26,10 @@ public final class SimulationRunner: @unchecked Sendable {
 
     /// Seconds of work so far, and how often.
     public struct Costs: Equatable, Sendable {
-        public var steps = 0.0, updates = 0.0, looks = 0.0, worlds = 0.0, freezes = 0.0
+        public var steps = 0.0, updates = 0.0, looks = 0.0, worlds = 0.0, freezes = 0.0, reports = 0.0
         /// The longest that the queue was busy with one update and its steps.
         public var longestUpdate = 0.0
-        public var stepCount = 0, updateCount = 0, lookCount = 0, freezeCount = 0
+        public var stepCount = 0, updateCount = 0, lookCount = 0, freezeCount = 0, reportCount = 0
     }
 
     private struct State {
@@ -125,6 +125,24 @@ public final class SimulationRunner: @unchecked Sendable {
 
     /// The steps taken and `Organism.stateDigest`, on the organism's queue.
     public func digest(then: @escaping (Int, UInt64) -> Void) { queue.async { [self] in then(organism.tick, organism.stateDigest()) } }
+
+    /// What is to be known about the organism now. Reads, and changes nothing. `then` is called on the organism's queue.
+    public func report(then: @escaping (BodyReport) -> Void) {
+        queue.async { [self] in
+            let start = DispatchTime.now(), report = BodyReport(of: organism)
+            lock.withLock {
+                state.costs.reports += start.seconds
+                state.costs.reportCount += 1
+            }
+            then(report)
+        }
+    }
+
+    /// The way from this branch back to the seed. Empty if it is gone. Reads, and changes nothing.
+    public func trace(_ branch: BranchID, then: @escaping ([Ancestor]) -> Void) { queue.async { [self] in then(Ancestor.line(of: branch, in: organism)) } }
+
+    /// Whether everything that it was asked for is done, so that what comes of it does not depend on who is faster.
+    public var isAtRest: Bool { lock.withLock { !state.isWorking && !state.isThinking && Self.next(state) == nil } }
 
     /// The organism takes no further step. It can still be saved.
     public func stop() { lock.withLock { state.isStopped = true } }

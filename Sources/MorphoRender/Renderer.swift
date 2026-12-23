@@ -40,8 +40,8 @@ public struct FrameTarget {
     }
 }
 
-public struct RenderStats: Equatable {
-    /// Of the latest frame that was encoded.
+/// Of the latest frame that was encoded.
+public struct RenderStats: Equatable, Sendable {
     /// Of the limbs in view, each counted once.
     public var triangles = 0
     public var pieces = 0
@@ -68,6 +68,8 @@ public struct RenderStats: Equatable {
     /// The same by passes, if `Renderer.timesPasses`. Passes then wait for each other, so together
     /// they may take longer than a frame does otherwise.
     public var passTimes: [PassTime] = []
+
+    public init() {}
 }
 
 /// Draws the organism as `SceneDelta`s describe it. It never sees the living one.

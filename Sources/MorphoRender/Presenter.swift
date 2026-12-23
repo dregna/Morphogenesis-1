@@ -19,15 +19,22 @@ public final class Presenter {
     }
 
     /// `picture` is one that the `Renderer` has drawn. `shade` is the share of its light that is let through.
-    public func encode(_ picture: MTLTexture, to target: MTLTexture, shade: Double, into commands: MTLCommandBuffer) {
+    /// With `keepsShape` a target of other proportions has black beside the picture, or above and below it, instead of a picture that is stretched.
+    public func encode(_ picture: MTLTexture, to target: MTLTexture, shade: Double, keepsShape: Bool = false, into commands: MTLCommandBuffer) {
         frame &+= 1
         var uniforms = Uniforms(shade: Float(min(max(shade, 0), 1)), chance: frame)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].loadAction = keepsShape ? .clear : .dontCare
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "present"
+        if keepsShape {
+            let scale = min(Double(target.width) / Double(picture.width), Double(target.height) / Double(picture.height))
+            let wide = min((Double(picture.width) * scale).rounded(), Double(target.width)), high = min((Double(picture.height) * scale).rounded(), Double(target.height))
+            encoder.setViewport(MTLViewport(originX: ((Double(target.width) - wide) / 2).rounded(.down), originY: ((Double(target.height) - high) / 2).rounded(.down), width: wide, height: high, znear: 0, zfar: 1))
+        }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(picture, index: 0)

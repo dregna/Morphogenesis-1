@@ -1,4 +1,4 @@
-import AVFoundation
+import CoreGraphics
 import Foundation
 import Metal
 import MorphoCamera
@@ -16,7 +16,7 @@ struct JourneyCommand {
     private var mode = TemporalDirector.Mode.cinematic, speed = 1.0, cameraSpeed = 1.0
     private var sheet: URL?, film: URL?, stills: URL?
     private var every = 10.0, columns = 6
-    private var codec = AVVideoCodecType.hevc
+    private var codec = FilmFile.Codec.hevc
     private var isTold = true
 
     static let usage = """
@@ -96,14 +96,17 @@ struct JourneyCommand {
         print(String(format: "seed %d at %.0f s, radius %.1f, %d limbs alive; watched for %.0f s at %d frames a second", organism.config.seed, organism.time,
                      journey.world.radius, journey.world.living, seconds, framesPerSecond))
 
-        var renderer: Renderer?, writer: FilmWriter?
+        var renderer: Renderer?, writer: FilmFile?
         let builder = SceneBuilder(), draws = sheet != nil || film != nil || stills != nil
         if draws {
             guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
             renderer = try Renderer(device: device)
             renderer?.profile = profile
             if let stills { try FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true) }
-            if let film { writer = try FilmWriter(to: film, width: profile.width, height: profile.height, framesPerSecond: framesPerSecond, codec: codec) }
+            if let film { 
+                try? FileManager.default.removeItem(at: film)
+                writer = try FilmFile(in: film.deletingLastPathComponent(), named: film.deletingPathExtension().lastPathComponent, size: SIMD2(profile.width, profile.height), only: codec)
+            }
         }
         var images: [CGImage] = [], statistics = JourneyStatistics(), nextPicture = skipped, picture = 0
         var movement: (Behaviour, RegionKey?, Bool)?, gpu: [Double] = []
@@ -126,7 +129,7 @@ struct JourneyCommand {
             if delta.base == nil || delta.revision != renderer.revision { try renderer.apply(delta) }
             let image = try Offscreen.render(renderer, pose: journey.pose, light: director.light, simTime: journey.simTime)
             gpu.append(renderer.stats.gpuTime)
-            try writer?.append(image)
+            try writer?.add(image, at: Double(frame) * dt)
             if isDue {
                 nextPicture += every
                 if let stills { try PictureFile.write(image, to: stills.appendingPathComponent(String(format: "%04d.jpg", picture))) }
@@ -134,7 +137,7 @@ struct JourneyCommand {
                 picture += 1
             }
         }
-        try writer?.finish()
+        if let writer, writer.finish(at: Double(frames) * dt) == nil { throw RenderError.failed("the film cannot be played") }
         if let sheet { try PictureFile.write(contactSheet(images, columns: columns, width: 480), to: sheet) }
         let (costs, counts) = (journey.costs, journey.counts)
         print(statistics.text)

@@ -48,6 +48,21 @@ public final class Stage {
         }
     }
 
+    /// How much faster than at its natural pace the life goes on. Takes effect gradually.
+    public var speed = 1.0 { didSet { if !speed.isFinite || speed <= 0 { speed = oldValue } } }
+    private var easedSpeed = 1.0
+    private static let speedEase = 0.6
+    /// Likewise the camera, whoever leads it.
+    public var cameraSpeed = 1.0 {
+        didSet {
+            if !cameraSpeed.isFinite || cameraSpeed <= 0 { cameraSpeed = oldValue }
+            director.speed = cameraSpeed
+            manual?.speed = cameraSpeed
+        }
+    }
+    /// Simulated seconds that would go by in a real one, by the last frame. 0 while it is held.
+    public private(set) var rate = 0.0
+
     /// Updates that have not been reached yet.
     private var waiting: [SimulationRunner.Update]
     /// The state up to which the scene can be shown.
@@ -81,7 +96,10 @@ public final class Stage {
             waiting.append(update)
             latest = update.to
         }
-        let rate = temporal.advance(for: observation, mode: timeMode, dt: dt)
+        if dt.isFinite, dt > 0 { easedSpeed *= pow(speed / easedSpeed, 1 - exp(-dt / Self.speedEase)) }
+        if abs(easedSpeed / speed - 1) < 0.002 { easedSpeed = speed }
+        let rate = temporal.advance(for: observation, mode: timeMode, dt: dt) * easedSpeed
+        self.rate = clock.isPaused ? 0 : rate
         clock.advance(by: dt, rate: rate, upTo: latest)
         if !clock.isPaused { runner.live(until: clock.goal(rate: rate), stepsPerUpdate: clock.stepsPerUpdate(rate: rate)) }
         sinceLook += dt
@@ -132,6 +150,7 @@ public final class Stage {
     public func takeInHand() {
         guard manual == nil, let body = director.body else { return }
         manual = ManualCamera(taking: body)
+        manual?.speed = cameraSpeed
     }
 
     /// Gives it back to the director, where it is.

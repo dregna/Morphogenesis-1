@@ -13,6 +13,8 @@ public protocol Theatre: AnyObject {
     /// Hands over what is to be saved about the way in which the present life is shown.
     func presentation(then: @escaping (_ camera: Data?, _ render: Data?) -> Void)
     func choose(_ quality: RenderProfile.Kind)
+    /// Presents every life so from now on. The first time at once, and then without a jump.
+    func tune(_ look: LookConfig)
     /// Changes something about the present life, if there is one.
     func change(_ body: @escaping (Stage) -> Void)
 }
@@ -44,6 +46,11 @@ public final class Session {
     public private(set) var timeMode: TemporalDirector.Mode
     /// When it has been paused or goes on again, in whatever way.
     public var onPause: () -> Void = {}
+    /// When the lives have been opened, and nobody else can be using them.
+    public var onOpen: () -> Void = {}
+    /// Before the present life is left or the application ends: whatever depends on it comes to its end, and then calls what it is given,
+    /// on the queue of the session.
+    public var beforeLeaving: (@escaping () -> Void) -> Void = { $0() }
 
     private var schedule: SaveSchedule?
     private var timer: DispatchSourceTimer?, hasToldOfFailure = false
@@ -65,6 +72,7 @@ public final class Session {
         quality = options.profile ?? keeper.settings.value.profile
         timeMode = options.time ?? keeper.settings.value.time
         theatre.choose(quality)
+        theatre.tune(keeper.settings.value.look.look)
     }
 
     private func tell(_ title: String, _ text: String, then: @escaping () -> Void = {}) { dialogue.speak(title, text, ["OK"]) { _ in then() } }
@@ -77,7 +85,9 @@ public final class Session {
             queue.async { [self] in
                 switch found {
                 case .failure(let error): cannotStart(error)
-                case .success(let opening): begin(with: opening)
+                case .success(let opening):
+                    onOpen()
+                    begin(with: opening)
                 }
             }
         }
@@ -174,10 +184,14 @@ public final class Session {
     }
 
     private func beginNew() {
-        let seed = options.seed ?? Nursery.anySeed(), beginning = options.beginning ?? keeper.settings.value.beginning, start = Date(), time = timeMode
+        beginNew(seed: options.seed ?? Nursery.anySeed(), options.beginning ?? keeper.settings.value.beginning)
+    }
+
+    private func beginNew(seed: UInt64, _ beginning: LaunchOptions.Beginning) {
+        let config = keeper.settings.value.nextLife.config, start = Date(), time = timeMode
         isChanging = true
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let (organism, records) = Nursery.begin(seed: seed, beginning) { [ending] in !ending.isSet }
+            let (organism, records) = Nursery.begin(seed: seed, config: config, beginning) { [ending] in !ending.isSet }
             guard !ending.isSet else { return }
             let life = UUID()
             keeper.note(records, life: life)
@@ -220,6 +234,7 @@ public final class Session {
             schedule = SaveSchedule(interval: keeper.settings.value.autosaveInterval, age: Double(stage.runner.tick) * stage.runner.timeStep)
             if isFirst { shown = Date() }
             former = nil
+            setSpeeds(of: stage)
             theatre.show(stage, byHand: isManual)
         }
     }
@@ -243,21 +258,51 @@ public final class Session {
             case .failure(let error): give(up: "This life could not be loaded", error)
             case .success(let file):
                 queue.async { [self] in
-                    guard let runner else { return leaveFormer(for: file, orElse: orElse) { self.arrive(from: file, catchesUp: false) } }
-                    theatre.darken(over: 0.8) { [self] in
-                        theatre.presentation { [self] camera, render in
-                            keeper.keep(runner, as: .save, camera: camera, render: render) { [self] kept in
-                                switch kept {
-                                case .success: queue.async { self.arrive(from: file, catchesUp: false) }
-                                case .failure(let error):
-                                    queue.async { self.theatre.lighten() }
-                                    give(up: "The present life could not be saved, so it was not left", error)
-                                }
+                    guard runner != nil else { return leaveFormer(for: file, orElse: orElse) { self.arrive(from: file, catchesUp: false) } }
+                    leave(orElse: { give(up: "The present life could not be saved, so it was not left", $0) }) { self.arrive(from: file, catchesUp: false) }
+                }
+            }
+        }
+    }
+
+    /// Goes dark and saves the present life by its name. Only if that has succeeded something else may take its place; otherwise it comes back.
+    private func leave(orElse: @escaping (Error) -> Void, then: @escaping () -> Void) {
+        guard let runner else { return then() }
+        beforeLeaving { [self] in
+            theatre.darken(over: 0.8) { [self] in
+                theatre.presentation { [self] camera, render in
+                    keeper.keep(runner, as: .save, camera: camera, render: render) { [self] kept in
+                        queue.async { [self] in
+                            switch kept {
+                            case .success: then()
+                            case .failure(let error):
+                                theatre.lighten()
+                                orElse(error)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Begins a new life with this seed, or any, and with what the user has set for the next one. They are asked first, and the present life is
+    /// saved by its name before it goes. It stays if that fails.
+    public func beginAnother(seed: UInt64? = nil, _ beginning: LaunchOptions.Beginning) {
+        guard !isChanging, let runner else { return }
+        let seed = seed ?? Nursery.anySeed(), age = ResearchText.duration(Double(runner.tick) * runner.timeStep)
+        let traits = LifeDial.all.filter { keeper.settings.value.nextLife[$0.id] != nil }.map { "\($0.title) \($0.text(keeper.settings.value.nextLife.value(of: $0)))" }
+        let words = "Seed \(seed), \(beginning == .genesis ? "from the seed on" : "already grown"), \(traits.isEmpty ? "born with the usual" : "born with " + traits.joined(separator: ", "))."
+            + "\n\nThe present life (seed \(runner.seed), \(age)) is saved first, under its own name, and you can go back to it with Load. If it cannot be saved it stays, and nothing new begins."
+        // What is safe comes first.
+        dialogue.speak("Begin a new life?", words, ["Stay Here", "Begin"]) { [self] answer in
+            guard answer == 1, !isChanging, self.runner === runner else { return }
+            isChanging = true
+            leave(orElse: { [self] error in
+                isChanging = false
+                (hasChosenQuality, hasChosenTime) = (false, false)
+                tell("The present life could not be saved, so it was not left", "\(error). It goes on, and nothing new has begun.")
+            }) { self.beginNew(seed: seed, beginning) }
         }
     }
 
@@ -341,14 +386,16 @@ public final class Session {
             then(true)
         }
         guard runner != nil else { return close() }
-        theatre.darken(over: 0.5) { [self] in
-            queue.async { [self] in
-                keep(as: .autosave) { [self] kept in
-                    guard case .failure(let error) = kept else { return close() }
-                    dialogue.speak("The life could not be saved", "\(error). If you quit now, what has happened since the last save is lost.", ["Stay", "Quit Anyway"]) { [self] answer in
-                        if answer == 1 { return close() }
-                        theatre.lighten()
-                        then(false)
+        beforeLeaving { [self] in
+            theatre.darken(over: 0.5) { [self] in
+                queue.async { [self] in
+                    keep(as: .autosave) { [self] kept in
+                        guard case .failure(let error) = kept else { return close() }
+                        dialogue.speak("The life could not be saved", "\(error). If you quit now, what has happened since the last save is lost.", ["Stay", "Quit Anyway"]) { [self] answer in
+                            if answer == 1 { return close() }
+                            theatre.lighten()
+                            then(false)
+                        }
                     }
                 }
             }
@@ -374,6 +421,20 @@ public final class Session {
         hasChosenQuality = isChanging
         keeper.settings.change { $0.profile = quality }
         theatre.choose(quality)
+    }
+
+    /// Changes what is remembered, and lets whatever of it can act at once do so: the presentation and the speeds. What a life is born with is for the next one.
+    public func adjust(_ change: (inout AppSettings) -> Void) {
+        let before = keeper.settings.value
+        keeper.settings.change(change)
+        let now = keeper.settings.value
+        if now.look != before.look { theatre.tune(now.look.look) }
+        if now.speeds != before.speeds { theatre.change { self.setSpeeds(of: $0) } }
+    }
+
+    private func setSpeeds(of stage: Stage) {
+        let speeds = keeper.settings.value.speeds
+        (stage.speed, stage.cameraSpeed) = (speeds.value(of: SpeedDial.life), speeds.value(of: SpeedDial.camera))
     }
 
     public func choose(_ time: TemporalDirector.Mode) {

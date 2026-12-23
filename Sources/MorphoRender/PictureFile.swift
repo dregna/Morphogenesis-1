@@ -17,6 +17,16 @@ public enum PictureFile {
         return image
     }
 
+    /// As PNG under this name in this folder, or if there is one already with a number. It is hidden until it is whole. Returns where it is.
+    public static func keep(_ image: CGImage, in folder: URL, named name: String) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hidden = folder.appendingPathComponent(".\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: hidden) }
+        try write(image, to: hidden)
+        guard let url = FilmFile.place(hidden, in: folder, as: name, ending: "png") else { throw RenderError.failed("cannot write to \(folder.path)") }
+        return url
+    }
+
     /// As PNG or, by the name of the file, as JPEG.
     public static func write(_ image: CGImage, to url: URL) throws {
         let isJPEG = ["jpg", "jpeg"].contains(url.pathExtension.lowercased()), kind = isJPEG ? UTType.jpeg : UTType.png

@@ -24,7 +24,15 @@ public struct AppSettings: Codable, Equatable {
     /// Saves that could not be loaded and of which the user has been told.
     public var toldOf: [String] = []
 
+    /// Only what stands elsewhere than usual. That of a life is for the next one.
+    public var look: DialPositions = [:], nextLife: DialPositions = [:], speeds: DialPositions = [:]
+    /// Of captured pictures, along the longer side.
+    public var pictureLength = 5120
+    public var film = FilmPlan()
+
     public static let autosaveIntervals = [60.0, 180, 600, 1800]
+
+    public static let pictureLengths = [3840, 5120, 7680]
 
     public init() {}
 
@@ -40,6 +48,18 @@ public struct AppSettings: Codable, Equatable {
         autosaveInterval = interval.isFinite ? min(max(interval, 10), 86_400) : 180
         catchesUp = read(.catchesUp, catchesUp)
         toldOf = read(.toldOf, toldOf)
+        // One by one: what is not known, or is no number, is left out.
+        func positions(_ key: CodingKeys, _ dials: [any Dial]) -> DialPositions {
+            let given = read(key, [:] as [String: Double])
+            var found: DialPositions = [:]
+            for dial in dials { if let value = given[dial.id] { found.set(value, for: dial) } }
+            return found
+        }
+        look = positions(.look, LookDial.all)
+        nextLife = positions(.nextLife, LifeDial.all)
+        speeds = positions(.speeds, [SpeedDial.life, SpeedDial.camera])
+        pictureLength = Self.pictureLengths.contains(read(.pictureLength, 0)) ? read(.pictureLength, pictureLength) : pictureLength
+        film = read(.film, film).sound
     }
 }
 

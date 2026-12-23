@@ -119,6 +119,11 @@ public final class LifeKeeper: @unchecked Sendable {
         return (2...).lazy.map { "\(wanted) (\($0))" }.first { !taken.contains($0) }!
     }
 
+    /// The records of retired branches of a life, as far as they are written. None if they cannot be read: they are history only.
+    public func records(of life: UUID, then: @escaping ([ArchivedBranch]) -> Void) {
+        queue.async { [self] in then((try? store.archivedBranches(life: life)) ?? []) }
+    }
+
     // MARK: Loading, and files from elsewhere
 
     /// Loads a life. One from outside the store is copied in first, and the copy is loaded.

@@ -4,8 +4,8 @@ import MorphoRender
 
 /// What the application was told when it was started.
 public struct LaunchOptions: Equatable {
-    /// Who leads the camera.
-    public enum Mode: String, CaseIterable, Codable, Sendable { case observer, manual }
+    /// Who leads the camera, or that the numbers are to be seen from the start.
+    public enum Mode: String, CaseIterable, Codable, Sendable { case observer, manual, research }
 
     /// How a new life is first shown (SPEC §04).
     public enum Beginning: String, CaseIterable, Codable, Sendable {
@@ -23,6 +23,18 @@ public struct LaunchOptions: Equatable {
         case standstill
         /// A byte of what was saved changes on the disk.
         case damage
+        /// Research tells of another moment than the present.
+        case numbers
+        /// Words in the panel have less room than they need.
+        case clipped
+        /// A tile of the captured picture is drawn a little brighter.
+        case seam
+        /// Films lose every second frame.
+        case film
+        /// The next life is not given what was set for it.
+        case bequest
+        /// Dials turn, and nothing follows.
+        case stuck
     }
 
     public struct InvalidArgument: Error, Equatable, CustomStringConvertible {
@@ -58,7 +70,7 @@ public struct LaunchOptions: Equatable {
     public var isTrial: Bool { autotest != nil || measure != nil }
 
     public static let usage = """
-        Morphogenesis [--mode observer|manual] [--seed N] [--begin genesis|continuum] [--windowed] [--size WxH]
+        Morphogenesis [--mode observer|manual|research] [--seed N] [--begin genesis|continuum] [--windowed] [--size WxH]
                       [--profile development|interactive|exhibition] [--time cinematic|realTime] [--folder FOLDER] [--load FILE]
                       [--autotest SECONDS [--fault \(Fault.allCases.map(\.rawValue).joined(separator: "|"))]]
                       [--measure SECONDS [--every SECONDS]] [--output FOLDER]

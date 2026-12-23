@@ -1,0 +1,31 @@
+/// What a film that is made frame by frame is to be like.
+public struct FilmPlan: Codable, Equatable, Sendable {
+    public var seconds = 30, framesPerSecond = 30
+    /// Lines of the picture. Its width follows from the window.
+    public var height = 1080
+
+    public static let lengths = [10, 30, 60, 180, 600], rates = [30, 60], heights = [1080, 1440, 2160]
+
+    public init() {}
+
+    var sound: FilmPlan {
+        let usual = FilmPlan()
+        var plan = self
+        if !Self.lengths.contains(seconds) { plan.seconds = usual.seconds }
+        if !Self.rates.contains(framesPerSecond) { plan.framesPerSecond = usual.framesPerSecond }
+        if !Self.heights.contains(height) { plan.height = usual.height }
+        return plan
+    }
+
+    public var frames: Int { seconds * framesPerSecond }
+
+    /// For a window of these proportions. Films need even numbers, and no codec takes more than `longest` in a row.
+    public func size(aspect: Double, longest: Int = 3840) -> SIMD2<Int> { Self.size(height: height, aspect: aspect, longest: longest) }
+
+    public static func size(height: Int, aspect: Double, longest: Int = 3840) -> SIMD2<Int> {
+        let aspect = aspect.isFinite && aspect > 0 ? min(max(aspect, 0.2), 5) : 16.0 / 9
+        let wide = Double(height) * aspect, share = min(1, Double(longest) / max(wide, Double(height)))
+        func even(_ value: Double) -> Int { max(Int((value * share / 2).rounded()) * 2, 2) }
+        return SIMD2(even(wide), even(Double(height)))
+    }
+}

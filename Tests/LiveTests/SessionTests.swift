@@ -16,6 +16,8 @@ import Testing
         func lighten() { queue.async { self.log.append("light") } }
         func presentation(then: @escaping (Data?, Data?) -> Void) { queue.async { let saved = self.stage?.saved(profile: self.quality); then(saved?.camera, saved?.render) } }
         func choose(_ quality: RenderProfile.Kind) { queue.async { self.quality = quality } }
+        var looks: [LookConfig] = []
+        func tune(_ look: LookConfig) { queue.async { self.looks.append(look) } }
         func change(_ body: @escaping (Stage) -> Void) { queue.async { self.stage.map(body) } }
     }
 
@@ -417,6 +419,74 @@ import Testing
             #expect(app.end())
             usleep(300_000)
             #expect(app.life == nil && app.saves().isEmpty)
+        }
+    }
+
+    // MARK: Another life
+
+    /// Asked first, with what is safe as the first answer; then the present life is saved by its name; and only then the new one begins, with what was set for it.
+    @Test func aNewSeedLeavesTheOldLifeBehindSafely() throws {
+        try withFolder { folder in
+            let app = try App(folder, answers: [0, 1])
+            app.waitForLife()
+            let old = app.now { $0.session.runner! }
+            app.now { app in
+                app.session.adjust { $0.nextLife.set(6, for: LifeDial.all[0]) }
+                app.session.beginAnother(seed: 77, .genesis)
+            }
+            // The first answer is to stay.
+            #expect(app.now { $0.session.runner === old && !$0.session.isChanging } && app.saves([.manual]).isEmpty)
+            #expect(app.heard.contains("Seed 77") && app.heard.contains("8, 13, 21"))
+            var left = 0
+            app.now { app in
+                app.session.beforeLeaving = { left += 1; $0() }
+                app.session.beginAnother(seed: 77, .genesis)
+            }
+            app.wait("the new life") { $0.session.runner !== old && !$0.session.isChanging }
+            let new = app.now { $0.session.runner! }
+            #expect(left == 1 && new.seed == 77 && new.life != old.life)
+            let kept = app.saves([.manual])
+            #expect(kept.count == 1 && kept[0].name.hasPrefix("Seed 2 at") && (try? kept[0].meta.get())?.life == old.life)
+            // What it was born with is in its save, and it is what its seed and these say.
+            app.autosave()
+            let entry = try #require(app.saves([.autosave]).first), file = try SaveStore.load(entry.url)
+            #expect(file.life == new.life && file.organism.config.firstThresholdIndex == 6 && file.organism.config.seed == 77)
+            #expect(app.end() && left == 2)
+        }
+    }
+
+    @Test func aNewSeedThatCannotLeaveSafelyDoesNotBegin() throws {
+        try withFolder { folder in
+            let app = try App(folder, answers: [1, 1])
+            app.waitForLife()
+            let old = app.now { $0.session.runner! }
+            app.session.keeper.store.watch = { _ in throw SaveError.notWritten("the disk is full") }
+            app.now { $0.session.beginAnother(seed: 77, .genesis) }
+            app.wait("word of it") { !$0.session.isChanging }
+            #expect(app.now { $0.session.runner === old } && app.heard.contains("nothing new has begun"))
+            app.stagehand.queue.sync { #expect(app.stagehand.log.last == "light") }
+            app.session.keeper.store.watch = nil
+            #expect(app.end())
+        }
+    }
+
+    /// Dials act at once on the stage and on the presentation, come back with the next start, and never touch the present life's own traits.
+    @Test func dialsActAndAreRemembered() throws {
+        try withFolder { folder in
+            let app = try App(folder)
+            app.waitForLife()
+            app.now { $0.session.adjust { $0.look.set(0.2, for: LookDial.all[0]); $0.speeds.set(4, for: SpeedDial.life); $0.speeds.set(2, for: SpeedDial.camera) } }
+            app.stagehand.queue.sync {
+                #expect(app.stagehand.looks.map(\.skin.relief) == [0.75, 0.2])
+                #expect(app.stagehand.stage?.speed == 4 && app.stagehand.stage?.cameraSpeed == 2 && app.stagehand.stage?.director.speed == 2)
+            }
+            #expect(app.end())
+            let next = try App(folder)
+            next.waitForLife()
+            next.stagehand.queue.sync { #expect(next.stagehand.looks.map(\.skin.relief) == [0.2] && next.stagehand.stage?.speed == 4) }
+            next.now { $0.session.adjust { $0.look = [:]; $0.speeds = [:] } }
+            next.stagehand.queue.sync { #expect(next.stagehand.looks.last == LookConfig() && next.stagehand.stage?.speed == 1 && next.stagehand.stage?.cameraSpeed == 1) }
+            #expect(next.end())
         }
     }
 }

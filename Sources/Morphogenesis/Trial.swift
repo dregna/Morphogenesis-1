@@ -151,14 +151,6 @@ final class Trial {
         check("picture \(name)", lit > 0.02 && spread > 8, String(format: "%d × %d, %.0f%% lit, spread %.0f", image.width, image.height, lit * 100, spread))
     }
 
-    static var footprint: Int {
-        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let status = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        return status == KERN_SUCCESS ? Int(info.phys_footprint) : 0
-    }
-
     private var gpuMemory: Int { loop.renderer.device.currentAllocatedSize }
 
     // MARK: Watching
@@ -203,7 +195,7 @@ final class Trial {
         }
         say(String(format: "window: %d × %d; what the camera knows is taken down in %.2f ms", window.x, window.y, saving * 1e3))
         say("size: \(steps.joined(separator: ", ")); \(max(found.sizes.count - 1, 0)) changes, of \(found.sizes.first.map { "\($0.x) × \($0.y)" } ?? "none") at first")
-        say(String(format: "memory: %.0f MB on the GPU at most, %.0f MB of the process", Double(found.mostMemory) / 1_048_576, Double(Self.footprint) / 1_048_576))
+        say(String(format: "memory: %.0f MB on the GPU at most, %.0f MB of the process", Double(found.mostMemory) / 1_048_576, Double(FrameLoop.footprint) / 1_048_576))
         if let costs = main({ session.runner })?.costs {
             say(String(format: "organism: %.2f ms a step of %d, update %.2f ms each of %d, longest with its steps %.1f ms, look %.1f ms, world %.1f ms each of %d, freeze %.1f ms each of %d",
                        costs.steps * 1e3 / Double(max(costs.stepCount, 1)), costs.stepCount, costs.updates * 1e3 / Double(max(costs.updateCount, 1)), costs.updateCount, costs.longestUpdate * 1e3,

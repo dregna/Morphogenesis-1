@@ -1,7 +1,7 @@
 import Metal
 
 /// How long the GPU spent on a pass.
-public struct PassTime: Equatable {
+public struct PassTime: Equatable, Sendable {
     public let name: String
     public internal(set) var seconds: Double
 }

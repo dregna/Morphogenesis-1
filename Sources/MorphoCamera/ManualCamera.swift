@@ -20,6 +20,8 @@ public struct ManualCamera: Sendable {
     private var wholeFrom = 0.0
     /// The side from which the whole body is shown while it grows, until the user moves on.
     private var wholeSide: SIMD3<Double>?
+    /// How fast it flies: 1 is its natural pace.
+    public var speed = 1.0
     /// Width of the picture over its height.
     public var aspect = 16.0 / 9
 
@@ -107,7 +109,7 @@ public struct ManualCamera: Sendable {
         let furthest = max(Self.furthest * world.radius, 1.05 * wholeFrom)
         reach = min(reach, furthest)
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-6 ? simd_normalize(side) : body.right
-        let speed = 0.5 * max(reach, 0.5), move = flight.x * right + flight.y * SIMD3(0, 1, 0) + flight.z * forward
+        let speed = 0.5 * max(reach, 0.5) * (speed.isFinite ? min(max(speed, 0.1), 4) : 1), move = flight.x * right + flight.y * SIMD3(0, 1, 0) + flight.z * forward
         position += speed * dt * move
         // Neither so far off that the body is lost, nor ahead of the camera by more than it can follow.
         let isOut = simd_distance(position, world.center) > furthest

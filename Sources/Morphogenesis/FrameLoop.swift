@@ -39,7 +39,7 @@ final class FrameLoop: @unchecked Sendable {
         var window = SIMD2(0, 0)
         var beat: DisplayClock.Beat?
         var inFlight = 0
-        var gpuTimes: [Double] = []
+        var gpuTimes: [Double] = [], presented: [Double] = []
         var measurements: Measurements?
         var failure: String?
     }
@@ -54,10 +54,17 @@ final class FrameLoop: @unchecked Sendable {
     private(set) var stage: Stage?
     private(set) var profile = RenderProfile.interactive
     private(set) var curtain = Curtain()
+    private(set) var fader = LookFader()
     private var resolution: ResolutionControl, pacer = FramePacer(refresh: 1.0 / 60)
     private var picture: MTLTexture?
     private var lastBeat: Double?, lastSignal = 0.0
     private var onDark: [(FrameLoop) -> Void] = []
+    /// Where what is seen is filmed at the same time.
+    private(set) var recording: LiveFilm?
+    /// The latest frame of a film that is being made of what is to come. It is shown instead of the life, which rests as long as this is there.
+    private(set) var guest: MTLTexture?
+    /// What the last frames were like, for Research.
+    private var recentlyShown = RecentFrames(), recentlyBegun = RecentFrames(), recentCosts: [(time: Double, cpu: Double, gpu: Double?)] = []
     private var captures: [(size: SIMD2<Int>?, then: (Result<CGImage, Error>) -> Void)] = []
     /// In a row, and in all.
     private(set) var failures = 0, allFailures = 0
@@ -203,7 +210,7 @@ final class FrameLoop: @unchecked Sendable {
     private func goOn() -> Bool {
         // Without a display the time is taken from the clock: seldom, as nothing is drawn, or as often as a display would.
         let isSilent = CACurrentMediaTime() - lastSignal > 0.1
-        _ = wake.wait(timeout: .now() + (isSilent && drawsUnseen ? pacer.refresh : 0.1))
+        _ = wake.wait(timeout: .now() + (isSilent && (drawsUnseen || recording != nil) ? pacer.refresh : 0.1))
         let (jobs, beat, isSeen, isOver) = lock.withLock { () -> ([(FrameLoop) -> Void], DisplayClock.Beat?, Bool, Bool) in
             defer { (shared.jobs, shared.beat) = ([], nil) }
             return (shared.jobs, shared.beat, shared.isSeen, shared.isOver)
@@ -228,7 +235,7 @@ final class FrameLoop: @unchecked Sendable {
         // A display that sleeps says nothing, whatever the window believes.
         let hasDisplay = isSeen && (beat != nil || now - lastSignal < 0.1)
         guard beat != nil || !hasDisplay else { return true }
-        if hasDisplay || drawsUnseen {
+        if hasDisplay || drawsUnseen || recording != nil {
             draw(at: beat?.time ?? now, toWindow: hasDisplay)
         } else if now - (lastBeat ?? 0) > 0.09 {
             // Nobody sees it, but it lives. The scene is kept up, so that it is there at once when somebody looks again.
@@ -243,6 +250,8 @@ final class FrameLoop: @unchecked Sendable {
     /// What the stage and the curtain do in `dt` seconds. Returns the moment to draw, if the scene is there for it.
     private func advance(by dt: Double, isDrawing: Bool = true) -> Stage.Moment? {
         guard let stage else { return nil }
+        fader.advance(by: dt)
+        renderer.look = fader.look
         let wasDark = curtain.isDark
         curtain.advance(by: dt)
         if curtain.isDark {
@@ -252,6 +261,8 @@ final class FrameLoop: @unchecked Sendable {
             // The last picture is a black one, and then there is nothing to do.
             return wasDark ? nil : moment
         }
+        // It rests, while a film of what is to come takes its place.
+        guard guest == nil else { return nil }
         stage.aspect = aspect
         let moment = stage.advance(by: dt)
         self.moment = moment
@@ -301,7 +312,7 @@ final class FrameLoop: @unchecked Sendable {
         guard inFlight < Self.mostInFlight else { return }
         lastBeat = time
         let start = CACurrentMediaTime()
-        guard let moment = advance(by: elapsed, isDrawing: failures == 0 || start >= nextTry) else { return }
+        guard let moment = advance(by: elapsed, isDrawing: failures == 0 || start >= nextTry) else { return showGuest(toWindow: toWindow) }
         do {
             try draw(moment, showAt: time + pacer.interval, toWindow: toWindow, begunAt: start, beat: time)
         } catch {
@@ -326,7 +337,11 @@ final class FrameLoop: @unchecked Sendable {
             presenter.encode(picture, to: drawable.texture, shade: light, into: commands)
             drawable.addPresentedHandler { [self] drawable in
                 guard drawable.presentedTime > 0 else { return }
-                lock.withLock { shared.measurements?.shown.add(at: drawable.presentedTime, meant: interval, refresh: refresh) }
+                lock.withLock {
+                    shared.measurements?.shown.add(at: drawable.presentedTime, meant: interval, refresh: refresh)
+                    if shared.presented.count >= 512 { shared.presented.removeFirst(256) }
+                    shared.presented.append(drawable.presentedTime)
+                }
             }
             // Even times of display make an even movement. Half a refresh before, so that it is not missed by a hair.
             commands.present(drawable, atTime: time - 0.5 * refresh)
@@ -334,6 +349,7 @@ final class FrameLoop: @unchecked Sendable {
             // The same work as for a window.
             presenter.encode(picture, to: window, shade: light, into: commands)
         }
+        recording?.draw(picture, with: presenter, shade: light, at: time, into: commands)
         let captures = captures
         self.captures = []
         if !captures.isEmpty { captured = moment }
@@ -353,6 +369,112 @@ final class FrameLoop: @unchecked Sendable {
         commands.commit()
         let cpu = CACurrentMediaTime() - start, memory = renderer.device.currentAllocatedSize
         lock.withLock { shared.measurements?.add(begunAt: beat, meant: interval, refresh: refresh, cpu: cpu, step: step, size: size, memory: memory) }
+        recentlyBegun.add(at: beat)
+        recentCosts.append((beat, cpu, renderer.stats.gpuTime))
+        if recentCosts.count > 1024 { recentCosts.removeFirst(512) }
+    }
+
+    /// The latest frame of the film that is being made, in its own proportions.
+    private func showGuest(toWindow: Bool) {
+        guard let guest, !curtain.isDark, let commands = renderer.queue.makeCommandBuffer() else { return }
+        if toWindow, let drawable = layer.nextDrawable() {
+            presenter.encode(guest, to: drawable.texture, shade: isDarkened ? 0 : curtain.light, keepsShape: true, into: commands)
+            commands.present(drawable)
+        }
+        commands.commit()
+    }
+
+    // MARK: Pictures and films
+
+    /// Draws the present moment once more, as large as `length` along its longer side and in full quality, whatever the window shows. The view stands
+    /// still for as long as that takes. `then` is called on some queue, with the seconds that the view stood.
+    func photograph(length: Int, hasSeam: Bool = false, then: @escaping (Result<CGImage, Error>, Double) -> Void) {
+        guard let moment, renderer.revision != nil else { return then(.failure(RenderError.failed("there is nothing to be seen yet")), 0) }
+        let start = CACurrentMediaTime(), aspect = aspect, size = aspect >= 1 ? SIMD2(length, max(Int((Double(length) / aspect).rounded()), 1)) : SIMD2(max(Int((Double(length) * aspect).rounded()), 1), length)
+        let former = renderer.profile
+        renderer.profile = .exhibition()
+        (renderer.profile.width, renderer.profile.height) = (size.x, size.y)
+        defer { renderer.profile = former }
+        do {
+            guard let commands = renderer.queue.makeCommandBuffer(), let buffer = renderer.device.makeBuffer(length: 4 * size.x * size.y, options: .storageModeShared) else {
+                throw RenderError.outOfMemory("a picture of \(size.x) × \(size.y)")
+            }
+            let picture = try texture(Renderer.outputFormat, size, usage: [.renderTarget, .shaderRead])
+            try renderer.encode(pose: moment.pose, light: moment.light, simTime: moment.time, into: FrameTarget(commands: commands, texture: picture), largestTile: Offscreen.largestTile)
+            // From here on it has to be committed.
+            if let blit = commands.makeBlitCommandEncoder() {
+                blit.copy(from: picture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: size.x, height: size.y, depth: 1),
+                          to: buffer, destinationOffset: 0, destinationBytesPerRow: 4 * size.x, destinationBytesPerImage: 4 * size.x * size.y)
+                blit.endEncoding()
+            }
+            commands.commit()
+            commands.waitUntilCompleted()
+            // The pause was no slowness of the picture.
+            lastBeat = nil
+            lock.withLock { shared.measurements?.shown.pause(); shared.measurements?.begun.pause() }
+            let stood = CACurrentMediaTime() - start
+            if let error = commands.error { throw error }
+            if hasSeam { Self.brighten(buffer, size) }
+            DispatchQueue.global(qos: .userInitiated).async {
+                then(Result { try PictureFile.image(pixels: Data(bytes: buffer.contents(), count: buffer.length), width: size.x, height: size.y) }, stood)
+            }
+        } catch {
+            then(.failure(error), CACurrentMediaTime() - start)
+        }
+    }
+
+    /// For trials: a tile that is a little too bright.
+    private static func brighten(_ buffer: MTLBuffer, _ size: SIMD2<Int>) {
+        let bytes = buffer.contents().assumingMemoryBound(to: UInt8.self)
+        for y in 0..<size.y { for x in 4 * min(Offscreen.largestTile, size.x / 2)..<4 * size.x { bytes[4 * size.x * y + x] = UInt8(min(Int(bytes[4 * size.x * y + x]) + 6, 255)) } }
+    }
+
+    func record(_ film: LiveFilm?) { recording = film }
+
+    /// With nil the life comes back, from where it was.
+    func show(guest picture: MTLTexture?) {
+        if guest != nil, picture == nil { lastBeat = nil }
+        guest = picture
+    }
+
+    // MARK: What there is to know
+
+    /// Everything about the picture that Research tells.
+    var report: PictureReport {
+        let now = CACurrentMediaTime(), presented = lock.withLock { () -> [Double] in
+            defer { shared.presented = [] }
+            return shared.presented
+        }
+        for time in presented { recentlyShown.add(at: time) }
+        var report = PictureReport()
+        if let stage, let moment {
+            (report.isManual, report.isPaused, report.timeMode, report.rate) = (stage.isManual, stage.isPaused || guest != nil, stage.timeMode, stage.rate)
+            (report.behaviour, report.target) = (stage.director.behaviour, stage.director.target)
+            (report.targetWords, report.reason) = (stage.director.targetDescription, stage.director.selectionReason)
+            (report.distance, report.radius) = (simd_distance(moment.pose.position, stage.world.center), stage.world.radius)
+        }
+        (report.render, report.profile, report.size, report.window) = (renderer.stats, profile.kind, pictureSize, windowSize)
+        let shown = recentlyShown.summary(at: now), begun = recentlyBegun.summary(at: now)
+        (report.frames, report.basis) = shown.frames > 0 ? (shown, .display) : (begun, begun.frames > 0 ? .begun : .none)
+        let costs = recentCosts.filter { $0.time > now - 2 }
+        if !costs.isEmpty {
+            report.cpu = costs.reduce(0) { $0 + $1.cpu } / Double(costs.count)
+            let gpu = costs.compactMap(\.gpu).filter { $0 > 0 }
+            report.gpu = gpu.isEmpty ? nil : gpu.reduce(0, +) / Double(gpu.count)
+        }
+        let device = renderer.device
+        (report.gpuName, report.gpuInUse, report.gpuRecommended) = (device.name, device.currentAllocatedSize, Int(device.recommendedMaxWorkingSetSize))
+        (report.process, report.machine) = (Self.footprint, Int(ProcessInfo.processInfo.physicalMemory))
+        return report
+    }
+
+    /// Of this process, as the system counts it, in bytes.
+    static var footprint: Int {
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return status == KERN_SUCCESS ? Int(info.phys_footprint) : 0
     }
 
     private func texture(_ format: MTLPixelFormat, _ size: SIMD2<Int>, usage: MTLTextureUsage) throws -> MTLTexture {
@@ -401,6 +523,7 @@ extension FrameLoop: Theatre {
     func darken(over seconds: Double, then: @escaping () -> Void) { perform { $0.goDark(over: seconds) { _ in then() } } }
     func lighten() { perform { $0.curtain.open(over: 1.5) } }
     func choose(_ quality: RenderProfile.Kind) { perform { $0.change(to: quality) } }
+    func tune(_ look: LookConfig) { perform { if $0.stage == nil { $0.fader = LookFader(look) } else { $0.fader.goal = look } } }
     func change(_ body: @escaping (Stage) -> Void) { perform { $0.stage.map(body) } }
 
     func presentation(then: @escaping (Data?, Data?) -> Void) {

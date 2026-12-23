@@ -1,7 +1,7 @@
 import simd
 
 /// The biological counters of SPEC §27 and the populations of SPEC §30.
-public struct OrganismStats: Codable, Equatable {
+public struct OrganismStats: Codable, Equatable, Sendable {
     public var age = 0.0
     // Populations.
     /// Everything that ever grew.

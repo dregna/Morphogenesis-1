@@ -70,9 +70,9 @@ public enum Nursery {
         return records
     }
 
-    /// A new life at the age at which it is to be shown.
-    public static func begin(seed: UInt64, _ beginning: LaunchOptions.Beginning, goesOn: @escaping () -> Bool = { true }) -> (organism: Organism, records: [ArchivedBranch]) {
-        let organism = Organism(seed: seed, config: .standard)
+    /// A new life at the age at which it is to be shown. `config` is what it is born with; the seed in it does not count.
+    public static func begin(seed: UInt64, config: SimConfig = .standard, _ beginning: LaunchOptions.Beginning, goesOn: @escaping () -> Bool = { true }) -> (organism: Organism, records: [ArchivedBranch]) {
+        let organism = Organism(seed: seed, config: config)
         guard beginning == .continuum else { return (organism, []) }
         return (organism, raise(organism, steps: Int((shownAt / organism.config.timeStep).rounded()), goesOn: goesOn))
     }

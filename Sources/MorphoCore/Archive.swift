@@ -19,6 +19,7 @@ public struct ArchivedBranch: Codable, Equatable {
     public let base: SIMD3<Double>
     public let tip: SIMD3<Double>
     public let mutations: [Mutation]
+    public var isRegeneration: Bool { childOrdinal >= Branch.regenerationOrdinal }
 
     init(_ branch: Branch, at time: Double) {
         id = branch.id

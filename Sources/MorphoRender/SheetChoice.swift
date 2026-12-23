@@ -8,6 +8,9 @@ struct SheetChoice {
                               StrandGrid(points: 32, sides: 7, knots: 16), StrandGrid(points: 64, sides: 10, knots: 24)]
     /// Hairs of a spray, and buds of a cluster, at most.
     static let hairs = 96, buds = 9
+    /// Blur beyond this, in pixels, makes sheets and strands no coarser: it hides detail, but not the corners of an
+    /// outline, nor a gap between a margin and its film.
+    static let mostBlur: Float = 6
 
     private(set) var sheets = [[SheetItem]](repeating: [], count: grids.count)
     /// Those in the picture, the farthest first: which level each is in, and its place there.
@@ -64,7 +67,7 @@ struct SheetChoice {
         guard wide > 4 else { return }
         let distance = simd_dot(sheet.bounds.center - frustum.eye, SIMD3(frame.forward.x, frame.forward.y, frame.forward.z))
         let blur = abs(frame.blur * (1 - frame.focusDistance / max(distance, 1e-3)))
-        let step = 1.25 * detail * (1 + 0.9 * blur), wanted = wide / step
+        let step = 1.25 * detail * (1 + 0.9 * min(blur, Self.mostBlur)), wanted = wide / step
         let level = Self.grids.firstIndex { Float($0.columns) >= wanted } ?? Self.grids.count - 1
         order.append((level, sheets[level].count, distance))
         sheets[level].append(SheetItem(sheet: UInt32(sheet.index)))

@@ -336,6 +336,32 @@ extension RenderTests {
         }
     }
 
+    /// However much the lens blurs a sheet, its outline keeps its shape: the pieces it is drawn in stay below 60 pixels.
+    @Test(.enabled(if: hasGPU, noGPU)) func blurredSheetsKeepTheirShape() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 700)
+        try reader.take(organism)
+        var frame = reader.frame
+        (frame.focalPixels, frame.focusDistance, frame.forward) = (1700, 1000, SIMD4(0, 0, -1, 0))
+        let sheets = reader.renderer.sheetStore.sheets, look = LookUniforms(LookConfig())
+        /// How many pieces across a sheet is drawn in from so near that it is 1700 pixels wide.
+        func pieces(_ sheet: MembraneStore.Sheet, blur: Float) throws -> Float {
+            let bounds = sheet.bounds, place = SIMD3<Double>(bounds.center) + SIMD3(0, 0, 2 * Double(bounds.reach))
+            let eye = Frustum(eye: place, right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), forward: SIMD3(0, 0, -1), low: SIMD2(-9, -9), high: SIMD2(9, 9))
+            var choice = SheetChoice()
+            frame.blur = blur
+            choice.choose(from: [sheet], limbs: [], frustum: eye, frame: frame, look: look, detail: 7, lamp: nil, hasFilaments: true)
+            return Float(SheetChoice.grids[try #require(choice.order.first).level].columns)
+        }
+        let living = sheets.filter { min($0.record.before.vitality, $0.record.now.vitality) > 0 }
+        try #require(living.count > 10)
+        for sheet in living.prefix(40) {
+            let sharp = try pieces(sheet, blur: 0), blurred = try pieces(sheet, blur: 4)
+            #expect(1700 / blurred < 60, "\(1700 / blurred) pixels")
+            // Blur still saves work.
+            #expect(blurred < sharp)
+        }
+    }
+
     /// What many small changes lead to is what a new start would show, while sheets are born, grow, tear and vanish.
     @Test(.enabled(if: hasGPU, noGPU)) func changesOfSheetsAddUp() throws {
         let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 150), builder = SceneBuilder()

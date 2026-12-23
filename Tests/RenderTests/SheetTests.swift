@@ -255,7 +255,7 @@ extension RenderTests {
         #expect(choice.sheets.contains { !$0.isEmpty } && choice.strands.contains { !$0.isEmpty })
         for index in sheets.indices { (sheets[index].record.before.vitality, sheets[index].record.now.vitality) = (0, 0) }
         choose()
-        #expect(choice.sheets.allSatisfy(\.isEmpty) && choice.strands.allSatisfy(\.isEmpty) && choice.hairs.allSatisfy(\.isEmpty) && choice.buds.isEmpty)
+        #expect(choice.sheets.allSatisfy(\.isEmpty) && choice.strands.allSatisfy(\.isEmpty) && choice.roots.allSatisfy(\.isEmpty) && choice.hairs.allSatisfy(\.isEmpty) && choice.buds.isEmpty)
     }
 
     /// What many small changes lead to is what a new start would show, while sheets are born, grow, tear and vanish.

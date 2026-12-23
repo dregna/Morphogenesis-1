@@ -75,7 +75,7 @@ final class SheetView {
     private let device: MTLDevice
 
     private struct Batch {
-        enum Kind { case sheet, strand, hair }
+        enum Kind { case sheet, strand, root, hair }
         let kind: Kind
         /// The level of detail.
         let level: Int
@@ -97,8 +97,8 @@ final class SheetView {
     var drawCalls: Int { batches.count }
 
     func choose(from sheets: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
-                detail: Float, lamp: Frustum?, hasFilaments: Bool) {
-        choice.choose(from: sheets, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
+                detail: Float, most: Int, lamp: Frustum?, hasFilaments: Bool) {
+        choice.choose(from: sheets, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, most: most, lamp: lamp, hasFilaments: hasFilaments)
     }
 
     /// Without anything to draw it needs no more memory than it has.
@@ -110,6 +110,11 @@ final class SheetView {
         var items = 0, vertexCount = 0, columnCount = 0, pointCount = 0
         for (level, chosen) in choice.strands.enumerated() where !chosen.isEmpty {
             batches.append(Batch(kind: .strand, level: level, count: chosen.count, items: items, shape: pointCount * MemoryLayout<StrandPoint>.stride, columns: 0))
+            items += chosen.count * strandStride
+            pointCount += chosen.count * (Int(SheetChoice.strandGrids[level].points) + 1)
+        }
+        for (level, chosen) in choice.roots.enumerated() where !chosen.isEmpty {
+            batches.append(Batch(kind: .root, level: level, count: chosen.count, items: items, shape: pointCount * MemoryLayout<StrandPoint>.stride, columns: 0))
             items += chosen.count * strandStride
             pointCount += chosen.count * (Int(SheetChoice.strandGrids[level].points) + 1)
         }
@@ -146,6 +151,7 @@ final class SheetView {
             switch batch.kind {
             case .sheet: copy(choice.sheets[batch.level], to: batch.items)
             case .strand: copy(choice.strands[batch.level], to: batch.items)
+            case .root: copy(choice.roots[batch.level], to: batch.items)
             case .hair: copy(choice.hairs[batch.level], to: batch.items)
             }
         }
@@ -215,11 +221,14 @@ final class SheetView {
         }
     }
 
-    func drawStrands(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, shift: SIMD3<Float> = .zero, with encoder: MTLRenderCommandEncoder) {
+    /// For a shadow only those that cast one.
+    func drawStrands(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, shift: SIMD3<Float> = .zero, isShadow: Bool = false, with encoder: MTLRenderCommandEncoder) {
         bind(uniforms, shift: shift, with: encoder)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFrontFacing(.counterClockwise)
-        for batch in batches where batch.kind != .sheet {
+        // They are closed, so what faces away is never seen.
+        encoder.setCullMode(.back)
+        for batch in batches where batch.kind == .strand || !isShadow && batch.kind != .sheet {
             var grid = SheetChoice.strandGrids[batch.level]
             encoder.setVertexBuffer(itemBuffers[slot], offset: batch.items, index: 5)
             encoder.setVertexBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)

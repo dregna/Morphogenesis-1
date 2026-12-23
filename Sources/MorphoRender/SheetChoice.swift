@@ -4,25 +4,38 @@ import simd
 /// of shadows shows.
 struct SheetChoice {
     static let grids = [SheetGrid(columns: 24, rows: 8), SheetGrid(columns: 48, rows: 14), SheetGrid(columns: 96, rows: 26), SheetGrid(columns: 192, rows: 48)]
-    static let strandGrids = [StrandGrid(points: 8, sides: 4), StrandGrid(points: 16, sides: 5), StrandGrid(points: 32, sides: 7), StrandGrid(points: 48, sides: 12)]
+    static let strandGrids = [StrandGrid(points: 8, sides: 4), StrandGrid(points: 16, sides: 5), StrandGrid(points: 32, sides: 7), StrandGrid(points: 48, sides: 10)]
     /// Hairs of a spray, and buds of a cluster, at most.
     static let hairs = 96, buds = 9
 
     private(set) var sheets = [[SheetItem]](repeating: [], count: grids.count)
     private(set) var strands = [[StrandItem]](repeating: [], count: strandGrids.count)
+    /// Those that lie on the skin of a limb and cast no shadow of their own.
+    private(set) var roots = [[StrandItem]](repeating: [], count: strandGrids.count)
     private(set) var hairs = [[StrandItem]](repeating: [], count: strandGrids.count)
     private(set) var buds: [StrandItem] = []
 
     var triangleCount: Int {
         zip(sheets, Self.grids).reduce(0) { $0 + $1.0.count * 2 * Int($1.1.columns * $1.1.rows) }
-            + (0..<Self.strandGrids.count).reduce(0) { $0 + (strands[$1].count + hairs[$1].count) * 2 * Int(Self.strandGrids[$1].points * Self.strandGrids[$1].sides) }
+            + (0..<Self.strandGrids.count).reduce(0) { $0 + (strands[$1].count + roots[$1].count + hairs[$1].count) * 2 * Int(Self.strandGrids[$1].points * Self.strandGrids[$1].sides) }
     }
 
+    /// `most` is about how many triangles there may be. Where a view is so crowded that it asks for more, all
+    /// sheets in it are drawn a little more coarsely, but never by more than half.
     mutating func choose(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
-                         detail: Float, lamp: Frustum?, hasFilaments: Bool) {
+                         detail: Float, most: Int = .max, lamp: Frustum?, hasFilaments: Bool) {
+        chooseAll(from: given, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
+        guard triangleCount > most else { return }
+        let coarser = min((Float(triangleCount) / Float(most)).squareRoot() * 1.15, 2)
+        chooseAll(from: given, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: coarser * detail, lamp: lamp, hasFilaments: hasFilaments)
+    }
+
+    private mutating func chooseAll(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
+                                    detail: Float, lamp: Frustum?, hasFilaments: Bool) {
         for index in sheets.indices { sheets[index].removeAll(keepingCapacity: true) }
         for index in strands.indices {
             strands[index].removeAll(keepingCapacity: true)
+            roots[index].removeAll(keepingCapacity: true)
             hairs[index].removeAll(keepingCapacity: true)
         }
         buds.removeAll(keepingCapacity: true)
@@ -53,24 +66,27 @@ struct SheetChoice {
         guard wide > 4 else { return }
         let distance = simd_dot(sheet.bounds.center - frustum.eye, SIMD3(frame.forward.x, frame.forward.y, frame.forward.z))
         let blur = abs(frame.blur * (1 - frame.focusDistance / max(distance, 1e-3)))
-        let step = detail * (1 + 0.3 * blur), wanted = wide / step
+        let step = 1.25 * detail * (1 + 0.6 * blur), wanted = wide / step
         let level = Self.grids.firstIndex { Float($0.columns) >= wanted } ?? Self.grids.count - 1
         sheets[level].append(SheetItem(sheet: UInt32(sheet.index), share: 1))
 
         let girth = look.ribGirth * state.size * scale
         func add(_ kind: UInt32, _ count: Int, length: Float, girth: Float, share: Float = 1) {
             guard share > 0 else { return }
-            let points = length * scale / (1.6 * step), sides = 2.2 * girth.squareRoot() + 2
+            let points = length * scale / (1.5 * step), sides = 2.2 * (8 * girth / step).squareRoot() + 2
             let level = Self.strandGrids.firstIndex { Float($0.points) >= points && Float($0.sides) >= sides } ?? Self.strandGrids.count - 1
-            for index in 0..<count { strands[level].append(StrandItem(owner: UInt32(sheet.index), kind: kind, index: UInt32(index), share: share)) }
+            for index in 0..<count {
+                let item = StrandItem(owner: UInt32(sheet.index), kind: kind, index: UInt32(index), share: share)
+                if kind == StrandItem.root { roots[level].append(item) } else { strands[level].append(item) }
+            }
         }
-        let threads = hasFilaments ? smooth(6, 30, look.threadLength * record.gauge * scale) : 0
+        let threads = hasFilaments ? smooth(12, 45, look.threadLength * record.gauge * scale) : 0
         if record.kind >= SheetRecord.side {
             let reach = (0..<13).reduce(0) { max($0, record.reaches[$1].y) }
             add(StrandItem.rib, 13, length: reach + 2 * state.size, girth: girth)
-            add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.15, 0.7, girth))
-            add(StrandItem.rim, 12, length: 0.5 * reach, girth: girth)
-            add(StrandItem.root, 39, length: 3 * state.size, girth: 0.4 * girth, share: smooth(0.4, 1.2, girth))
+            add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.4, 1.2, girth))
+            add(StrandItem.rim, 12, length: 0.3 * reach, girth: girth)
+            add(StrandItem.root, 39, length: 2 * state.size, girth: 0.4 * girth, share: smooth(0.9, 2.2, girth))
             add(StrandItem.thread, 13, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         } else {
             let step = 1.6 * record.gauge

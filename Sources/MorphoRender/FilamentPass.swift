@@ -20,7 +20,7 @@ final class FilamentPass {
 
     var counts: (sheets: Int, strands: Int, triangles: Int) {
         let choice = view.choice
-        return (choice.sheets.reduce(0) { $0 + $1.count }, (choice.strands + choice.hairs).reduce(0) { $0 + $1.count }, choice.triangleCount)
+        return (choice.sheets.reduce(0) { $0 + $1.count }, (choice.strands + choice.roots + choice.hairs).reduce(0) { $0 + $1.count }, choice.triangleCount)
     }
 
     /// `lamp` is what the finer map of shadows shows. What casts shadows from outside of the picture is drawn coarsely.
@@ -28,7 +28,8 @@ final class FilamentPass {
                 look: LookUniforms, profile: RenderProfile) {
         // Pixels between two columns of a sheet.
         let detail: Float = profile.kind == .exhibition ? 5 : profile.kind == .interactive ? 7 : 12
-        view.choose(from: profile.hasSheets ? store.sheets : [], limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
+        let most = profile.kind == .exhibition ? Int.max : profile.kind == .interactive ? 1_400_000 : 700_000
+        view.choose(from: profile.hasSheets ? store.sheets : [], limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, most: most, lamp: lamp,
                     hasFilaments: profile.hasFilaments)
     }
 
@@ -60,7 +61,7 @@ final class FilamentPass {
         bind(sheets, with: encoder)
         encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         encoder.setFragmentBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 2)
-        view.drawStrands(frame, slot: slot, pipeline: pipelines.strandShadow, pipelines: pipelines, shift: between, with: encoder)
+        view.drawStrands(frame, slot: slot, pipeline: pipelines.strandShadow, pipelines: pipelines, shift: between, isShadow: true, with: encoder)
         // A sheet is not to shade itself.
         encoder.setDepthBias(0, slopeScale: -3, clamp: 0)
         view.drawSheets(frame, slot: slot, pipeline: pipelines.sheetShadow, pipelines: pipelines, shift: between, with: encoder)

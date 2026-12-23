@@ -102,8 +102,9 @@ final class LimbView {
         encoder.setCullMode(.back)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in limbs.enumerated() { encoder.setVertexBuffer(buffer, offset: 0, index: index + 1) }
-        encoder.setVertexBuffer(collars?.columns.buffer, offset: 0, index: 7)
-        encoder.setVertexBuffer(collars?.places.buffer, offset: 0, index: 8)
+        // Without collars nothing reads these, but the shaders name them, and Metal wants something there.
+        encoder.setVertexBuffer(collars?.columns.buffer ?? pieceBuffers[slot], offset: 0, index: 7)
+        encoder.setVertexBuffer(collars?.places.buffer ?? pieceBuffers[slot], offset: 0, index: 8)
         for batch in batches.sorted(by: { ($0.grid.level, $0.index) > ($1.grid.level, $1.index) }) {
             guard let state = pipeline(batch.grid) else { continue }
             var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))

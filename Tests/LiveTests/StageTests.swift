@@ -31,6 +31,16 @@ extension SimulationRunner {
     /// Waits until the organism has done what it was asked for, as a display would not.
     private func settle(_ stage: Stage) { while !stage.isPaused, stage.runner.tick < stage.clock.goal(rate: stage.temporal.rate) { usleep(500) } }
 
+    /// Whether it comes to that. The limit is only for what would never do so.
+    private func wait(_ isDone: () -> Bool) -> Bool {
+        let end = Date() + 60
+        while !isDone() {
+            guard Date() < end else { return false }
+            usleep(500)
+        }
+        return true
+    }
+
     /// SPEC §28: the same seed and the same simulated time give the same organism, whatever is done with frames, camera and quality.
     @Test(arguments: [UInt64(1), 4])
     func howItIsWatchedDoesNotBearOnTheOrganism(seed: UInt64) async {
@@ -65,7 +75,7 @@ extension SimulationRunner {
     /// What is on display lies between two states that the scene knows, and the updates that lead there come in order and without a gap.
     @Test func theSceneIsAlwaysThereForTheMomentShown() {
         let stage = stage()
-        var reached = 0, from = -1, revision: Int?, last = 0.0, still = 0
+        var reached = 0, from = -1, revision: Int?, last = -1.0, still = 0, lead = Double.infinity
         for frame in 0..<600 {
             let moment = stage.advance(by: 1.0 / 30)
             for delta in stage.takeDue() {
@@ -75,10 +85,16 @@ extension SimulationRunner {
             #expect(moment.time <= Double(reached) * 0.1 + 1e-9 && moment.time >= Double(from) * 0.1 - 1e-6, "frame \(frame)")
             still += moment.time == last ? 1 : 0
             last = moment.time
-            usleep(3000)
+            // Twenty seconds go by here in two or three, for which an organism on a busy machine has no time. So it is given what it needs for what it
+            // was asked. How far that is ahead is what a viewer has before anything stands still.
+            guard wait({ stage.runner.isAtRest }) else {
+                Issue.record("at frame \(frame) the organism does not get where it was told to")
+                return
+            }
+            lead = min(lead, (Double(stage.runner.tick) * 0.1 - moment.time) / stage.rate)
         }
-        // It hardly ever had to wait for the organism.
-        #expect(still < 30)
+        // It never had to wait for an organism that did what it was asked to, and that was asked in time: more than one update ahead.
+        #expect(still == 0 && lead > LifeClock.updateInterval, "\(still) still, \(lead) s ahead")
     }
 
     @Test func aPauseHoldsTheLifeAndNotTheCamera() {

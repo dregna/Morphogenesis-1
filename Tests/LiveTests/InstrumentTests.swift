@@ -213,6 +213,26 @@ import Testing
         #expect(passed[0] < 0.4 * passed[1] && passed[2] > 3 * passed[1], "\(passed)")
     }
 
+    /// Whoever sets a speed before it begins, as a film does, has it from the first moment on.
+    @Test func aStageBeginsAtTheSpeedThatIsSet() {
+        let stage = Stage(SimulationRunner(organism: grown(seed: 2, ticks: 1500), life: UUID()).arrive(), time: .realTime)
+        stage.speed = 4
+        _ = stage.advance(by: 1.0 / 30)
+        let first = stage.rate
+        stage.speed = 1
+        _ = stage.advance(by: 1.0 / 30)
+        #expect(first > 3.5 * stage.temporal.rate && stage.rate > 3 * stage.temporal.rate, "\(first), \(stage.rate)")
+    }
+
+    @Test func whatAFilmWillWeighIsToldBeforehand() {
+        var plan = FilmPlan()
+        #expect(plan.promise(aspect: 16.0 / 9, codec: .hevc).contains("30 s of 1920 × 1080: about 280 MB"))
+        (plan.seconds, plan.height) = (600, 2160)
+        #expect(plan.promise(aspect: 16.0 / 9, codec: .hevc).contains("10 min of 3840 × 2160: about 22 GB"))
+        plan.framesPerSecond = 60
+        #expect(plan.bytes(aspect: 16.0 / 9, codec: .hevc) == 30_000_000_000)
+    }
+
     @Test func filmsHaveSizesThatCanBeCoded() {
         var plan = FilmPlan()
         #expect(plan.size(aspect: 16.0 / 9) == SIMD2(1920, 1080) && plan.frames == 900)

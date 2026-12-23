@@ -48,9 +48,14 @@ public final class Stage {
         }
     }
 
-    /// How much faster than at its natural pace the life goes on. Takes effect gradually.
-    public var speed = 1.0 { didSet { if !speed.isFinite || speed <= 0 { speed = oldValue } } }
-    private var easedSpeed = 1.0
+    /// How much faster than at its natural pace the life goes on. Takes effect gradually, but what is set before the first frame holds from there on.
+    public var speed = 1.0 {
+        didSet {
+            if !speed.isFinite || speed <= 0 { speed = oldValue }
+            if !hasBegun { easedSpeed = speed }
+        }
+    }
+    private var easedSpeed = 1.0, hasBegun = false
     private static let speedEase = 0.6
     /// Likewise the camera, whoever leads it.
     public var cameraSpeed = 1.0 {
@@ -87,6 +92,7 @@ public final class Stage {
 
     /// Goes on by `dt` real seconds.
     public func advance(by dt: Double) -> Moment {
+        hasBegun = true
         if let world = runner.takeWorld(), world.tick >= self.world.tick { self.world = world }
         for update in runner.takeUpdates() where !awaitsWholeScene || update.delta.base == nil {
             if update.delta.base == nil {

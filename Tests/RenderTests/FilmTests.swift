@@ -124,6 +124,42 @@ import Testing
         }
     }
 
+    /// So many frames of nothing but grain, on which a coder spends all that it is given.
+    private func grain(_ film: FilmFile, _ frames: Int, rate: Int) throws -> URL {
+        var random = SystemRandomNumberGenerator()
+        for index in 0..<frames {
+            var data = Data(capacity: 4 * film.size.x * film.size.y)
+            for _ in 0..<film.size.x * film.size.y / 2 { withUnsafeBytes(of: random.next() & 0x3f3f3f3f_3f3f3f3f) { data.append(contentsOf: $0) } }
+            try film.add(PictureFile.image(pixels: data, width: film.size.x, height: film.size.y), at: Double(index) / Double(rate))
+        }
+        return try #require(film.finish(at: Double(frames) / Double(rate)))
+    }
+
+    /// Twice as many frames in a second need twice the bits, and the size that is told beforehand is what comes of it.
+    @Test func everyFrameHasItsBitsHoweverManyThereAre() throws {
+        try withFolder { folder in
+            var perFrame: [Double] = []
+            for rate in [30, 60] {
+                let film = try FilmFile(in: folder, named: "\(rate)", size: SIMD2(640, 360), framesPerSecond: rate), url = try grain(film, 4 * rate, rate: rate)
+                let bytes = try Double(#require(url.resourceValues(forKeys: [.fileSizeKey]).fileSize)), told = Double(FilmFile.bytes(film.codec, film.size, framesPerSecond: rate, seconds: 4))
+                perFrame.append(bytes / Double(4 * rate))
+                #expect(abs(bytes / told - 1) < 0.25, "\(bytes) at \(rate), told were \(told)")
+            }
+            #expect(perFrame[1] > 0.8 * perFrame[0], "\(perFrame)")
+        }
+    }
+
+    @Test func picturesLeaveTheLivesTheirRoom() throws {
+        try withFolder { folder in
+            let image = picture(1, SIMD2(64, 36))
+            #expect(throws: FilmFile.Problem.noRoom) { _ = try PictureFile.keep(image, in: folder, named: "A", freeSpace: { _ in FilmFile.usualReserve }) }
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            #expect(left.isEmpty)
+            let kept = try PictureFile.keep(image, in: folder, named: "A", freeSpace: { _ in FilmFile.usualReserve + 1 })
+            #expect(kept.lastPathComponent == "A.png")
+        }
+    }
+
     @Test func aNameThatIsTakenStays() throws {
         try withFolder { folder in
             for name in ["Seed 1.mov", "Seed 1 (2).mov"] {
@@ -184,6 +220,42 @@ import Testing
             #expect(try Set(FileManager.default.contentsOfDirectory(atPath: after.path)) == ["Seed 9.mov", "other.mov"])
             film = nil
             #expect(FilmFile.sweep(folder).isEmpty && FilmFile.sweep(folder.appendingPathComponent("nowhere")).isEmpty)
+        }
+    }
+
+    /// Only what certainly has no film in it is taken away. If the system fails to look, the film is still there the next time.
+    @Test func aFilmThatCannotBeLookedAtNowIsKept() throws {
+        try withFolder { folder in
+            let film = try FilmFile(in: folder, named: "Seed 9", size: SIMD2(320, 180))
+            for index in 0..<30 { try film.add(picture(index, SIMD2(320, 180)), at: Double(index) / 30) }
+            let hidden = ".unfinished.12345678.Seed 9.mov", bad = ".unfinished.12345678.Seed 7.mov"
+            try FileManager.default.moveItem(at: #require(film.finish()), to: folder.appendingPathComponent(hidden))
+            // It says that it is one, but its insides are gone.
+            var data = try Data(contentsOf: folder.appendingPathComponent(hidden))
+            let start = try #require(data.range(of: Data("moov".utf8))).upperBound
+            data.replaceSubrange(start..<data.count, with: Data(repeating: 0xff, count: data.count - start))
+            try data.write(to: folder.appendingPathComponent(bad))
+            func names() throws -> Set<String> { try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) }
+            #expect(FilmFile.sweep(folder, look: { _ in .unknown("busy") }).isEmpty)
+            let kept = try names()
+            #expect(kept == [hidden, bad])
+            #expect(FilmFile.sweep(folder).map(\.lastPathComponent) == ["Seed 9.mov"])
+            let left = try names()
+            #expect(left == ["Seed 9.mov", bad])
+        }
+    }
+
+    /// It is whole, and that is what is said.
+    @Test func aFilmThatCannotBeGivenItsNameIsNotCalledBroken() throws {
+        try withFolder { folder in
+            let film = try FilmFile(in: folder, named: "A", size: SIMD2(320, 180))
+            for index in 0..<30 { try film.add(picture(index, SIMD2(320, 180)), at: Double(index) / 30) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+            #expect(film.finish() == nil)
+            #expect(film.trouble?.contains("whole") == true && film.trouble?.contains("name") == true, "\(film.trouble ?? "nothing")")
+            let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            #expect(left.count == 1)
         }
     }
 

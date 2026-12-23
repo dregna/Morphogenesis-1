@@ -164,7 +164,7 @@ final class Studio {
                 last = outcome.url.map { "\($0.lastPathComponent): \(outcome.frames) frames, \(ResearchText.duration(outcome.seconds)), \(outcome.codec.name)" } ?? "No film."
                 NSLog("Morphogenesis: %@ took %.1f s", last, outcome.took)
                 done()
-                if let problem = outcome.problem { onTrouble("The film has ended early", "\(problem)." + (outcome.url.map { " What there was until then is in \($0.lastPathComponent)." } ?? "") + " The life goes on.") }
+                if let problem = outcome.problem { onTrouble(outcome.url == nil ? "There is no film" : "The film has ended early", "\(problem)." + (outcome.url.map { " What there was until then is in \($0.lastPathComponent)." } ?? "") + " The life goes on.") }
             }
         }
         if !waiting.isEmpty { maker.stop() }
@@ -188,8 +188,9 @@ final class Studio {
                     DispatchQueue.main.async { [self] in
                         latestFilm = url
                         let state = film.state
-                        last = url.map { "\($0.lastPathComponent): \(ResearchText.duration(state.seconds)), \(state.frames) frames, \(film.codec.name)" + (state.missed > 0 ? ", \(state.missed) left out" : "") } ?? "No film: nothing of it can be played"
+                        last = url.map { "\($0.lastPathComponent): \(ResearchText.duration(state.seconds)), \(state.frames) frames, \(film.codec.name)" + (state.missed > 0 ? ", \(state.missed) left out" : "") } ?? "No film: \(film.trouble ?? "nothing of it can be played")"
                         done()
+                        if let trouble = film.trouble { onTrouble("There is no film", "\(trouble). The life goes on.") }
                     }
                 }
             }

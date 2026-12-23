@@ -36,11 +36,13 @@ import Testing
     /// The application, from its start on.
     private final class App {
         let queue = DispatchQueue(label: "test.session"), stagehand = Stagehand(), user = User(), session: Session
+        private(set) var log: [String] = []
 
         init(_ folder: URL, _ arguments: [String] = [], answers: [Int] = [], chosen: [URL?] = []) throws {
             (user.answers, user.chosen) = (answers, chosen)
             let keeper = LifeKeeper(store: SaveStore(directory: folder), settings: .beside(folder))
             session = Session(options: try LaunchOptions(arguments: ["--seed", "2", "--begin", "genesis"] + arguments), keeper: keeper, theatre: stagehand, dialogue: user, queue: queue)
+            session.log = { [unowned self] in log.append($0) }
             queue.sync { session.start() }
         }
 
@@ -423,6 +425,27 @@ import Testing
     }
 
     // MARK: Another life
+
+    /// Dials that were turned long ago shape a life that begins by itself, too. It is said where somebody is asked, and written down where nobody is.
+    @Test func whatALifeWillBeBornWithIsSaid() throws {
+        try withFolder { folder in
+            let usual = try App(folder)
+            usual.waitForLife()
+            #expect(usual.now { $0.log.isEmpty } && usual.end())
+        }
+        try withFolder { folder in
+            SettingsKeeper.beside(folder).change { $0.nextLife.set(6, for: LifeDial.all[0]) }
+            let app = try App(folder)
+            app.waitForLife()
+            #expect(app.heard.isEmpty && app.now { $0.log.count == 1 && $0.log[0].contains("8, 13, 21") }, "\(app.now { $0.log })")
+            #expect(app.end())
+            for entry in app.saves() { try FileManager.default.removeItem(at: entry.url) }
+            let next = try App(folder, answers: [2])
+            next.waitForLife()
+            #expect(next.heard.contains("cannot be found") && next.heard.contains("8, 13, 21"), "\(next.heard)")
+            #expect(next.end())
+        }
+    }
 
     /// Asked first, with what is safe as the first answer; then the present life is saved by its name; and only then the new one begins, with what was set for it.
     @Test func aNewSeedLeavesTheOldLifeBehindSafely() throws {

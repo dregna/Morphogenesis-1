@@ -18,8 +18,10 @@ public enum PictureFile {
     }
 
     /// As PNG under this name in this folder, or if there is one already with a number. It is hidden until it is whole. Returns where it is.
-    public static func keep(_ image: CGImage, in folder: URL, named name: String) throws -> URL {
+    /// As films do, it leaves the lives their room on the disk.
+    public static func keep(_ image: CGImage, in folder: URL, named name: String, freeSpace: (URL) -> Int64 = FilmFile.freeSpace) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard freeSpace(folder) > FilmFile.usualReserve else { throw FilmFile.Problem.noRoom }
         let hidden = folder.appendingPathComponent(".\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: hidden) }
         try write(image, to: hidden)

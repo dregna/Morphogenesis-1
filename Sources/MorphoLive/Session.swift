@@ -52,6 +52,8 @@ public final class Session {
     /// on the queue of the session.
     public var beforeLeaving: (@escaping () -> Void) -> Void = { $0() }
 
+    /// Where that goes of which nobody needs to be told.
+    var log: (String) -> Void = { NSLog("Morphogenesis: %@", $0) }
     private var schedule: SaveSchedule?
     private var timer: DispatchSourceTimer?, hasToldOfFailure = false
     /// While it saves by itself.
@@ -159,7 +161,8 @@ public final class Session {
 
     /// There was a life, and it is not to be had. Nothing new begins unless the user says so.
     private func ask(_ reason: Opening.Reason) {
-        dialogue.speak("The life that was here cannot be found", words(for: reason) + "\n\nNothing has been changed.", ["Choose a Save…", "Quit", "Begin a New Life"]) { [self] answer in
+        let dials = legacy.map { "\n\nA new life would be born with what is set for the next one: \($0)." } ?? ""
+        dialogue.speak("The life that was here cannot be found", words(for: reason) + "\n\nNothing has been changed." + dials, ["Choose a Save…", "Quit", "Begin a New Life"]) { [self] answer in
             switch answer {
             case 0: dialogue.chooseSave("Go On") { [self] url in
                 if let url { go(to: url, orElse: { self.ask(reason) }) } else { ask(reason) }
@@ -183,7 +186,14 @@ public final class Session {
         }
     }
 
+    /// What is set for the next life, if anything of it is not as usual.
+    private var legacy: String? {
+        let next = keeper.settings.value.nextLife, dials = LifeDial.all.filter { next[$0.id] != nil }
+        return dials.isEmpty ? nil : dials.map { "\($0.title) \($0.text(next.value(of: $0)))" }.joined(separator: ", ")
+    }
+
     private func beginNew() {
+        if let legacy { log("a life begins with what is set for the next one: \(legacy)") }
         beginNew(seed: options.seed ?? Nursery.anySeed(), options.beginning ?? keeper.settings.value.beginning)
     }
 
@@ -291,8 +301,7 @@ public final class Session {
     public func beginAnother(seed: UInt64? = nil, _ beginning: LaunchOptions.Beginning) {
         guard !isChanging, let runner else { return }
         let seed = seed ?? Nursery.anySeed(), age = ResearchText.duration(Double(runner.tick) * runner.timeStep)
-        let traits = LifeDial.all.filter { keeper.settings.value.nextLife[$0.id] != nil }.map { "\($0.title) \($0.text(keeper.settings.value.nextLife.value(of: $0)))" }
-        let words = "Seed \(seed), \(beginning == .genesis ? "from the seed on" : "already grown"), \(traits.isEmpty ? "born with the usual" : "born with " + traits.joined(separator: ", "))."
+        let words = "Seed \(seed), \(beginning == .genesis ? "from the seed on" : "already grown"), born with \(legacy ?? "the usual")."
             + "\n\nThe present life (seed \(runner.seed), \(age)) is saved first, under its own name, and you can go back to it with Load. If it cannot be saved it stays, and nothing new begins."
         // What is safe comes first.
         dialogue.speak("Begin a new life?", words, ["Stay Here", "Begin"]) { [self] answer in

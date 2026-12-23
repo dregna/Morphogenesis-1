@@ -47,6 +47,8 @@ public final class FilmFile {
     private func miss() { counting.withLock { left += 1 } }
     /// Seconds of film so far.
     public private(set) var length = 0.0
+    /// Why there is no film after `finish`, though there may be one in what it has left under its hidden name. `sweep` tries that again.
+    public private(set) var trouble: String?
 
     private let folder: URL, name: String, hidden: URL
     private let writer: AVAssetWriter, input: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -58,7 +60,8 @@ public final class FilmFile {
     public static let usualReserve: Int64 = 2 << 30
 
     /// `isLive` for one that is recorded as it happens, and does not wait. `device` is needed for frames that a GPU draws into.
-    public init(in folder: URL, named name: String, size: SIMD2<Int>, isLive: Bool = false, device: MTLDevice? = nil, reserve: Int64 = usualReserve,
+    /// `framesPerSecond` is how many there will be, about, so that each gets the bits it needs.
+    public init(in folder: URL, named name: String, size: SIMD2<Int>, framesPerSecond: Int = 30, isLive: Bool = false, device: MTLDevice? = nil, reserve: Int64 = usualReserve,
                 freeSpace: @escaping (URL) -> Int64 = FilmFile.freeSpace, canWrite: (Codec, SIMD2<Int>) -> Bool = FilmFile.canWrite, only: Codec? = nil) throws {
         guard let codec = Codec.allCases.first(where: { (only == nil || $0 == only) && canWrite($0, size) }) else { throw Problem.noCodec(size) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -67,7 +70,7 @@ public final class FilmFile {
         hidden = folder.appendingPathComponent(Self.sign + UUID().uuidString.prefix(8) + "." + name + ".mov")
         writer = try AVAssetWriter(outputURL: hidden, fileType: .mov)
         writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.settings(codec, size, isLive: isLive))
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.settings(codec, size, framesPerSecond: framesPerSecond, isLive: isLive))
         input.expectsMediaDataInRealTime = isLive
         input.mediaTimeScale = Self.scale
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -85,9 +88,19 @@ public final class FilmFile {
 
     deinit { if writer.status == .writing { writer.cancelWriting(); try? FileManager.default.removeItem(at: hidden) } }
 
-    private static func settings(_ codec: Codec, _ size: SIMD2<Int>, isLive: Bool) -> [String: Any] {
+    /// Bits for a second of film. More than the most is not asked for, so that at 4K and 60 frames a second a frame gets two thirds of what is usual.
+    private static func bitRate(_ codec: Codec, _ size: SIMD2<Int>, framesPerSecond: Int, isLive: Bool) -> Double {
+        min(Double(size.x * size.y * framesPerSecond) * codec.bits(isLive: isLive), 400e6)
+    }
+
+    /// About how large a film that is not recorded live will be. Coders keep to what they are given.
+    public static func bytes(_ codec: Codec, _ size: SIMD2<Int>, framesPerSecond: Int, seconds: Double) -> Int64 {
+        Int64(bitRate(codec, size, framesPerSecond: framesPerSecond, isLive: false) * seconds / 8)
+    }
+
+    private static func settings(_ codec: Codec, _ size: SIMD2<Int>, framesPerSecond: Int, isLive: Bool) -> [String: Any] {
         [AVVideoCodecKey: codec.type, AVVideoWidthKey: size.x, AVVideoHeightKey: size.y,
-         AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: min(Double(size.x * size.y) * 30 * codec.bits(isLive: isLive), 400e6)],
+         AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitRate(codec, size, framesPerSecond: framesPerSecond, isLive: isLive)],
          AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
     }
@@ -181,16 +194,29 @@ public final class FilmFile {
             writer.finishWriting { done.signal() }
             done.wait()
         }
-        return Self.settle(hidden, in: folder, as: name)
-    }
-
-    /// Gives a hidden film its name if it can be played, one that nothing else has, and takes it away otherwise.
-    private static func settle(_ hidden: URL, in folder: URL, as name: String) -> URL? {
-        guard length(of: hidden) != nil else {
-            try? FileManager.default.removeItem(at: hidden)
+        switch Self.settle(hidden, in: folder, as: name, look: Self.look) {
+        case .named(let url): return url
+        case .gone: return nil
+        case .left(let why):
+            trouble = why
             return nil
         }
-        return place(hidden, in: folder, as: name, ending: "mov")
+    }
+
+    private enum End { case named(URL), gone, left(String) }
+
+    /// Gives a hidden film its name if it can be played, one that nothing else has. It is taken away only if there is certainly no film in it.
+    private static func settle(_ hidden: URL, in folder: URL, as name: String, look: (URL) -> Contents) -> End {
+        let later = "It is kept out of sight in \(folder.path), and is tried again when the application is started the next time"
+        switch look(hidden) {
+        case .film:
+            if let url = place(hidden, in: folder, as: name, ending: "mov") { return .named(url) }
+            return .left("the film is whole, but could not be given its name (\(String(cString: strerror(errno)))). \(later)")
+        case .nothing:
+            try? FileManager.default.removeItem(at: hidden)
+            return .gone
+        case .unknown(let why): return .left("the film cannot be opened now (\(why)). \(later)")
+        }
     }
 
     /// Moves a finished file to a name that nothing has yet: the wanted one, or with a number. Nil if it cannot be moved.
@@ -208,27 +234,56 @@ public final class FilmFile {
 
     /// Seconds of a film that can be played. Nil for anything else.
     public static func length(of url: URL) -> Double? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let done = DispatchSemaphore(value: 0), found = Locked<Double?>(nil)
+        if case .film(let seconds) = look(into: url) { return seconds }
+        return nil
+    }
+
+    /// What is in a file: a film of so many seconds, certainly none, or something that could not be opened, for whatever reason.
+    enum Contents { case film(Double), nothing, unknown(String) }
+
+    static func look(into url: URL) -> Contents {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .nothing }
+        let done = DispatchSemaphore(value: 0), found = Locked(Contents.unknown("nobody knows why"))
         Task.detached {
-            let asset = AVURLAsset(url: url)
-            if let (isPlayable, duration) = try? await asset.load(.isPlayable, .duration), isPlayable, let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty, duration.seconds > 0 {
-                found.value = duration.seconds
-            }
+            do {
+                let asset = AVURLAsset(url: url), (isPlayable, duration) = try await asset.load(.isPlayable, .duration), tracks = try await asset.loadTracks(withMediaType: .video)
+                if tracks.isEmpty || !(duration.seconds > 0) { found.value = .nothing } else { found.value = isPlayable ? .film(duration.seconds) : .unknown("the system does not play it") }
+            } catch { found.value = .unknown(error.localizedDescription) }
             done.signal()
         }
         done.wait()
+        if case .unknown = found.value, hasNoIndex(url) { return .nothing }
         return found.value
     }
 
+    /// Whether a file was read to its end without meeting the index of a film, without which nothing in it can be found, by anybody.
+    private static func hasNoIndex(_ url: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url), let end = try? file.seekToEnd() else { return false }
+        defer { try? file.close() }
+        // A film is a row of boxes, each with its length and its kind before it.
+        var place: UInt64 = 0
+        while place + 8 <= end {
+            guard (try? file.seek(toOffset: place)) != nil, let head = try? file.read(upToCount: 16), head.count >= 8 else { return false }
+            func number(_ bytes: Range<Int>) -> UInt64 { head[bytes].reduce(0) { $0 << 8 | UInt64($1) } }
+            if head[4..<8] == Data("moov".utf8) { return false }
+            let short = number(0..<4), size = short == 1 && head.count == 16 ? number(8..<16) : short
+            guard size >= 8, size <= end - place else { return true }
+            place += size
+        }
+        return true
+    }
+
     /// Looks after films that were never finished, because the application was killed or the power went: as far as they go they are given their names,
-    /// and what cannot be played goes. Only when nobody is writing one there. Returns those that were saved.
+    /// and what has no film in it goes. What cannot be opened stays for the next time. Only when nobody is writing one there. Returns those that were saved.
     @discardableResult
-    public static func sweep(_ folder: URL) -> [URL] {
+    public static func sweep(_ folder: URL) -> [URL] { sweep(folder, look: look) }
+
+    static func sweep(_ folder: URL, look: (URL) -> Contents) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { $0.hasPrefix(sign) && $0.hasSuffix(".mov") }.sorted().compactMap { found in
             let name = String(found.dropFirst(sign.count + 9).dropLast(4))
-            return settle(folder.appendingPathComponent(found), in: folder, as: name.isEmpty ? "Film" : name)
+            guard case .named(let url) = settle(folder.appendingPathComponent(found), in: folder, as: name.isEmpty ? "Film" : name, look: look) else { return nil }
+            return url
         }
     }
 }

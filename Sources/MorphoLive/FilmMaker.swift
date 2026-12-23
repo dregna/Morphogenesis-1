@@ -32,7 +32,7 @@ public final class FilmMaker: @unchecked Sendable {
 
     /// What has become of it.
     public struct Outcome: Sendable {
-        /// Nil if there is nothing that could be played.
+        /// Nil if there is nothing that could be played, or if it has no name yet.
         public let url: URL?
         public let frames: Int, seconds: Double
         /// Real seconds that it took.
@@ -53,7 +53,7 @@ public final class FilmMaker: @unchecked Sendable {
     /// `life` is a copy that nobody else uses. Takes a second or so.
     public init(of life: SaveFile, plan: FilmPlan, aspect: Double, look: LookConfig, speeds: DialPositions, folder: URL, name: String, device: MTLDevice, makeFilm: ((SIMD2<Int>) throws -> FilmFile)? = nil) throws {
         let size = plan.size(aspect: aspect)
-        film = try makeFilm?(size) ?? FilmFile(in: folder, named: name, size: size, device: device)
+        film = try makeFilm?(size) ?? FilmFile(in: folder, named: name, size: size, framesPerSecond: plan.framesPerSecond, device: device)
         renderer = try Renderer(device: device)
         presenter = try renderer.presenter()
         (renderer.profile, renderer.look) = (.exhibition(width: size.x, height: size.y), look)
@@ -95,7 +95,7 @@ public final class FilmMaker: @unchecked Sendable {
         }
         stage.runner.stop()
         let seconds = Double(progress.done) * dt, url = film.finish(at: seconds)
-        if url == nil, problem == nil, progress.done > 0 { problem = "it cannot be played" }
+        if url == nil, progress.done > 0 { problem = [problem, film.trouble ?? (problem == nil ? "there is nothing in it that can be played" : nil)].compactMap { $0 }.joined(separator: ". Besides, ") }
         return Outcome(url: url, frames: film.count, seconds: seconds, took: Date().timeIntervalSince(begun), codec: film.codec, size: film.size, problem: problem)
     }
 
@@ -182,6 +182,9 @@ public final class LiveFilm: @unchecked Sendable {
         }
         if isFirst { queue.async { [onProblem] in onProblem("\(error)") } }
     }
+
+    /// Why there is no film, though it may still come. Only once it is finished.
+    public var trouble: String? { film.trouble }
 
     /// Ends it. `then` is given where it is, or nil if nothing of it can be played, on some queue.
     public func finish(then: @escaping (URL?) -> Void) {

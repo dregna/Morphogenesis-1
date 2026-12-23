@@ -26,6 +26,7 @@ struct JourneyCommand {
                             [--sheet FILE.jpg] [--stills FOLDER] [--every SECONDS] [--columns N] [--film FILE.mov] [--codec hevc|h264]
         Without --sheet, --stills and --film nothing is drawn, and only statistics are printed. --camera is the
         seed of the camera, that of the organism if it is not given. --skip lets time pass before anything is drawn.
+        A film never takes the place of another: if there is one of that name, the new one is given a number.
         """
 
     init(arguments: [String]) throws {
@@ -68,7 +69,9 @@ struct JourneyCommand {
                 guard numbers.count == 2, numbers.allSatisfy({ 16...5120 ~= $0 && $0 % 2 == 0 }) else { throw fail() }
                 (profile.width, profile.height) = (numbers[0], numbers[1])
             case "--sheet": sheet = URL(fileURLWithPath: value)
-            case "--film": film = URL(fileURLWithPath: value)
+            case "--film":
+                film = URL(fileURLWithPath: value)
+                guard film?.pathExtension.lowercased() == "mov" else { throw UsageError(description: "\(value): films are written as .mov only") }
             case "--stills": stills = URL(fileURLWithPath: value, isDirectory: true)
             case "--every": every = try number(0.01...1e5)
             case "--columns": columns = Int(try number(1...20))
@@ -103,9 +106,8 @@ struct JourneyCommand {
             renderer = try Renderer(device: device)
             renderer?.profile = profile
             if let stills { try FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true) }
-            if let film { 
-                try? FileManager.default.removeItem(at: film)
-                writer = try FilmFile(in: film.deletingLastPathComponent(), named: film.deletingPathExtension().lastPathComponent, size: SIMD2(profile.width, profile.height), only: codec)
+            if let film {
+                writer = try FilmFile(in: film.deletingLastPathComponent(), named: film.deletingPathExtension().lastPathComponent, size: SIMD2(profile.width, profile.height), framesPerSecond: framesPerSecond, only: codec)
             }
         }
         var images: [CGImage] = [], statistics = JourneyStatistics(), nextPicture = skipped, picture = 0
@@ -137,7 +139,10 @@ struct JourneyCommand {
                 picture += 1
             }
         }
-        if let writer, writer.finish(at: Double(frames) * dt) == nil { throw RenderError.failed("the film cannot be played") }
+        if let writer {
+            guard let url = writer.finish(at: Double(frames) * dt) else { throw RenderError.failed(writer.trouble ?? "the film cannot be played") }
+            print("film: \(url.path)")
+        }
         if let sheet { try PictureFile.write(contactSheet(images, columns: columns, width: 480), to: sheet) }
         let (costs, counts) = (journey.costs, journey.counts)
         print(statistics.text)

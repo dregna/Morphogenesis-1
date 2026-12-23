@@ -1,3 +1,5 @@
+import MorphoRender
+
 /// What a film that is made frame by frame is to be like.
 public struct FilmPlan: Codable, Equatable, Sendable {
     public var seconds = 30, framesPerSecond = 30
@@ -18,6 +20,15 @@ public struct FilmPlan: Codable, Equatable, Sendable {
     }
 
     public var frames: Int { seconds * framesPerSecond }
+
+    func bytes(aspect: Double, codec: FilmFile.Codec) -> Int64 { FilmFile.bytes(codec, size(aspect: aspect), framesPerSecond: framesPerSecond, seconds: Double(seconds)) }
+
+    /// What can be told before it is begun. How long it takes depends on what there will be to see, and is told once it is under way.
+    public func promise(aspect: Double, codec: FilmFile.Codec) -> String {
+        let size = size(aspect: aspect), megabytes = Double(bytes(aspect: aspect, codec: codec)) / 1e6
+        let weight = megabytes >= 9950 ? String(format: "%.0f GB", megabytes / 1000) : megabytes >= 995 ? String(format: "%.1f GB", megabytes / 1000) : String(format: "%.0f MB", megabytes)
+        return "\(seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min") of \(size.x) × \(size.y): about \(weight). How long it takes is told once it has begun."
+    }
 
     /// For a window of these proportions. Films need even numbers, and no codec takes more than `longest` in a row.
     public func size(aspect: Double, longest: Int = 3840) -> SIMD2<Int> { Self.size(height: height, aspect: aspect, longest: longest) }

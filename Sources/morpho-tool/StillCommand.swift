@@ -1,11 +1,9 @@
 import Foundation
-import ImageIO
 import Metal
 import MorphoCamera
 import MorphoCore
 import MorphoRender
 import simd
-import UniformTypeIdentifiers
 
 /// `still`: pictures of one organism, and what they cost.
 struct StillCommand {
@@ -126,7 +124,7 @@ struct StillCommand {
                 try film(of: organism, from: view, light: light, with: renderer, builder: builder, to: out)
                 continue
             }
-            try Self.write(image, to: out)
+            try write(image, to: out)
             var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
             for index in 0..<repeats {
                 // In one piece, as in a window, since the times are those of one frame.
@@ -163,15 +161,7 @@ struct StillCommand {
             pose.forward = rotation.act(start.forward)
             let image = try Offscreen.render(renderer, pose: pose, light: light, simTime: organism.time)
             let name = out.deletingPathExtension().lastPathComponent + String(format: "-%03d.png", index)
-            try Self.write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
+            try write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
         }
-    }
-
-    private static func write(_ image: CGImage, to url: URL) throws {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw RenderError.failed("cannot write to \(url.path)")
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw RenderError.failed("cannot write to \(url.path)") }
     }
 }

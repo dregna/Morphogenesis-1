@@ -11,14 +11,18 @@ do {
         try GrowCommand(arguments: Array(arguments.dropFirst())).run()
     case "still":
         try StillCommand(arguments: Array(arguments.dropFirst())).run()
+    case "journey":
+        try JourneyCommand(arguments: Array(arguments.dropFirst())).run()
     default:
         print("""
             usage: morpho-tool grow [--seed N] [--duration SECONDS] [--rows N] [--config FILE] [--save FILE]
                    \(StillCommand.usage.split(separator: "\n").joined(separator: "\n       "))
+                   \(JourneyCommand.usage.split(separator: "\n").joined(separator: "\n       "))
 
             grow   Develops an organism without display and prints how it fares by simulated age.
             still  Draws pictures of one organism and prints what they cost the GPU.
                    POSE is \(StillPose.names).
+            journey  Lets the autonomous camera watch a living organism: contact sheets, films, and statistics.
             """)
         exit(arguments.isEmpty ? 0 : 1)
     }

@@ -685,8 +685,8 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     if (cover < 0.002f) discard_fragment();
 
     KeyLight key = { 1, 1e6f };
-    // Film is smooth and pale, and shows every trace of how a shadow was sampled, unless it is out of focus.
-    if (hasShadows) key = keyLight(in.place, dot(normal, frame.light.xyz) < 0 ? -normal : normal, pixel + frame.corner, frame, shadows, fineShadow, wideShadow, detail > 0.5f ? max(shadowTaps, min(2 * shadowTaps, 16)) : max(shadowTaps / 2, 4), 5.0f);
+    // Film is smooth and pale, and shows every trace of how a shadow was sampled, slightly out of focus as well.
+    if (hasShadows) key = keyLight(in.place, dot(normal, frame.light.xyz) < 0 ? -normal : normal, pixel + frame.corner, frame, shadows, fineShadow, wideShadow, max(shadowTaps, min(2 * shadowTaps, 16)), 5.0f);
     float toward = dot(normal, frame.light.xyz), front = saturate(toward), through = saturate(-toward);
     float3 forward = view * -1;
     float ahead = pow(saturate(dot(forward, frame.light.xyz) * 0.5f + 0.5f), 3.0f);

@@ -184,6 +184,19 @@ extension Trial {
         main { _ = view.window?.makeFirstResponder(record) }
         click(cinematic)
         checkSpace("and after a button was clicked", main { session.timeMode == .cinematic })
+        main {
+            command(.realTime)
+            // All of it, for a field that is hidden loses the keyboard.
+            bench.panel?.open(nil)
+            _ = bench.panel.map { view.window?.makeFirstResponder($0.seedField) }
+        }
+        settle()
+        for digit in ["4", "2"] { press(digit) }
+        let hasTyped = main { bench.panel?.seedField.currentEditor()?.string == "42" }
+        click(cinematic)
+        checkSpace("and after a seed was typed and then a button clicked", hasTyped && main { session.timeMode == .cinematic }) { main { bench.panel?.wantedSeed == 42 } }
+        main { bench.panel?.typeSeed(""); bench.panel?.open("Life") }
+        settle()
         main { command(.realTime); _ = view.window?.makeFirstResponder(cinematic) }
         strike(" ", code: 49)
         check("but it presses the button that Tab has gone to", main { session.timeMode == .cinematic && !session.isPaused && view.window?.firstResponder === cinematic })
@@ -210,6 +223,20 @@ extension Trial {
         sleep(0.5)
         check("keys of the user do not disturb the trial", main { !session.isManual })
         main { if session.isManual { command(.autonomous) } }
+        let probe = main { () -> Listener in
+            let probe = Listener()
+            view.addSubview(probe)
+            _ = view.window?.makeFirstResponder(probe)
+            if let shift = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0,
+                                            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56) { NSApp.postEvent(shift, atStart: false) }
+            return probe
+        }
+        sleep(0.5)
+        check("nor do Shift and the like", main { probe.heard == 0 })
+        main {
+            _ = view.window?.makeFirstResponder(view)
+            probe.removeFromSuperview()
+        }
     }
 
     private func testNumbers() {
@@ -458,6 +485,21 @@ extension Trial {
         check("and the life goes on", wait(5) { runner.tick > tick } && loop.ask { $0.guest == nil })
     }
 
+    /// The folder for films takes nothing more when a recording is to be finished, and somebody waits for that in order to leave.
+    func testTroubleBeforeLeaving() {
+        let films = main { studio.films }, files = FileManager.default
+        _ = takeWords()
+        let hasBegun = beginRecording()
+        try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: films.path)
+        var told: [String]?
+        main { studio.end { [self] in told = takeWords() } }
+        let hasLeft = wait(15) { main { told != nil && studio.isIdle } }
+        try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: films.path)
+        check("that there is no film is told before the life is left", hasBegun && hasLeft && told?.count == 1 && told![0].hasPrefix("There is no film"), "\(told ?? ["it does not end"])")
+        for name in (try? files.contentsOfDirectory(atPath: films.path)) ?? [] where name.hasPrefix(".") { try? files.removeItem(at: films.appendingPathComponent(name)) }
+        _ = takeWords()
+    }
+
     /// Films for a second and a half. What comes then has to end it.
     func beginRecording() -> Bool {
         main { command(.record) }
@@ -515,4 +557,11 @@ extension Trial {
         main { session.adjust { $0.nextLife = [:] } }
         pressAtPicture("h")
     }
+}
+
+/// Takes the keyboard, and counts what comes of Shift, Control and the like.
+private final class Listener: NSView {
+    private(set) var heard = 0
+    override var acceptsFirstResponder: Bool { true }
+    override func flagsChanged(with event: NSEvent) { heard += 1 }
 }

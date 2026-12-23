@@ -79,8 +79,9 @@ final class QuietButton: NSButton, Piece {
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
         super.mouseDown(with: event)
-        // Who uses the mouse means the picture with the next key. A click leaves the keyboard where it was, and if that was a button, SPACE would press it.
-        if let window, window.firstResponder is QuietButton { window.makeFirstResponder(window.initialFirstResponder) }
+        // Who uses the mouse means the picture with the next key. A click leaves the keyboard where it was: if that was a button, SPACE would press it, and in
+        // a field, where the editor has it, keys would go on being typed. What is there already stays.
+        if let window, window.firstResponder is QuietButton || window.firstResponder is NSText { window.makeFirstResponder(window.initialFirstResponder) }
     }
 
     override func keyDown(with event: NSEvent) {

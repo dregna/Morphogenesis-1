@@ -51,7 +51,7 @@ final class Trial {
     /// Command-Q and the menu bar still work: with these the trial can be broken off.
     private func shutOut() {
         var isClosing = false
-        guardian = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
+        guardian = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp,
                                                                .otherMouseDown, .otherMouseDragged, .otherMouseUp, .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify]) { [weak self] event in
             switch event.type {
             case .keyDown, .keyUp: return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "q" ? event : nil
@@ -267,6 +267,7 @@ final class Trial {
         testInstruments(wasBornHere: wasBornHere)
         testPicture()
         testFilms()
+        testTroubleBeforeLeaving()
         testSaving(wasBornHere: wasBornHere)
         testNewLife()
         testFullScreen()

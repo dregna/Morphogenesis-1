@@ -10,9 +10,11 @@ final class Studio {
 
     private let session: Session, loop: FrameLoop
     /// Something has gone wrong, which the user has to know.
-    private let onTrouble: (String, String) -> Void
+    private let onTrouble: (_ title: String, _ text: String, _ then: @escaping () -> Void) -> Void
     let pictures: URL, films: URL
     private var work = Work.nothing { didSet { onChange() } }
+    /// Why the recording that is being finished had to end.
+    private var breach: String?
     private var progress = FilmMaker.Progress(), waiting: [() -> Void] = [], photographs = 0
     private(set) var last = ""
     var onChange: () -> Void = {}
@@ -21,7 +23,7 @@ final class Studio {
     var hasSeam = false, losesFrames = false
 
     /// `own` is a folder for everything, if lives are not kept in the usual one.
-    init(session: Session, loop: FrameLoop, own: URL?, onTrouble: @escaping (String, String) -> Void) {
+    init(session: Session, loop: FrameLoop, own: URL?, onTrouble: @escaping (_ title: String, _ text: String, _ then: @escaping () -> Void) -> Void) {
         (self.session, self.loop, self.onTrouble) = (session, loop, onTrouble)
         let files = FileManager.default
         pictures = own?.appendingPathComponent("Pictures", isDirectory: true) ?? files.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Morphogenesis", isDirectory: true)
@@ -73,7 +75,7 @@ final class Studio {
                         NSLog("Morphogenesis: %@, %@, after %.2f s, for %.2f of which the view stood", url.lastPathComponent, size, Date().timeIntervalSince(start), stood)
                     case .failure(let error):
                         last = "No picture: \(error)"
-                        onTrouble("The picture could not be taken", "\(error).")
+                        onTrouble("The picture could not be taken", "\(error).") {}
                     }
                     onChange()
                 }
@@ -114,13 +116,13 @@ final class Studio {
 
     private func give(up error: Error) {
         last = "No film: \(error)"
-        done()
-        onTrouble("The film could not be begun", "\(error).")
+        done(("The film could not be begun", "\(error)."))
     }
 
     private func brokeOff(_ problem: String) {
         guard isRecording else { return }
-        end { [self] in onTrouble("The recording has ended", "\(problem)." + (latestFilm.map { " What there was until then is in \($0.lastPathComponent)." } ?? "") + " The life goes on.") }
+        breach = problem
+        end()
     }
 
     // MARK: Films of what is to come
@@ -163,8 +165,7 @@ final class Studio {
                 (self.outcome, latestFilm) = (outcome, outcome.url)
                 last = outcome.url.map { "\($0.lastPathComponent): \(outcome.frames) frames, \(ResearchText.duration(outcome.seconds)), \(outcome.codec.name)" } ?? "No film."
                 NSLog("Morphogenesis: %@ took %.1f s", last, outcome.took)
-                done()
-                if let problem = outcome.problem { onTrouble(outcome.url == nil ? "There is no film" : "The film has ended early", "\(problem)." + (outcome.url.map { " What there was until then is in \($0.lastPathComponent)." } ?? "") + " The life goes on.") }
+                done(outcome.problem.map { (outcome.url == nil ? "There is no film" : "The film has ended early", "\($0)." + Self.rest(outcome.url)) })
             }
         }
         if !waiting.isEmpty { maker.stop() }
@@ -189,16 +190,22 @@ final class Studio {
                         latestFilm = url
                         let state = film.state
                         last = url.map { "\($0.lastPathComponent): \(ResearchText.duration(state.seconds)), \(state.frames) frames, \(film.codec.name)" + (state.missed > 0 ? ", \(state.missed) left out" : "") } ?? "No film: \(film.trouble ?? "nothing of it can be played")"
-                        done()
-                        if let trouble = film.trouble { onTrouble("There is no film", "\(trouble). The life goes on.") }
+                        let breach = breach
+                        self.breach = nil
+                        done(film.trouble.map { ("There is no film", "\($0). The life goes on.") } ?? breach.map { ("The recording has ended", "\($0)." + Self.rest(url)) })
                     }
                 }
             }
         }
     }
 
-    private func done() {
+    private static func rest(_ film: URL?) -> String { (film.map { " What there was until then is in \($0.lastPathComponent)." } ?? "") + " The life goes on." }
+
+    /// If something went wrong, whoever waits to leave the life or to quit has to wait until that is told: nobody would be there to hear it afterwards.
+    private func done(_ trouble: (title: String, text: String)? = nil) {
+        if let trouble, !waiting.isEmpty { return onTrouble(trouble.title, trouble.text) { [self] in done() } }
         work = .nothing
+        if let trouble { return onTrouble(trouble.title, trouble.text) {} }
         let waiting = waiting
         self.waiting = []
         for then in waiting { then() }

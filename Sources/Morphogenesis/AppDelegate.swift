@@ -33,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             view.loop = loop
             view.onCommand = { [weak self] in self?.perform($0) }
             self.session = session
-            let studio = Studio(session: session, loop: loop, own: options.folder == nil && !options.isTrial ? nil : folder) { [weak self] title, text in self?.speak(title, text, ["OK"]) { _ in } }
+            let studio = Studio(session: session, loop: loop, own: options.folder == nil && !options.isTrial ? nil : folder) { [weak self] title, text, then in
+                if let self { speak(title, text, ["OK"]) { _ in then() } } else { then() }
+            }
             self.studio = studio
             bench.equip(session: session, loop: loop, studio: studio) { [weak self] in self?.perform($0) }
             view.isCovered = { [weak self] in self?.bench.isCovered($0) ?? false }

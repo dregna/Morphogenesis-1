@@ -178,6 +178,8 @@ final class ControlPanel: NSView {
 
     func typeSeed(_ words: String) { seed.stringValue = words }
 
+    var seedField: SeedField { seed }
+
     func button(_ command: Command) -> QuietButton? { buttons.first { $0.command == command }?.button }
 
     func dialView(_ id: String) -> DialView? { dials.first { $0.view.dial.id == id }?.view }

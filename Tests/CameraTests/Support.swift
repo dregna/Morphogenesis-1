@@ -59,3 +59,13 @@ func straightLimb(to tip: Double) -> WorldView {
                                 tipDirection: SIMD3(1, 0, 0), points: 0..<2)
     return WorldView(WorldSample(tick: Int(tip * 100), time: tip, revision: 1, limbs: [limb], points: [SIMD4(-20, 0, 0, 0.3), SIMD4(Float(tip), 0, 0, 0.3)], sheets: [], events: []))
 }
+
+/// Some limbs, each from one point to another, with a radius of 0.3.
+func limbs(_ ends: [(SIMD3<Double>, SIMD3<Double>)]) -> WorldView {
+    let limbs = ends.enumerated().map { index, end in
+        WorldSample.Limb(id: index, parent: nil, lineage: index, generation: 0, scale: 1, radius: 0.3, length: simd_distance(end.0, end.1), velocity: 0, glow: 1, vigor: 1,
+                         porosity: 0, bornAt: 0, attachS: 0, isLiving: true, isDormant: false, isRegeneration: false, isEngulfed: false, childCount: 0,
+                         tipDirection: simd_normalize(end.1 - end.0), points: 2 * index..<2 * index + 2)
+    }
+    return WorldView(WorldSample(tick: 1, time: 1, revision: 1, limbs: limbs, points: ends.flatMap { [SIMD4(SIMD3<Float>($0.0), 0.3), SIMD4(SIMD3<Float>($0.1), 0.3)] }, sheets: [], events: []))
+}

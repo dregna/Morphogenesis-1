@@ -129,12 +129,15 @@ public struct CameraBody: Codable, Equatable, Sendable {
             // It may be going faster than it could stop with that: when the user lets go in full flight, or the focus has
             // come near at once. Then it brakes as hard as it must.
             let toward = max(-simd_dot(velocity, near.away), 0), needed = toward * toward / max(1.1 * gap, 0.1 * hard)
-            if needed > strongest { (strongest, haste) = (min(needed, 4 * scale), max(haste, 6)) }
-            let inward = -simd_dot(wanted, near.away), room = gap - 0.2 * toward
-            let most = max(min(0.35 * gap, (0.5 * strongest * max(room, 0)).squareRoot()), -0.7 * fastest)
-            if inward > most { wanted += near.away * (inward - most) }
+            if needed > strongest, toward > 0.6 * Limits.speed * scale { (strongest, haste) = (min(needed, 4 * scale), max(haste, 6)) }
+            // In a cramped place only real tissue bars the way, or it could never leave.
+            var (away, open) = (near.away, gap)
+            if gap < 0, let bare = world.tree.nearest(to: position, within: 2 * hard, padded: false) { (away, open) = (bare.away, bare.distance - 0.5 * hard) }
+            let inward = -simd_dot(wanted, away)
+            let most = max(min(0.35 * open, (0.5 * strongest * max(open - 0.2 * toward, 0)).squareRoot()), -0.7 * fastest)
+            if inward > most { wanted += away * (inward - most) }
             // Where it is narrow it goes slowly in every direction, since the next wall is near as well.
-            wanted = clamped(wanted, to: min(fastest, 0.05 * scale + 3 * max(near.distance, 0)))
+            wanted = clamped(wanted, to: min(fastest, 0.12 * scale + 3 * max(near.distance, 0)))
         }
 
         let asked = clamped((wanted - velocity) * haste / 0.55, to: strongest)

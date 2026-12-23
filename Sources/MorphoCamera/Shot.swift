@@ -27,6 +27,8 @@ struct Shot: Codable, Equatable {
     var looks: [SIMD4<Double>] = []
     /// To be kept free around the way and around the stay.
     var berth: Double, stayBerth: Double
+    /// How much of that there was where the way began.
+    var room = 1e6
     var isRare = false
 
     // How far it has come.
@@ -55,7 +57,7 @@ struct Shot: Codable, Equatable {
 
     var isSound: Bool {
         travel.isSound && stay.isSound && looks.count <= 32 && looks.allSatisfy { simd_length($0) < 1e3 } && [gazeFrom, gaze, gazeEnd, anchor].allSatisfy { simd_length($0) < 1e9 }
-            && [pace, stayTime, fovY, bank, place.x, place.y, lightFloor, bodyRadius, berth, stayBerth, along, elapsed, wideness, wanted].allSatisfy(\.isFinite)
+            && [pace, stayTime, fovY, bank, place.x, place.y, lightFloor, bodyRadius, berth, stayBerth, room, along, elapsed, wideness, wanted].allSatisfy(\.isFinite)
             && (0.05...2.5).contains(fovY) && bodyRadius > 0
     }
 }
@@ -93,6 +95,8 @@ struct Plan: Codable, Equatable {
     var options: [Option] = []
     var route = Route([.zero])
     var berth = 0.0, ends = SIMD2(0.0, 0.0)
+    /// Length of the short way out of a cramped place, with which the route begins; 0 if there is none.
+    var outlet = 0.0
     /// The best stay so far.
     var stay: [SIMD3<Double>] = [], stayGaze = SIMD3<Double>.zero, stayValue = -1.0
     var shot: Shot?
@@ -120,6 +124,6 @@ struct Plan: Codable, Equatable {
 
     var isSound: Bool {
         route.isSound && shot?.isSound ?? true && options.allSatisfy { candidates.indices.contains($0.candidate) } && fovY > 0.05 && fovY < 2.5
-            && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && isComposed && trial?.points.count ?? 11 == 11 && index >= 0
+            && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && isComposed && trial?.points.count ?? 11 == 11 && index >= 0 && outlet >= 0
     }
 }

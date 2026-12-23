@@ -98,7 +98,11 @@ public final class Director {
     }
 
     /// Goes back to exploring after `frameWholeBody(holding: true)`.
-    public func release() { state.holdsWhole = false }
+    public func release() {
+        state.holdsWhole = false
+        // Nor to the next view of the whole, if it was thinking of one.
+        if state.plan?.isOrdered == true, !state.isOrdered { state.plan = nil }
+    }
 
     // MARK: Saving
 
@@ -233,6 +237,7 @@ public final class Director {
     private func begin(_ next: Shot, in world: WorldView, _ body: CameraBody) {
         var shot = next
         shot.travel.start(at: body.position)
+        shot.room = max(world.tree.nearest(to: body.position, within: 100)?.distance ?? 100, 0)
         shot.gazeFrom = body.position + body.focusDistance * body.forward
         if !shot.looks.isEmpty { shot.looks[0] = SIMD4(body.forward, log(body.focusDistance)) }
         // Its subject may have moved since it was planned: it is found again on the way, from where it was then.
@@ -293,7 +298,10 @@ public final class Director {
         if shot.isStaying {
             wanted = way.length / shot.stayTime
         } else {
-            let sight = min(max(subjectDistance, 0.4 * body.focusDistance), 0.7 * world.radius + 0.8 * simd_distance(body.position, world.center), 4.5 * max(near, 0.1))
+            // Slowly past what is near. But out of a cramped place it goes at the pace of what it looks at.
+            let isLeaving = shot.room < 0.1 && shot.along < 1.5
+            let passing = max(near, 0.1, isLeaving ? 0.5 * body.focusDistance : 0)
+            let sight = min(max(subjectDistance, 0.4 * body.focusDistance), 0.7 * world.radius + 0.8 * simd_distance(body.position, world.center), 4.5 * passing)
             wanted = min(shot.pace * sight, shot.stay.length / shot.stayTime + 0.2 * (way.length - shot.along))
         }
         // It does not hurry off to where it is not looking yet, and it waits for the body.
@@ -341,7 +349,8 @@ public final class Director {
         if state.hidden > 0.6 { sharp = max(hit, 0.12 * focus) }
         // And if what stands before it fills much of the picture, wherever, then that.
         watchFront(from: body, before: focus, in: world, for: dt)
-        let isDull = state.hidden > 0.7 || state.filled > 0.975 || state.filled < 0.03
+        // Also if tissue closes in on it.
+        let isDull = near < 0.5 * CameraBody.hardBerth(focus: body.focusDistance) || state.hidden > 0.7 || state.filled > 0.975 || state.filled < 0.03
         state.dull = shot.isStaying && isDull ? state.dull + dt : max(state.dull - 2 * dt, 0)
         let nearness = smooth((state.front - 0.22) / 0.2)
         if nearness > 0 { sharp = exp(log(sharp) + (min(state.frontDepth, log(sharp)) - log(sharp)) * nearness) }
@@ -353,7 +362,7 @@ public final class Director {
         state.shot = shot
         return CameraBody.Aim(position: goal, velocity: state.goalSpeed * place.tangent * growth + tied * state.anchorRate, forward: forward,
                               bank: shot.bank * (shot.isStaying ? 1 : smooth(progress)), fovY: shot.fovY, focus: sharp,
-                              berth: shot.isStaying ? shot.stayBerth : shot.berth, lightFloor: shot.lightFloor)
+                              berth: shot.isStaying ? shot.stayBerth : min(shot.berth, 0.9 * shot.room + 0.5 * shot.along), lightFloor: shot.lightFloor)
     }
 
     /// Casts two rays through the picture, each time others, and keeps the mean of what they met.

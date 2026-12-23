@@ -173,14 +173,17 @@ struct Planner {
     }
 
     private func findWay(_ plan: inout Plan, _ random: inout RandomStream) {
-        let start = body.position, end = plan.options[0].view.eye, least = world.roadmap.least
+        let end = plan.options[0].view.eye, least = world.roadmap.least
+        // Tissue may have closed in on it so far that no way could begin here. Then it first gets out of that.
+        let isCramped = clearance(at: body.position) < 0.25 * least, start = isCramped ? outlet() ?? body.position : body.position
+        plan.outlet = start == body.position ? 0 : simd_distance(start, body.position)
         plan.ends = SIMD2(max(clearance(at: start), 0.02), clearance(at: end))
         plan.berth = 1.6 * least
         let need = (0.8 * plan.ends.x, 0.8 * plan.ends.y), way = end - start, length = simd_length(way)
         var points: [SIMD3<Double>]?
         switch plan.behaviour {
         case .circumnavigate: points = arc(from: start, to: end, &random)
-        case .traverse: points = passage(to: end, need: need, &random)
+        case .traverse: points = passage(from: start, to: end, need: need, &random)
         default: break
         }
         if points == nil, world.tree.clearance(from: start, to: end, enough: min(need.0, need.1, least), within: world.radius) >= min(need.0, need.1, least) {
@@ -190,8 +193,33 @@ struct Planner {
             points = (0...12).map { start + Double($0) / 12 * way + sin(.pi * Double($0) / 12) * bow * out }
         }
         guard let points = points ?? world.roadmap.route(from: start, to: end, tree: world.tree, clearances: need) else { return nextOption(&plan) }
-        plan.route = Route(points).resampled(Self.points)
+        plan.route = Route(plan.outlet > 0 ? [body.position] + points : points).resampled(Self.points)
         (plan.stage, plan.index) = (.relax, 0)
+    }
+
+    /// The nearest place with room enough that is reached straight and without touching tissue. What only might grow, and
+    /// the margins that it keeps otherwise, do not count on this short way.
+    private func outlet() -> SIMD3<Double>? {
+        let from = body.position, wanted = 0.6 * world.roadmap.least
+        for step in 1...10 {
+            let reach = 0.5 * wanted * pow(1.45, Double(step))
+            var best: (room: Double, place: SIMD3<Double>)?
+            for index in 0..<26 {
+                let way = evenDirection(index, of: 26, turned: Double(step)), place = from + reach * way, room = clearance(at: place)
+                guard room >= wanted, room > best?.room ?? 0, isBare(from: from, to: place) else { continue }
+                best = (room, place)
+            }
+            if let best { return best.place }
+        }
+        return nil
+    }
+
+    private func isBare(from: SIMD3<Double>, to: SIMD3<Double>) -> Bool {
+        let length = simd_distance(from, to), count = max(Int(length / 0.04), 4)
+        let start = world.tree.nearest(to: from, within: 1, padded: false)?.distance ?? 1, enough = min(0.7 * start, 0.05)
+        return length == 0 || (0...count).allSatisfy { step in
+            world.tree.nearest(to: from + Double(step) / Double(count) * (to - from), within: 1, padded: false)?.distance ?? 1 >= enough
+        }
     }
 
     /// Around the body, by 90 to 240 degrees.
@@ -210,18 +238,18 @@ struct Planner {
     }
 
     /// Through the inside of the body.
-    private func passage(to end: SIMD3<Double>, need: (Double, Double), _ random: inout RandomStream) -> [SIMD3<Double>]? {
+    private func passage(from start: SIMD3<Double>, to end: SIMD3<Double>, need: (Double, Double), _ random: inout RandomStream) -> [SIMD3<Double>]? {
         let places = world.roadmap.places
         let inner = places.indices.filter { index in
-            places[index].enclosure > 0.4 && simd_distance(places[index].position, body.position) > 0.15 * world.radius
+            places[index].enclosure > 0.4 && simd_distance(places[index].position, start) > 0.15 * world.radius
                 && simd_distance(places[index].position, end) > 0.15 * world.radius
         }.map { index -> (Double, Int) in
-            let place = places[index], detour = simd_distance(place.position, body.position) + simd_distance(place.position, end)
+            let place = places[index], detour = simd_distance(place.position, start) + simd_distance(place.position, end)
             return ((place.enclosure + 4 * place.clearance / world.radius) * random.range(0.7, 1.3) / (1 + detour / (2 * world.radius)), index)
         }.sorted { $0 > $1 }
         for (_, index) in inner.prefix(3) {
             let via = places[index].position, room = places[index].clearance
-            if let one = world.roadmap.route(from: body.position, to: via, tree: world.tree, clearances: (need.0, room), inward: 1.5),
+            if let one = world.roadmap.route(from: start, to: via, tree: world.tree, clearances: (need.0, room), inward: 1.5),
                let two = world.roadmap.route(from: via, to: end, tree: world.tree, clearances: (room, need.1), inward: 1.5) {
                 return one + two.dropFirst()
             }
@@ -234,7 +262,13 @@ struct Planner {
         plan.index += Self.relaxationsAtOnce
         guard plan.index >= Self.relaxations else { return }
         let enough = min(0.35 * world.roadmap.least, 0.5 * plan.ends.x, 0.5 * plan.ends.y)
-        guard plan.route.clearance(in: world.tree, enough: enough) >= enough else { return nextOption(&plan) }
+        var (out, free) = ([body.position], plan.route.points[...])
+        if plan.outlet > 0 {
+            // Up to where it is out, only what is there counts.
+            while let next = free.first, simd_distance(next, body.position) < plan.outlet || clearance(at: next) < enough, free.count > 2 { out.append(free.removeFirst()) }
+            guard out.count < Self.points / 2, zip(out, out.dropFirst()).allSatisfy({ isBare(from: $0, to: $1) }) else { return nextOption(&plan) }
+        }
+        guard Route(Array(free)).clearance(in: world.tree, enough: enough) >= enough else { return nextOption(&plan) }
         (plan.stage, plan.index, plan.stayValue) = (.stay, 0, -1)
         plan.route = plan.route.resampled(Self.points)
     }

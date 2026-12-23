@@ -267,6 +267,24 @@ import simd
         #expect(simd_dot(way, copy.body!.forward) > 0.97)
     }
 
+    /// Tissue has closed in on both sides, nearer than any way may lead. It still gets out, and soon.
+    @Test func itLeavesACrampedPlace() {
+        let slot = 0.4, world = limbs([(SIMD3(-15, 0, -slot), SIMD3(15, 0, -slot)), (SIMD3(-15, 0, slot), SIMD3(15, 0, slot)), (SIMD3(0, -12, 6), SIMD3(3, 12, 8))])
+        let director = Director(seed: 3)
+        _ = director.update(world: world, dt: 0)
+        director.take(over: CameraBody(position: .zero, forward: SIMD3(0.8, 0.6, 0), focusDistance: 0.3))
+        #expect(world.tree.nearest(to: .zero, within: 1)!.distance < 0)
+        var left = -1, frames: [(pose: CameraPose, dt: Double)] = []
+        for index in 0..<2700 {
+            let pose = director.update(world: world, dt: 1.0 / 30)
+            frames.append((pose, 1.0 / 30))
+            #expect(world.distance(to: pose.position, within: 1) ?? 1 > 0)
+            if left < 0, simd_length(SIMD2(pose.position.y, pose.position.z)) > 2 { left = index / 30 }
+        }
+        #expect(left >= 0 && left < 45, "after \(left) seconds")
+        expectWithinLimits(Motion(frames))
+    }
+
     private enum Wrapped: Encodable {
         case version(Int), state(Director.State)
         func encode(to encoder: Encoder) throws {

@@ -28,8 +28,7 @@ final class FilamentPass {
                 look: LookUniforms, profile: RenderProfile) {
         // Pixels between two columns of a sheet.
         let detail: Float = profile.kind == .exhibition ? 5 : profile.kind == .interactive ? 7 : 12
-        let most = profile.kind == .exhibition ? Int.max : profile.kind == .interactive ? 1_400_000 : 700_000
-        view.choose(from: profile.hasSheets ? store.sheets : [], limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, most: most, lamp: lamp,
+        view.choose(from: profile.hasSheets ? store.sheets : [], limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
                     hasFilaments: profile.hasFilaments)
     }
 
@@ -89,6 +88,6 @@ final class FilamentPass {
 
     /// After `drawSurface`, with the same encoder.
     func drawFilm(_ frame: FrameUniforms, slot: Int, pipelines surface: SheetPipelines.Surface, with encoder: MTLRenderCommandEncoder) {
-        view.drawSheets(frame, slot: slot, pipeline: surface.film, pipelines: pipelines, with: encoder)
+        view.drawFilm(frame, slot: slot, pipeline: surface.film, pipelines: pipelines, with: encoder)
     }
 }

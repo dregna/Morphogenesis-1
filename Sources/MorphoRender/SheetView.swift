@@ -7,6 +7,8 @@ struct SheetPipelines {
     let sheetShadow, strandShadow: MTLRenderPipelineState
     /// Two triangles for every cell of a grid. Sheets are open on all sides, strands close to a ring.
     let sheetIndices: [MTLBuffer], strandIndices: [MTLBuffer]
+    /// For shadows every other row will do.
+    let strandShadowIndices: [MTLBuffer]
 
     /// Those that give material, which depend on the profile.
     struct Surface {
@@ -35,6 +37,7 @@ struct SheetPipelines {
         strandShadow = try shadow("strandVertex", nil)
         sheetIndices = try SheetChoice.grids.map { try Self.indices(device, columns: Int($0.columns), rows: Int($0.rows), closes: false) }
         strandIndices = try SheetChoice.strandGrids.map { try Self.indices(device, columns: Int($0.sides), rows: Int($0.points), closes: true) }
+        strandShadowIndices = try SheetChoice.strandGrids.map { try Self.indices(device, columns: Int($0.sides), rows: Int($0.points), every: 2, closes: true) }
     }
 
     static func surface(_ device: MTLDevice, _ library: MTLLibrary, _ constants: MTLFunctionConstantValues) throws -> Surface {
@@ -46,16 +49,16 @@ struct SheetPipelines {
                        film: try make("sheetVertex", "sheetFilmFragment", blends: .filters))
     }
 
-    var bytes: Int { (sheetIndices + strandIndices).reduce(0) { $0 + $1.length } }
+    var bytes: Int { (sheetIndices + strandIndices + strandShadowIndices).reduce(0) { $0 + $1.length } }
 
-    private static func indices(_ device: MTLDevice, columns: Int, rows: Int, closes: Bool) throws -> MTLBuffer {
+    private static func indices(_ device: MTLDevice, columns: Int, rows: Int, every stride: Int = 1, closes: Bool) throws -> MTLBuffer {
         let wide = closes ? columns : columns + 1
         var indices: [UInt16] = []
-        indices.reserveCapacity(6 * rows * columns)
-        for row in 0..<rows {
+        indices.reserveCapacity(6 * rows / stride * columns)
+        for row in Swift.stride(from: 0, to: rows, by: stride) {
             for column in 0..<columns {
-                let a = row * wide + column, b = row * wide + (column + 1) % wide
-                indices += [a, b, a + wide, b, b + wide, a + wide].map { UInt16($0) }
+                let a = row * wide + column, b = row * wide + (column + 1) % wide, on = stride * wide
+                indices += [a, b, a + on, b, b + on, a + on].map { UInt16($0) }
             }
         }
         guard let buffer = device.makeBuffer(bytes: indices, length: 2 * indices.count, options: .storageModeManaged) else { throw RenderError.outOfMemory("grids of sheets") }
@@ -97,8 +100,8 @@ final class SheetView {
     var drawCalls: Int { batches.count }
 
     func choose(from sheets: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
-                detail: Float, most: Int, lamp: Frustum?, hasFilaments: Bool) {
-        choice.choose(from: sheets, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, most: most, lamp: lamp, hasFilaments: hasFilaments)
+                detail: Float, lamp: Frustum?, hasFilaments: Bool) {
+        choice.choose(from: sheets, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
     }
 
     /// Without anything to draw it needs no more memory than it has.
@@ -207,7 +210,7 @@ final class SheetView {
         encoder.setCullMode(.none)
     }
 
-    /// The film, or the firm tissue in it. Always in the same order.
+    /// The firm tissue of sheets.
     func drawSheets(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, shift: SIMD3<Float> = .zero, with encoder: MTLRenderCommandEncoder) {
         bind(uniforms, shift: shift, with: encoder)
         encoder.setRenderPipelineState(pipeline)
@@ -218,6 +221,24 @@ final class SheetView {
             encoder.setVertexBuffer(vertices.buffer, offset: batch.shape, index: 9)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * Int(grid.columns * grid.rows), indexType: .uint16,
                                           indexBuffer: pipelines.sheetIndices[batch.level], indexBufferOffset: 0, instanceCount: batch.count)
+        }
+    }
+
+    /// The film, one sheet after another from the farthest.
+    func drawFilm(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, with encoder: MTLRenderCommandEncoder) {
+        bind(uniforms, shift: .zero, with: encoder)
+        encoder.setRenderPipelineState(pipeline)
+        var bound: Int?
+        for (level, place, _) in choice.order {
+            var grid = SheetChoice.grids[level]
+            if bound != level, let batch = batches.first(where: { $0.kind == .sheet && $0.level == level }) {
+                encoder.setVertexBuffer(itemBuffers[slot], offset: batch.items, index: 5)
+                encoder.setVertexBytes(&grid, length: MemoryLayout<SheetGrid>.stride, index: 6)
+                encoder.setVertexBuffer(vertices.buffer, offset: batch.shape, index: 9)
+                bound = level
+            }
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * Int(grid.columns * grid.rows), indexType: .uint16, indexBuffer: pipelines.sheetIndices[level],
+                                          indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: place)
         }
     }
 
@@ -233,8 +254,8 @@ final class SheetView {
             encoder.setVertexBuffer(itemBuffers[slot], offset: batch.items, index: 5)
             encoder.setVertexBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
             encoder.setVertexBuffer(points.buffer, offset: batch.shape, index: 9)
-            encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * Int(grid.points * grid.sides), indexType: .uint16,
-                                          indexBuffer: pipelines.strandIndices[batch.level], indexBufferOffset: 0, instanceCount: batch.count)
+            let indices = (isShadow ? pipelines.strandShadowIndices : pipelines.strandIndices)[batch.level]
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 2, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0, instanceCount: batch.count)
         }
     }
 

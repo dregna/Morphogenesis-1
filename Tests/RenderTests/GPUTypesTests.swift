@@ -77,7 +77,7 @@ struct GPUTypesTests {
             Layout(SheetVertex.self, [
                 ("place", \.place), ("normal", \.normal), ("rest", \.rest), ("across", \.across), ("out", \.out), ("edge", \.edge), ("spread", \.spread), ("skin", \.skin), ("heat", \.heat), ("along", \.along),
             ]),
-            Layout(SheetItem.self, [("sheet", \.sheet), ("share", \.share)]),
+            Layout(SheetItem.self, [("sheet", \.sheet)]),
             Layout(SheetGrid.self, [("columns", \.columns), ("rows", \.rows)]),
             Layout(StrandItem.self, [("owner", \.owner), ("kind", \.kind), ("index", \.index), ("share", \.share)]),
             Layout(StrandGrid.self, [("points", \.points), ("sides", \.sides), ("knots", \.knots)]),

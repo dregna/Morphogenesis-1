@@ -44,8 +44,9 @@ template <typename T> T curved(T a, T b, T c, T d, float t) {
 float ribAcross(Sheet sheet, float post, float d, float end) {
     float gauge = sheet.record.gauge, far = max(d, 0.0f) / gauge, sweep = sheet.record.kind == sheetEnd ? 0.0f : 1.9f;
     float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 12));
-    float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.3f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
-    float free = smoothstep(0.0f, 3.0f, (end - d) / gauge);
+    float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.2f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
+    // It comes to its place on the margin gradually.
+    float free = smoothstep(0.0f, min(5.5f * gauge, 0.8f * end), end - d);
     return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * min(sin(M_PI_F * saturate(post)) * 1.5f, 1.0f) / (ribCount - 1));
 }
 
@@ -141,7 +142,7 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
 
 /// How stout the margin is. It swells where ribs end.
 float rimGirth(Sheet sheet, float toPost, float chance, constant LookUniforms &look) {
-    return look.rimGirth * sheet.state.size * (0.42f + 0.85f * exp(-5 * toPost) + 0.65f * chance * chance) * mix(0.7f, 1.0f, smoothstep(0.0f, 0.10f, toPost));
+    return look.rimGirth * sheet.state.size * (0.42f + 0.5f * exp(-5 * toPost) + 0.65f * chance * chance) * mix(0.7f, 1.0f, smoothstep(0.0f, 0.10f, toPost));
 }
 
 StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookUniforms &look) {
@@ -275,8 +276,10 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             ThreadRoot root = threadRoot(limbs, sheet, item.index, look);
             float4 h = chanceOf(sheet, int(item.index), 14);
             float reach = sheet.isFan ? fanLine(sheet, root.across).reach : sheet.length;
-            float whole = look.threadLength * sheet.record.gauge * (0.3f + 1.3f * h.x * h.x) * step(0.35f, h.w) * smoothstep(1.0f, 3.0f, reach / sheet.record.gauge) * grown;
-            if (sheet.isFan && !isPost(sheet, int(item.index))) whole = 0;
+            float whole = look.threadLength * sheet.record.gauge * (0.4f + 1.2f * h.x * h.x) * smoothstep(1.0f, 3.0f, reach / sheet.record.gauge) * grown;
+            // Only from a point of the margin.
+            int post = sheet.isFan ? int(item.index) : int(item.index) + 1;
+            if ((sheet.isFan && !isPost(sheet, post)) || pointAt(sheet, post) == 0) whole = 0;
             float3 way = root.forth, axis = normalize(root.aside + 0.6f * (h.yzw - 0.5f)), place = root.place;
             float sign = h.y > 0.5f ? 1 : -1;
             for (int i = 0; i <= count; i++) {

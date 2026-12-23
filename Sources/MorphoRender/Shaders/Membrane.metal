@@ -226,6 +226,15 @@ bool isPost(Sheet sheet, int k) {
     return k <= 0 || k >= ribCount - 1 || place % 3 == int(2 * chanceOf(sheet, place / 3, 5).x);
 }
 
+/// Whether the margin runs out into a point there, with a thread. At most posts it is round.
+float pointAt(Sheet sheet, int k) { return chanceOf(sheet, k, 6).x < 0.3f ? 1.0f : 0.0f; }
+
+/// How the margin hangs back between two posts, 1 in the middle: like a cord from a point, and from a round one evenly.
+float sagAt(float x, float from, float to) {
+    float even = sin(M_PI_F * x);
+    return mix(even * even, 4 * x * (1 - x), mix(from, to, smoothstep(0.0f, 1.0f, x)));
+}
+
 /// The posts on either side of a place, in ribs.
 int2 postsAround(Sheet sheet, float place) {
     int low = min(int(place), ribCount - 2), high = low + 1;
@@ -244,9 +253,8 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         for (int k = posts.x; k < posts.y; k++) width += sheet.posts->widths[k];
         // Not the same on both sides.
         float4 h = chanceOf(sheet, posts.x, 4);
-        x = pow(x, exp2(0.45f * (h.y - 0.5f)));
-        // It sags between them like a cord.
-        float back = 4 * x * (1 - x) * (0.55f + 0.9f * h.x * h.x);
+        x = pow(x, exp2(0.7f * (h.y - 0.5f)));
+        float back = sagAt(x, pointAt(sheet, posts.x), pointAt(sheet, posts.y)) * (0.35f + 1.25f * h.x * h.x);
         // The points lie on one long line, from which no rib stands out by itself. Where some have been held up
         // the line turns inward, as softly.
         float near = 0.22f * line.reach, side = 1.7f / (ribCount - 1), most = 1.12f * line.reach;
@@ -254,12 +262,17 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         near += 0.18f * (fanLine(sheet, across - 2 * side).reach + fanLine(sheet, across + 2 * side).reach);
         float soft = 0.4f * near + 1e-6f, both = max(soft - abs(most - near), 0.0f) / soft;
         float reach = max(min(most, near) - 0.25f * both * both * soft, 0.0f);
+        // At both ends of the sheet it turns back toward the limb in a bow.
+        float inner = 1 - saturate(min(across, 1 - across) / 0.15f);
+        reach *= 0.70f + 0.30f * sqrt(1 - inner * inner);
         return reach - min(look.scallop * width * back, 0.4f * reach);
     }
-    float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
-    float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f, f = fract(turn * webScallops);
+    float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F * webScallops;
+    float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f;
+    int k = min(int(turn), int(webScallops) - 1);
+    float sag = sagAt(turn - k, pointAt(sheet, k), pointAt(sheet, k + 1)) * (0.4f + 1.2f * chanceOf(sheet, k, 4).x);
     float back = min(arch * gap, 0.6f * sheet.length) * sqrt(max(1 - x * x, 0.0f));
-    return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.15f * sheet.length) * 4 * f * (1 - f), 0.05f * sheet.length);
+    return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.15f * sheet.length) * sag, 0.05f * sheet.length);
 }
 
 /// How far the tissue stands off from its place at rest. The margin has more of it than room, and folds.
@@ -270,7 +283,9 @@ float foldAt(Sheet sheet, float across, float out, float edge, float spread) {
     float belly = 0.35f * width * a * sin(M_PI_F * f) * v * (1 - 0.35f * sheet.state.tension);
     float4 h = fractions(sheet.record.seed) * 2 * M_PI_F;
     float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.12f);
-    float ruffle = 1.05f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.34f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
+    // Long waves, here higher and there lower, and on their backs some that are shorter.
+    float swell = 0.75f + 0.45f * sin(0.9f * x + h.z);
+    float ruffle = 1.25f * swell * v * v * v * sin(M_PI_F * 0.78f * phase + h.y) + 0.20f * pow(v, 6.0f) * sin(M_PI_F * 2.1f * phase + h.z);
     float bow = sheet.isFan ? 0 : 0.10f * spread * sin(M_PI_F * across) * (h.w > M_PI_F ? 1 : -1) * smoothstep(0.0f, 1.0f, v) * (1 - 0.4f * sheet.state.tension);
     return clamp(belly + min(width, 2 * sheet.state.size) * surplus * ruffle + bow, -1.5f * sheet.state.size, 1.5f * sheet.state.size);
 }
@@ -317,8 +332,6 @@ struct SheetGrid {
 
 struct SheetItem {
     uint sheet;
-    /// 1, or less while a level of detail gives way to another.
-    float share;
 };
 
 /// First the distances between posts, for every sheet.
@@ -425,7 +438,6 @@ struct SheetFragment {
     float4 position [[position, invariant]];
     float3 place, normal, rest;
     float across, out, edge, spread, skin, heat;
-    float share [[flat]];
     uint sheet [[flat]];
 };
 
@@ -445,7 +457,6 @@ vertex SheetFragment sheetVertex(uint index [[vertex_id]], uint instance [[insta
     out.spread = v.spread;
     out.skin = v.skin;
     out.heat = v.heat;
-    out.share = items[instance].share;
     out.sheet = items[instance].sheet;
     return out;
 }
@@ -643,8 +654,8 @@ struct FilmColor {
     float4 kept [[color(0), index(1)]];
 };
 
-/// The film itself. It lets through what is behind it. What it adds and what it keeps back do not depend much on
-/// the order in which several are drawn, so they are not sorted, and nothing leaps when the eye moves.
+/// The film itself. It lets through what is behind it, so the farthest sheet is drawn first. Within a sheet that
+/// folds over itself the order is that of its grid; as thin as it is, that makes little difference.
 fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
                                      constant ShadowUniforms &shadows [[buffer(3)]], const device SheetRecord *sheets [[buffer(7)]],
                                      depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
@@ -670,7 +681,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float cover = 1 - exp(-body / slant);
     // Where walls are too fine to be drawn one by one, they are here.
     cover = mix(cover, 0.85f, film.firm * film.lost);
-    cover *= (1 - film.open) * sheet.shown * in.share;
+    cover *= (1 - film.open) * sheet.shown;
     if (cover < 0.002f) discard_fragment();
 
     KeyLight key = { 1, 1e6f };

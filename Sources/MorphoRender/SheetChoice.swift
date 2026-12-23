@@ -10,6 +10,8 @@ struct SheetChoice {
     static let hairs = 96, buds = 9
 
     private(set) var sheets = [[SheetItem]](repeating: [], count: grids.count)
+    /// Those in the picture, the farthest first: which level each is in, and its place there.
+    private(set) var order: [(level: Int, place: Int, distance: Float)] = []
     private(set) var strands = [[StrandItem]](repeating: [], count: strandGrids.count)
     /// Those that lie on the skin of a limb and cast no shadow of their own.
     private(set) var roots = [[StrandItem]](repeating: [], count: strandGrids.count)
@@ -21,18 +23,9 @@ struct SheetChoice {
             + (0..<Self.strandGrids.count).reduce(0) { $0 + (strands[$1].count + roots[$1].count + hairs[$1].count) * 2 * Int(Self.strandGrids[$1].points * Self.strandGrids[$1].sides) }
     }
 
-    /// `most` is about how many triangles there may be. Where a view is so crowded that it asks for more, all
-    /// sheets in it are drawn a little more coarsely, but never by more than half.
     mutating func choose(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
-                         detail: Float, most: Int = .max, lamp: Frustum?, hasFilaments: Bool) {
-        chooseAll(from: given, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
-        guard triangleCount > most else { return }
-        let coarser = min((Float(triangleCount) / Float(most)).squareRoot() * 1.15, 2)
-        chooseAll(from: given, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: coarser * detail, lamp: lamp, hasFilaments: hasFilaments)
-    }
-
-    private mutating func chooseAll(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
-                                    detail: Float, lamp: Frustum?, hasFilaments: Bool) {
+                         detail: Float, lamp: Frustum?, hasFilaments: Bool) {
+        order.removeAll(keepingCapacity: true)
         for index in sheets.indices { sheets[index].removeAll(keepingCapacity: true) }
         for index in strands.indices {
             strands[index].removeAll(keepingCapacity: true)
@@ -41,6 +34,8 @@ struct SheetChoice {
         }
         buds.removeAll(keepingCapacity: true)
         for sheet in given { choose(sheet, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments) }
+        // Two at the same distance keep the order of their birth.
+        order.sort { ($1.distance, sheets[$0.level][$0.place].sheet) < ($0.distance, sheets[$1.level][$1.place].sheet) }
         guard hasFilaments else { return }
         for limb in limbs { chooseTip(of: limb, frustum: frustum, frame: frame, look: look) }
     }
@@ -59,7 +54,7 @@ struct SheetChoice {
         guard state.vitality > 0 else { return }
         guard frustum.shows(sheet.bounds.center, sheet.bounds.reach) else {
             // It may still cast a shadow into the picture.
-            if let lamp, lamp.shows(sheet.bounds.center, sheet.bounds.reach) { sheets[0].append(SheetItem(sheet: UInt32(sheet.index), share: 1)) }
+            if let lamp, lamp.shows(sheet.bounds.center, sheet.bounds.reach) { sheets[0].append(SheetItem(sheet: UInt32(sheet.index))) }
             return
         }
         // Pixels per unit, and what a sharp eye could make out where the lens blurs.
@@ -69,9 +64,11 @@ struct SheetChoice {
         let blur = abs(frame.blur * (1 - frame.focusDistance / max(distance, 1e-3)))
         let step = 1.25 * detail * (1 + 0.6 * blur), wanted = wide / step
         let level = Self.grids.firstIndex { Float($0.columns) >= wanted } ?? Self.grids.count - 1
-        sheets[level].append(SheetItem(sheet: UInt32(sheet.index), share: 1))
+        order.append((level, sheets[level].count, distance))
+        sheets[level].append(SheetItem(sheet: UInt32(sheet.index)))
 
-        let girth = look.ribGirth * state.size * scale
+        // Its girth in pixels, and what the lens leaves of it: the finest strands are lost first.
+        let girth = look.ribGirth * state.size * scale, seen = girth / (1 + 0.35 * blur)
         func add(_ kind: UInt32, _ count: Int, length: Float, girth: Float, share: Float = 1) {
             guard share > 0 else { return }
             let points = length * scale / (1.5 * step), sides = 2.2 * (8 * girth / step).squareRoot() + 2
@@ -85,13 +82,13 @@ struct SheetChoice {
         if record.kind >= SheetRecord.side {
             let reach = (0..<13).reduce(0) { max($0, record.reaches[$1].y) }
             add(StrandItem.rib, 13, length: reach + 2 * state.size, girth: girth)
-            add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.4, 1.2, girth))
+            add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.4, 1.2, seen))
             add(StrandItem.rim, 12, length: 0.3 * reach, girth: girth)
-            add(StrandItem.root, 39, length: 2 * state.size, girth: 0.4 * girth, share: smooth(0.9, 2.2, girth))
+            add(StrandItem.root, 39, length: 2 * state.size, girth: 0.4 * girth, share: smooth(0.9, 2.2, seen))
             add(StrandItem.thread, 13, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         } else {
             let step = 1.6 * record.gauge
-            add(StrandItem.arc, min(Int(record.length / step) + 1, 40), length: 1.5 * sheet.bounds.reach, girth: girth, share: smooth(0.1, 0.5, girth))
+            add(StrandItem.arc, min(Int(record.length / step) + 1, 40), length: 1.5 * sheet.bounds.reach, girth: girth, share: smooth(0.1, 0.5, seen))
             add(StrandItem.webRim, 5, length: 0.6 * sheet.bounds.reach, girth: girth)
             add(StrandItem.webThread, 4, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         }

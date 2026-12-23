@@ -202,7 +202,6 @@ struct SheetColumn {
 /// A sheet to draw, and one with how fine a grid.
 struct SheetItem: Equatable {
     var sheet: UInt32
-    var share: Float
 }
 
 struct SheetGrid: Hashable {

@@ -78,7 +78,7 @@ private final class SheetReader {
     /// For each item the places on its axis.
     func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0) throws -> [ArraySlice<StrandPoint>] {
         let store = renderer.sheetStore, device = renderer.device
-        let all = store.sheets.map { SheetItem(sheet: UInt32($0.index), share: 1) }
+        let all = store.sheets.map { SheetItem(sheet: UInt32($0.index)) }
         let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
         let input = device.makeBuffer(bytes: items, length: items.count * MemoryLayout<StrandItem>.stride)!
         let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!

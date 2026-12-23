@@ -177,7 +177,7 @@ public struct LookConfig: Codable, Equatable {
         /// The colour of its brightest places.
         public var core = SIMD3<Float>(1.0, 0.43, 0.07)
         /// Strength at growing tips.
-        public var tip: Float = 4.5
+        public var tip: Float = 3.2
         /// How far it reaches from there, at scale 1.
         public var reach: Float = 3
         /// How strongly it comes through strands, compared with the gaps between them.
@@ -269,11 +269,11 @@ public struct LookConfig: Codable, Equatable {
         /// Width of a cell of the lace.
         public var laceCell: Float = 0.27
         /// How far lace reaches in from the margin.
-        public var laceWidth: Float = 0.35
+        public var laceWidth: Float = 0.24
         /// How readily worn tissue opens all over.
         public var laceWear: Float = 0.8
         /// How far the margin hangs back between two ribs, as a share of the distance between these.
-        public var scallop: Float = 0.3
+        public var scallop: Float = 0.4
         /// Radius of the ribs where they leave the limb, as a share of the present size of the sheet.
         public var ribGirth: Float = 0.065
         /// Radius of the cord along the margin, likewise.
@@ -281,7 +281,7 @@ public struct LookConfig: Codable, Equatable {
         /// How far strands of the limb run out into the film, in radii of the limb.
         public var rootReach: Float = 1.0
         /// Strength of the light in the margin.
-        public var rimGlow: Float = 2.6
+        public var rimGlow: Float = 3.4
 
         public init() {}
     }

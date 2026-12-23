@@ -218,7 +218,7 @@ float2 forkOf(Sheet sheet, int k) {
 
 /// Whether a rib of a fan holds the margin out. The others end where it hangs, so scallops are of uneven length.
 bool isPost(Sheet sheet, int k) {
-    return k <= 0 || k >= ribCount - 1 || (k + int(sheet.record.seed & 3)) % 4 == 0 || chanceOf(sheet, k, 5).x > 0.72f;
+    return k <= 0 || k >= ribCount - 1 || (k + int(sheet.record.seed & 3)) % 3 == 0 || chanceOf(sheet, k, 5).x > 0.75f;
 }
 
 /// The posts on either side of a place, in ribs.
@@ -239,7 +239,7 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         for (int k = posts.x; k < posts.y; k++) width += sheet.posts->widths[k];
         // Not the same on both sides.
         float4 h = chanceOf(sheet, posts.x, 4);
-        x = pow(x, exp2(0.8f * (h.y - 0.5f)));
+        x = pow(x, exp2(0.45f * (h.y - 0.5f)));
         float back = 4 * x * (1 - x) * (0.7f + 0.6f * h.x);
         return line.reach - min(look.scallop * width * back, 0.4f * line.reach);
     }
@@ -519,7 +519,7 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     film.cloud = lace.sample(tissueSampler, spot * 0.37f + 0.2f, level(2.5f)).g;
     // How far the tissue has drawn together into cords. This has no steps, so the cords have none.
     // It spreads from the margin inward, in tongues, so that all cords hang together.
-    float open = 1 - smoothstep(0.1f, 1.25f, inward - 2.2f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
+    float open = 1 - smoothstep(0.1f, 1.25f, inward - 1.6f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
     open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
     // Half the thickness of a wall, as a share of a cell.
     float thick = 0.085f + 0.05f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
@@ -629,6 +629,8 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     // Fibres are paler than the film that holds them.
     tissue.albedo *= 0.55f + 0.9f * fibres;
     float3 color = tissue.albedo * (look.key.rgb * key.share * (0.22f * front + 0.10f + look.filmGlow * through * (0.35f + ahead)) + 1.1f * around);
+    // Walls that are lost in a pixel are still as bright as firm tissue.
+    color *= 1 + 1.6f * film.firm * film.lost;
     // Pearl, where one looks along it: a breath of rose and blue that changes with the angle and the thickness.
     float edge = 1 - abs(dot(normal, view)), grazing = edge * edge * edge;
     float3 pearl = 0.5f + 0.5f * cos(2 * M_PI_F * (1.6f * edge + 0.9f * film.cloud + float3(0.0f, 0.36f, 0.62f)));

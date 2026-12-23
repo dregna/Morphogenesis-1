@@ -62,9 +62,9 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     if (facing < 0 || height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
 
     WeaveLevel level = weaveLevel(radius, look);
-    float width = level.width.x, cell = 5 * width, spot = along / cell, first = floor(spot), light = 0;
+    float width = level.width.x, cell = 4 * width, spot = along / cell, first = floor(spot), light = 0;
     for (int k = -1; k <= 1; k++) {
-        for (uint hair = 0; hair < 4; hair++) {
+        for (uint hair = 0; hair < 7; hair++) {
             uint name = scatter(scatter(records[in.limb].seed + hair, uint(int(first) + k)), 9);
             float4 h = fractions(name), g = fractions(scatter(name, 1));
             // How far the hair's place on the skin is from the horizon.
@@ -79,9 +79,11 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
             float path = top * 4 * skewed * (1 - skewed) + 0.03f * sin(9 * x + 40 * g.y);
             float climb = top * 4 * (1 - 2 * skewed) / (span * cell);
             float off = abs(height - path) / length(float2(perPixel, climb * alongPixel));
-            light += saturate(0.9f - off) * (0.4f + 0.6f * risen) * smoothstep(0.0f, 0.08f, height);
+            light += saturate(0.9f - off) * 0.55f * (0.4f + 0.6f * risen) * smoothstep(0.0f, 0.08f, height);
         }
     }
+    // Between those that can be told apart are many finer ones.
+    light += 0.30f * look.hairDensity * pow(1 - height, 3.0f) * (0.7f + 0.3f * sin(3 * spot + 9 * sin(0.7f * spot)));
     // They are too fine to be seen out of focus.
     float blur = abs(blurAt(dot(in.place, frame.forward.xyz), frame));
     light = min(light, 1.0f) * (1 - smoothstep(0.35f, 0.7f, perPixel)) * (1 - smoothstep(1.0f, 2.5f, blur));

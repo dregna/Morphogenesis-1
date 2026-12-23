@@ -39,7 +39,7 @@ float ribAcross(Sheet sheet, float post, float d, float end) {
     float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 12));
     float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.3f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
     float free = smoothstep(0.0f, 3.0f, (end - d) / gauge);
-    return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * sin(M_PI_F * clamp(post, 0.04f, 0.96f)) / (ribCount - 1));
+    return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * min(sin(M_PI_F * saturate(post)) * 1.5f, 1.0f) / (ribCount - 1));
 }
 
 /// Half the width of a strand on a limb as stout as this.
@@ -72,7 +72,7 @@ StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float 
     float arc = max(way.base.arc + way.leave * max(cos(lean), 0.0f) - 0.92f * (way.leave - d), 0.0f);
     FanBase there = fanBase(limbs, limb, sheet.record.azimuth, min(arc, limb.tip * limb.record.spacing));
     // It winds toward the sheet as it comes.
-    float w = smoothstep(0.35f * way.leave, 2.0f * way.leave, d), turned = aside * (1 - 0.8f * smoothstep(-2 * way.leave, way.leave, d));
+    float w = smoothstep(0.35f * way.leave, 2.0f * way.leave, d), turned = aside * (1 - (sheet.record.kind == sheetEnd ? 0.15f : 0.8f) * smoothstep(-2 * way.leave, way.leave, d));
     float3 onSkin = there.place + (there.radius + lift) * (cos(turned) * there.outside + sin(turned) * there.across);
     SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, float(k) / (ribCount - 1), d, way.end), clamp(d, 0.0f, way.end), way.end);
     StrandSpot spot;
@@ -270,7 +270,8 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             }
         } else {
             for (int i = 0; i <= count; i++) {
-                float t = float(i) / count;
+                // The first and the last make round ends.
+                float t = saturate(float(i - 1) / float(count - 2));
                 StrandSpot spot;
                 if (item.kind == strandRib || item.kind == strandFork || item.kind == strandRoot) spot = ribSpot(limbs, sheet, item.index, item.kind, t, flows, look);
                 else if (item.kind == strandArc) spot = arcSpot(limbs, sheet, item.index, t, flows, look);
@@ -280,6 +281,9 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
                 heats[i] = spot.heat;
                 cools[i] = -spot.root;
             }
+            places[0] = places[1] - 0.7f * radii[1] * unit(places[2] - places[1], 0);
+            places[count] = places[count - 1] + 0.7f * radii[count - 1] * unit(places[count - 1] - places[count - 2], 0);
+            radii[0] = radii[count] = 0;
         }
     }
 
@@ -327,7 +331,8 @@ vertex StrandVertex strandVertex(uint index [[vertex_id]], uint instance [[insta
     v.coverage = min(pixels / least, 1.0f) * p.share;
     v.radius = max(pixels, least) / size;
     // One that is not there at all takes no room.
-    if (p.radius <= 0 || p.share <= 0) v.radius = v.coverage = 0;
+    if (p.radius <= 0) v.radius = 0;
+    if (p.share <= 0) v.radius = v.coverage = 0;
     v.place = place + v.radius * out;
     v.position = frame.clipFromEye * float4(v.place, 1);
     v.normal = out;

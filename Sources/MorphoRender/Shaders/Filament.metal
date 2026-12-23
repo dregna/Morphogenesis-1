@@ -63,7 +63,7 @@ RibWay ribWay(Limbs limbs, Limb limb, Sheet sheet, uint k, constant LookUniforms
 
 /// How far along the limb a rib keeps company with its strands.
 float ribRun(Sheet sheet, RibWay way) {
-    return sheet.record.kind == sheetEnd ? 0.7f * max(way.base.arc - sheet.record.startA, 0.0f) + 1.5f * way.base.whole : 2.2f * way.base.whole + 0.3f * sheet.state.size;
+    return sheet.record.kind == sheetEnd ? 0.7f * max(way.base.arc - sheet.record.startA, 0.0f) + 3.5f * way.base.whole + 0.8f * sheet.state.size : 2.2f * way.base.whole + 0.3f * sheet.state.size;
 }
 
 /// `aside` is the angle about the limb at which it comes, relative to the sheet, and `lift` how high above the skin it lies.
@@ -71,8 +71,8 @@ StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float 
     float lean = sheet.record.courses[k].x;
     float arc = max(way.base.arc + way.leave * max(cos(lean), 0.0f) - 0.92f * (way.leave - d), 0.0f);
     FanBase there = fanBase(limbs, limb, sheet.record.azimuth, min(arc, limb.tip * limb.record.spacing));
-    // It winds toward the sheet as it comes.
-    float w = smoothstep(0.35f * way.leave, 2.0f * way.leave, d), turned = aside * (1 - (sheet.record.kind == sheetEnd ? 0.15f : 0.8f) * smoothstep(-2 * way.leave, way.leave, d));
+    // It winds toward the sheet as it comes, and has got there before it ends, however short it is.
+    float w = smoothstep(min(0.35f * way.leave, 0.1f * way.end), min(2.0f * way.leave, 0.75f * way.end), d), turned = aside * (1 - (sheet.record.kind == sheetEnd ? 0.15f : 0.8f) * smoothstep(-2 * way.leave, way.leave, d));
     float3 onSkin = there.place + (there.radius + lift) * (cos(turned) * there.outside + sin(turned) * there.across);
     SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, float(k) / (ribCount - 1), d, way.end), clamp(d, 0.0f, way.end), way.end);
     StrandSpot spot;
@@ -110,7 +110,7 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
     uint side = index % 3;
     float run = ribRun(sheet, way) * (isRoot ? 0.6f + 0.9f * h.x : 1), from = -run, to = isRoot ? min((2.0f + 1.5f * h.y) * way.leave, way.end) : way.end;
     float d = mix(from, to, t), v = saturate(d / max(way.end, 1e-6f));
-    float strand = strandGirth(way.base.whole, look), rise = smoothstep(0.0f, 0.6f, (d + run) / run), aside;
+    float strand = strandGirth(way.base.whole, look), rise = smoothstep(0.0f, 0.9f, (d + run) / run), aside;
     if (sheet.record.kind == sheetEnd) aside = isRoot ? 2.1f * (float(side) - 1) + 1.2f * (h.z - 0.5f) + 0.5f * float(k) : 2.39996f * float(k);
     else aside = isRoot ? (float(side) - 1 + 0.6f * (h.z - 0.5f)) * 0.75f : 0.5f * (h.z - 0.5f);
     // On the limb it is one strand among others. It gets its girth as they come together.

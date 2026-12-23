@@ -27,6 +27,8 @@ enum StillPose {
     case web(Int)
     /// The margin of the n-th largest fan, from close by.
     case margin(Int)
+    /// The n-th largest of the fans born within the last 60 s, and of those that are dying.
+    case young(Int), failing(Int)
     /// The tip of the n-th largest growing limb.
     case tip(Int)
     /// Eye, target, and field of view in degrees.
@@ -42,7 +44,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | tip[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -67,6 +69,8 @@ enum StillPose {
         case "end": self = .end(n)
         case "web": self = .web(n)
         case "margin": self = .margin(n)
+        case "young": self = .young(n)
+        case "failing": self = .failing(n)
         case "tip": self = .tip(n)
         default: return nil
         }
@@ -98,14 +102,19 @@ enum StillPose {
         case .base(let id):
             guard let limb = organism.branch(id: id), limb.parent != nil else { return StillPose.whole.pose(in: organism, aspect: aspect) }
             return Self.base(of: limb, in: organism, aspect: aspect)
-        case .fan(let n), .end(let n):
-            var place = Fan.Place.side
-            if case .end = self { place = .end }
-            guard let fan = Self.pickFan(n, place, organism), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+        case .fan(let n), .end(let n), .young(let n), .failing(let n):
+            let isWanted: (Fan) -> Bool
+            switch self {
+            case .end: isWanted = { $0.place == .end }
+            case .young: isWanted = { $0.age < 60 }
+            case .failing: isWanted = { (0.25...0.75).contains($0.vitality) && $0.age > 100 }
+            default: isWanted = { $0.place == .side }
+            }
+            guard let fan = Self.pickFan(n, organism, isWanted), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
             let points = (0...8).flatMap { u in (0...3).map { fan.point(along: Double(u) / 8, out: Double($0) / 3, on: limb) } }
             return Self.clearView(of: points, size: 1.1, in: organism, aspect: aspect)
         case .margin(let n):
-            guard let fan = Self.pickFan(n, .side, organism), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            guard let fan = Self.pickFan(n, organism, { $0.place == .side }), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
             let u = stride(from: 0.0, through: 1, by: 0.05).max { fan.reach(at: $0) < fan.reach(at: $1) }!
             let points = (0...6).flatMap { step in [0.82, 1.0].map { fan.point(along: min(max(u + 0.03 * Double(step - 3), 0), 1), out: $0, on: limb) } }
             return Self.clearView(of: points, size: 1.2, in: organism, aspect: aspect)
@@ -150,8 +159,8 @@ enum StillPose {
         return sorted[min(n, sorted.count - 1)]
     }
 
-    private static func pickFan(_ n: Int, _ place: Fan.Place, _ organism: Organism) -> Fan? {
-        let fans = organism.fans.filter { $0.place == place }.sorted { ($0.reach * $0.root.length, $1.id) > ($1.reach * $1.root.length, $0.id) }
+    private static func pickFan(_ n: Int, _ organism: Organism, _ isWanted: (Fan) -> Bool) -> Fan? {
+        let fans = organism.fans.filter(isWanted).sorted { ($0.reach * $0.root.length, $1.id) > ($1.reach * $1.root.length, $0.id) }
         return fans.isEmpty ? nil : fans[min(n, fans.count - 1)]
     }
 

@@ -242,8 +242,17 @@ extension Trial {
 
     /// The life rests already.
     private func testDials() {
+        func light() -> SIMD3<Double> { loop.ask { $0.moment?.light ?? .zero } }
+        func angle(_ first: SIMD3<Double>, _ second: SIMD3<Double>) -> Double { 2 * asin(min(simd_distance(first, second) / 2, 1)) }
         press("m")
         sleep(4)
+        // The light still leans toward where the camera has come to, for up to a minute, which changes the brightness by itself.
+        let first = light(), rests = wait(90) {
+            let before = light()
+            sleep(1)
+            return angle(before, light()) < 1e-3
+        }
+        say(String(format: "       the light %@, %.2f further", rests ? "has come to rest" : "is still on its way", angle(first, light())))
         let config = copy()?.config
         let usual = brightness("dial usual.png")
         turn("exposure", 119)

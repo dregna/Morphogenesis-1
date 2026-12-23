@@ -1,0 +1,840 @@
+diff --git a/Sources/MorphoCore/MembraneFormation.swift b/Sources/MorphoCore/MembraneFormation.swift
+index bb1de1a..6be4bc4 100644
+--- a/Sources/MorphoCore/MembraneFormation.swift
++++ b/Sources/MorphoCore/MembraneFormation.swift
+@@ -53,7 +53,11 @@ extension Organism {
+     private static let membraneRest = 120.0
+ 
+     /// The widest gap that a membrane of this size spans.
+-    func membraneReach(_ size: Double) -> Double { config.membraneSpan * size }
++    func membraneReach(_ size: Double) -> Double {
++        guard config.membraneStoutSpan > 0 else { return config.membraneSpan * size }
++        let stout = min(max((size - 0.6) / 0.6, 0), 1)
++        return (config.membraneSpan + (config.membraneStoutSpan - config.membraneSpan) * stout) * size
++    }
+ 
+     /// Lets the branches whose turn it is form membranes with their neighbours.
+     func seekPartners(lot: Int) {
+@@ -66,14 +70,42 @@ extension Organism {
+         let turn = UInt64(economy.turns % cycle * Self.sheetLots + lot)
+         for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.sheetLots) == turn {
+             guard membranes.count < config.maxMembranes else { return }
+-            guard canCourt(branch) else { continue }
++            let cls0 = branch.radius >= 0.8 ? "GREAT" : "fine"
++            if branch.bearsMembranes, branch.length > 2 * branch.scale, branch.parent != nil { WebProbe.add("\(cls0)|0 limb-turns") }
++            guard canCourt(branch) else {
++                if branch.bearsMembranes, branch.length > 2 * branch.scale, branch.parent != nil {
++                    WebProbe.add("\(cls0)|1 limb unfit: \(time < branch.membraneRestUntil ? "resting after a loss" : "hungry")")
++                }
++                continue
++            }
++            if config.membraneGrandeur > 0, let site = greatSite(of: branch) {
++                WebProbe.add("GREAT|sought|6 accepted")
++                form(site, lot: lot)
++                continue
++            }
+             var best: (site: MembraneSite, excess: Double)?
+-            for site in membraneSites(of: branch) where canCourt(site.a) && canCourt(site.b) {
++            for site in membraneSites(of: branch) {
++                let cls = "\(site.size >= 0.8 ? "GREAT" : "fine")|\(Self.webClass(site.kind, site.a, site.b))"
++                WebProbe.add(cls + "|3 fits the place")
++                guard canCourt(site.a) && canCourt(site.b) else { WebProbe.add(cls + "|4 partner unfit"); continue }
+                 let tendency = (site.a.metabolism.membraneTendency + site.b.metabolism.membraneTendency) / 2
+                 let affinity = (site.a.membraneAffinity + site.b.membraneAffinity) / 2
+                 let excess = score(site).total(config) * tendency
+                     - (config.membraneThreshold + crowd / site.bulk - config.membraneClustering * affinity)
+                     + (site.kind == .frill ? config.membraneFrillBonus : 0)
++                if WebProbe.on, excess <= 0 {
++                    let sc = score(site), t = config.membraneThreshold
++                    let need = t + crowd / site.bulk
++                    if sc.total(config) >= need { WebProbe.add(cls + "|5 refused by the family's inclination") }
++                    else if sc.total(config) >= t { WebProbe.add(cls + "|5 refused by crowding") }
++                    else {
++                        let parts = [("proximity", (1 - sc.proximity) * config.membraneProximityWeight), ("ancestry", (1 - sc.ancestry) * config.membraneAncestryWeight),
++                                     ("tension", (1 - sc.tension) * config.membraneTensionWeight), ("velocity", (1 - sc.velocity) * config.membraneVelocityWeight),
++                                     ("curvature", (1 - sc.curvature) * config.membraneCurvatureWeight),
++                                     ("age", (1 - sc.age) * config.membraneAgeWeight), ("energy", (1 - sc.energy) * config.membraneEnergyWeight), ("space", (1 - sc.space) * config.membraneSpaceWeight)]
++                        WebProbe.add(cls + "|5 low score, worst: \(parts.max { $0.1 < $1.1 }!.0)")
++                    }
++                } else { WebProbe.add(cls + "|6 accepted") }
+                 if excess > best?.excess ?? 0 { best = (site, excess) }
+             }
+             if let best { form(best.site, lot: lot) }
+@@ -110,7 +142,9 @@ extension Organism {
+             add(site(.frill, a, max(0, a.membraneLimit - reach), b, max(0, b.membraneLimit - reach),
+                      probe: 0.5 * reach, kinship: 0.75))
+         }
+-        if let relative = companion(of: branch) {
++        let relative = companion(of: branch)
++        if relative == nil { WebProbe.add("\(branch.radius >= 0.8 ? "GREAT" : "fine")|between|2 no place: no relative within reach") }
++        if let relative {
+             let (a, b) = branch.id < relative.branch.id ? (branch, relative.branch) : (relative.branch, branch)
+             let (startA, startB) = a === branch ? (relative.own, relative.other) : (relative.other, relative.own)
+             add(site(.web, a, startA, b, startB, probe: membraneSize(a, startA, b, startB), kinship: relative.kinship))
+@@ -144,17 +178,25 @@ extension Organism {
+     /// `probe` is the distance beyond the starts at which it is judged.
+     private func site(_ kind: Membrane.Kind, _ a: Branch, _ startA: Double, _ b: Branch, _ startB: Double,
+                       probe: Double, kinship: Double) -> MembraneSite? {
+-        guard a.bearsMembranes, b.bearsMembranes,
+-              startA + probe <= a.membraneLimit, startB + probe <= b.membraneLimit,
+-              !a.membranes.contains(where: b.membranes.contains) else { return nil }
+         let size = membraneSize(a, startA, b, startB)
++        let cls = "\(size >= 0.8 ? "GREAT" : "fine")|\(Self.webClass(kind, a, b))"
++        WebProbe.add(cls + "|0 looked at")
++        func no(_ why: String) { WebProbe.add(cls + "|2 no place: " + why) }
++        guard a.bearsMembranes, b.bearsMembranes else { no("limb dead"); return nil }
++        guard startA + probe <= a.membraneLimit, startB + probe <= b.membraneLimit else {
++            no((a.closingStart != nil && startA + probe > a.membraneLimit) || (b.closingStart != nil && startB + probe > b.membraneLimit) ? "closing spiral" : "limb too short")
++            return nil
++        }
++        guard !a.membranes.contains(where: b.membranes.contains) else { WebProbe.add(cls + "|1 already joined"); return nil }
+         let probeA = a.sample(at: startA + probe), probeB = b.sample(at: startB + probe)
+         let gap = simd_distance(probeA.position, probeB.position) - probeA.radius - probeB.radius
+         let limit = 0.9 * membraneReach(size)
+         // In a crotch the branches still overlap at the start; elsewhere they must stand apart.
+         let isCrotch = b.parent == a.id, start = membraneGap(a, startA, b, startB).width
+-        guard gap <= limit, isCrotch || (gap > 0 && start > 0 && start <= limit),
+-              extend(kind, size: size, a, from: startA, b, from: startB, length: 0, span: 0) != nil else { return nil }
++        guard gap <= limit else { no("gap too wide"); return nil }
++        guard isCrotch || start <= limit else { no("gap too wide"); return nil }
++        guard isCrotch || (gap > 0 && start > 0) else { no("limbs overlap"); return nil }
++        guard extend(kind, size: size, a, from: startA, b, from: startB, length: 0, span: 0) != nil else { no("first step: " + WebProbe.stop); return nil }
+         return MembraneSite(kind: kind, a: a, b: b, startA: startA, startB: startB, kinship: kinship,
+                             probeA: probeA, probeB: probeB, gap: gap, size: size)
+     }
+@@ -236,3 +278,80 @@ extension Branch {
+         return heredity * mother.membraneAffinity + sqrt(1 - heredity * heredity) * sqrt(12) * (draw - 0.5)
+     }
+ }
++
++// Trial: great webs.
++extension Organism {
++    /// The best place along a stout limb for a web with one of its stout relatives, if a great one could grow there.
++    func greatSite(of branch: Branch) -> MembraneSite? {
++        guard branch.radius >= 0.8, let mother = branch.mother else { return nil }
++        WebProbe.add("GREAT|sought|0 limb-turns")
++        let need = config.membraneGreatArea * root.radius * root.radius
++        let great = membranes.lazy.filter { $0.size >= 0.8 && $0.rangeA.length * $0.span > 0.5 * need }.count
++        let limit = config.membraneThreshold + config.membraneRarity * Double(great) - config.membraneGrandeur
++        var best: (site: MembraneSite, value: Double)?
++        func samples(_ limb: Branch) -> [(s: Double, node: Node)] {
++            stride(from: 0, to: limb.membraneLimit, by: 2).map { ($0, limb.sample(at: $0)) }
++        }
++        let mine = samples(branch)
++        for other in branches where other !== branch && other.radius >= 0.8 && canCourt(other) {
++            let isMother = other === mother
++            guard isMother || branch.kinship(with: other) != nil,
++                  !branch.membranes.contains(where: other.membranes.contains) else { continue }
++            let kinship = isMother ? 1 : branch.kinship(with: other)!
++            let theirs = samples(other), (a, b) = isMother || other.id < branch.id ? (other, branch) : (branch, other)
++            var starts: [(Double, Double)] = []
++            for x in mine {
++                var near: (gap: Double, s: Double)?
++                for y in theirs where simd_dot(x.node.frame.tangent, y.node.frame.tangent) > 0 {
++                    let gap = simd_distance(x.node.position, y.node.position) - x.node.radius - y.node.radius
++                    if gap < near?.gap ?? .infinity { near = (gap, y.s) }
++                }
++                if let near, near.gap > 0, near.gap < 0.9 * membraneReach(hypot(branch.scale, x.node.radius)) { starts.append(a === branch ? (x.s, near.s) : (near.s, x.s)) }
++            }
++            for (sA, sB) in starts {
++                let size = membraneSize(a, sA, b, sB)
++                WebProbe.add("GREAT|sought|0 starts")
++                guard size >= 0.8, let run = outlook(size, a, sA, b, sB), run.area >= need else { WebProbe.add("GREAT|sought|1 too small"); continue }
++                guard let site = site(.web, a, sA, b, sB, probe: size, kinship: kinship) else { WebProbe.add("GREAT|sought|2 no site"); continue }
++                let affinity = (a.membraneAffinity + b.membraneAffinity) / 2, tendency = (a.metabolism.membraneTendency + b.metabolism.membraneTendency) / 2
++                // The gap at the start says little about a sheet that is to be wide.
++                var points = score(site)
++                points.proximity = 1
++                guard points.total(config) * tendency + config.membraneClustering * affinity > limit else { WebProbe.add("GREAT|sought|3 score"); continue }
++                let value = run.area * run.clear * run.clear
++                if value >= need, value > best?.value ?? 0 { best = (site, value) }
++            }
++        }
++        return best?.site
++    }
++
++    /// The open area over which a web begun there could spread as its limbs lie now, and the share of it free of other stout tissue.
++    private func outlook(_ size: Double, _ a: Branch, _ sA: Double, _ b: Branch, _ sB: Double) -> (area: Double, clear: Double)? {
++        let step = 0.5 * size
++        var length = 0.0, area = 0.0, width = 0.0, middles: [(SIMD3<Double>, Double)] = [], chords: [SIMD3<Double>] = []
++        while length + step <= config.membraneLength * size {
++            let next = length + step, eA = sA + next, eB = sB + next
++            guard eA < a.length - 0.5 * a.scale, eB < b.length - 0.5 * b.scale,
++                  a.admitsMembrane(at: eA, radius: config.membraneCurl * size), b.admitsMembrane(at: eB, radius: config.membraneCurl * size) else { break }
++            let gap = membraneGap(a, eA, b, eB), chord = simd_normalize(membraneChord(a, eA, b, eB))
++            guard gap.width > 0, gap.width <= membraneReach(size), membraneAdvance(a, eA, b, eB) > 0.2,
++                  !chords.contains(where: { simd_dot($0, chord) <= 0.15 }) else { break }
++            // Across the chord only: where the sides run on aslant, the sheet is narrower than long.
++            let ahead = (a.sample(at: eA).frame.tangent + b.sample(at: eB).frame.tangent) / 2
++            area += step * (gap.width + width) / 2 * simd_length(ahead - simd_dot(ahead, chord) * chord)
++            (width, length) = (gap.width, next)
++            chords.append(chord)
++            middles.append((gap.middle, gap.width))
++        }
++        guard !middles.isEmpty else { return nil }
++        // The margin hangs back.
++        area -= 0.785 * width * min(0.5 * width, 0.36 * length)
++        var free = 0
++        for (place, width) in middles {
++            var entries: [SpatialHash.Entry] = []
++            tissue.collect(around: place, reach: 0.25 * width, into: &entries)
++            if !entries.contains(where: { $0.radius > Float(0.25 * size) && $0.branch != a.id && $0.branch != b.id }) { free += 1 }
++        }
++        return (area, Double(free) / Double(middles.count))
++    }
++}
+diff --git a/Sources/MorphoCore/MembraneLife.swift b/Sources/MorphoCore/MembraneLife.swift
+index a66de2f..fd50d40 100644
+--- a/Sources/MorphoCore/MembraneLife.swift
++++ b/Sources/MorphoCore/MembraneLife.swift
+@@ -87,18 +87,21 @@ extension Organism {
+         let pace = kind == .frill ? 0.95 : config.membraneGrowth
+         let room = min(a.length - 0.5 * a.scale - startA, b.length - 0.5 * b.scale - startB, config.membraneLength * size)
+         let further = min(length + pace * min(a.fullVelocity, b.fullVelocity) * sheetTurn, room)
+-        guard further > length else { return nil }
++        guard further > length else {
++            WebProbe.stop = room >= config.membraneLength * size - 1e-9 ? "length limit" : (a.isGrowing || b.isGrowing) ? "waits for tip" : "end of limb"
++            return nil
++        }
+         let (endA, endB) = (startA + further, startB + further)
+         let tightest = config.membraneCurl * size
+-        guard a.admitsMembrane(at: endA, radius: tightest), b.admitsMembrane(at: endB, radius: tightest) else { return nil }
++        guard a.admitsMembrane(at: endA, radius: tightest), b.admitsMembrane(at: endB, radius: tightest) else { WebProbe.stop = "spiral"; return nil }
+         let gap = membraneGap(a, endA, b, endB).width
+-        guard gap <= membraneReach(size) else { return nil }
++        guard gap <= membraneReach(size) else { WebProbe.stop = "gap limit"; return nil }
+         // Mother and child overlap in their crotch, until the sheet has opened. From then on,
+         // and between others from the start, the edge stays outside the tissue.
+         if b.parent == a.id, span == 0, gap <= 0 { return (further, 0) }
+         // Both sides must go forward, or the sheet would fold over itself on the inside of a
+         // curl.
+-        guard gap > 0, membraneAdvance(a, endA, b, endB) > 0.2 else { return nil }
++        guard gap > 0, membraneAdvance(a, endA, b, endB) > 0.2 else { WebProbe.stop = gap <= 0 ? "limbs meet" : "turns back"; return nil }
+         // Nor may the sides change places: no chord lies opposite to any other outside the
+         // tissue. It is not enough to look at the last one. A sheet could wind round a narrow
+         // place, and what still shows of it would be reversed once its branches, as they
+@@ -110,7 +113,7 @@ extension Organism {
+             let nodeA = a.sample(at: startA + s), nodeB = b.sample(at: startB + s)
+             let other = nodeB.position - nodeA.position, distance = simd_length(other)
+             // The slack is for the places between these.
+-            if distance > nodeA.radius + nodeB.radius, simd_dot(other, chord) <= 0.15 * distance { return nil }
++            if distance > nodeA.radius + nodeB.radius, simd_dot(other, chord) <= 0.15 * distance { WebProbe.stop = "opposite chord"; return nil }
+         }
+         return (further, gap)
+     }
+@@ -154,6 +157,12 @@ extension Organism {
+     func loseMembranes(_ ids: [Int]) {
+         for id in ids {
+             let membrane = self.membrane(id: id)!
++            if WebProbe.on {
++                let a = self.branch(id: membrane.branchA)!, b = self.branch(id: membrane.branchB)!
++                let cause = !a.bearsMembranes || !b.bearsMembranes ? "limb gone" : membrane.tear > 0.5 ? "torn" : senescence(of: membrane) > 1.2 ? "old age" : membrane.nourishment < 0.6 ? "hunger" : "other"
++                WebProbe.lives.append(.init(id: id, cls: Self.webClass(membrane.kind, a, b), size: membrane.size, born: time - membrane.age, end: time,
++                                            length: membrane.rangeA.length, span: membrane.span, cause: cause))
++            }
+             // Nothing is left by now but rounding.
+             economy.membranes.burned += membrane.energy
+             economy.membranes.lost += 1
+diff --git a/Sources/MorphoCore/SimConfig.swift b/Sources/MorphoCore/SimConfig.swift
+index 6a45466..8c59648 100644
+--- a/Sources/MorphoCore/SimConfig.swift
++++ b/Sources/MorphoCore/SimConfig.swift
+@@ -182,6 +182,15 @@ public struct SimConfig: Codable, Equatable {
+     public var membraneEnergyWeight: Double = 0.5
+     public var membraneSpaceWeight: Double = 1
+ 
++    /// Trial. What the threshold is lower for a web between stout limbs begun where it can become great. 0: none is looked for.
++    public var membraneGrandeur: Double = 0
++    /// Trial. What it rises by for each great web there is.
++    public var membraneRarity: Double = 0.06
++    /// Trial. Open area that a web must have before it to be great, in squares of the founder's radius.
++    public var membraneGreatArea: Double = 1.5
++    /// Trial. Widest gap that a web between stout limbs spans, at size 1. 0: as others.
++    public var membraneStoutSpan: Double = 0
++
+     // Fans, see `Fan`. Upkeep, thickness, elasticity and lifespan are as for membranes, and so
+     // are the weights and the clustering in the score.
+     /// Scales the score of fans on top of `membraneDensity`. Zero prevents fans alone.
+@@ -315,6 +324,10 @@ public struct SimConfig: Codable, Equatable {
+         try read(.membraneAgeWeight, into: &membraneAgeWeight)
+         try read(.membraneEnergyWeight, into: &membraneEnergyWeight)
+         try read(.membraneSpaceWeight, into: &membraneSpaceWeight)
++        try read(.membraneGrandeur, into: &membraneGrandeur)
++        try read(.membraneRarity, into: &membraneRarity)
++        try read(.membraneGreatArea, into: &membraneGreatArea)
++        try read(.membraneStoutSpan, into: &membraneStoutSpan)
+         try read(.fanDensity, into: &fanDensity)
+         try read(.fanThreshold, into: &fanThreshold)
+         try read(.fanRestraint, into: &fanRestraint)
+diff --git a/Sources/MorphoCore/WebProbe.swift b/Sources/MorphoCore/WebProbe.swift
+new file mode 100644
+index 0000000..217e7a1
+--- /dev/null
++++ b/Sources/MorphoCore/WebProbe.swift
+@@ -0,0 +1,196 @@
++import Foundation
++import simd
++
++/// Scratch instruments for the study of webs. Changes no biology.
++public enum WebProbe {
++    nonisolated(unsafe) public static var on = false
++    nonisolated(unsafe) public static var ties = false
++    nonisolated(unsafe) public static var counts: [String: Int] = [:]
++    nonisolated(unsafe) static var stop = ""
++    nonisolated(unsafe) static var refusal = ""
++    public struct Life { public var id = 0, cls = "", size = 0.0, born = 0.0, end = 0.0, length = 0.0, span = 0.0, cause = "" }
++    nonisolated(unsafe) public static var lives: [Life] = []
++    static func add(_ key: String) { if on { counts[key, default: 0] += 1 } }
++}
++
++public struct WebShape {
++    public let id: Int, cls: String, size: Double, bulk: Double, radius: Double, gens: (Int, Int)
++    public let span: Double, length: Double, vitality: Double, age: Double, tension: Double, tear: Double, perforation: Double
++    /// As drawn, and with the margin where the simulation has it. Rows from the root outward.
++    public let drawn: [[SIMD3<Double>]], old: [[SIMD3<Double>]], full: [[SIMD3<Double>]]
++    public let halt: String
++    public let branches: (Int, Int)
++}
++
++extension Organism {
++    static func webClass(_ kind: Membrane.Kind, _ a: Branch, _ b: Branch) -> String { kind == .frill ? "frill" : b.parent == a.id ? "crotch" : "between" }
++
++    public func webShapes(rows: Int = 10, columns: Int = 16) -> [WebShape] {
++        membranes.map { m in
++            let a = branch(id: m.branchA)!, b = branch(id: m.branchB)!
++            func rest(_ across: Double, _ s: Double) -> (SIMD3<Double>, Double) {
++                let from = a.sample(at: min(m.rangeA.start + s, a.length)), to = b.sample(at: min(m.rangeB.start + s, b.length))
++                let chord = to.position - from.position, width = max(simd_length(chord), 1e-6)
++                var low = 0.8 * a.surfaceRadius(at: from.s) / width, high = 1 - 0.8 * b.surfaceRadius(at: to.s) / width
++                if low > high { low = low / (low + 1 - high); high = low }
++                return (from.position + (low + (high - low) * across) * chord, width * max(high - low, 1e-3))
++            }
++            let L = m.rangeA.length, gap = rest(0.5, L).1
++            func skin(_ s: Double) -> Double { let x = a.sample(at: m.rangeA.start + s), y = b.sample(at: m.rangeB.start + s); return simd_distance(x.position, y.position) - a.surfaceRadius(at: x.s) - b.surfaceRadius(at: y.s) }
++            let closed = (1...15).last { skin(L * Double($0) / 16) < 0 } ?? 0, room = L * Double(16 - closed) / 16
++            func edge(_ across: Double, _ tied: Bool = false) -> Double {
++                let x = 2 * across - 1, turn = acos(min(max(-x, -1), 1)) / .pi, arch = m.kind == .frill ? 0.2 : 0.5
++                let f = (turn * 5).truncatingRemainder(dividingBy: 1)
++                if tied {
++                    let back = min(arch * gap, 0.36 * room) * max(1 - x * x, 0).squareRoot()
++                    return max(L - back - min(0.4 * 0.5 * gap / 5, 0.10 * room) * 4 * f * (1 - f), 0.05 * L)
++                }
++                let back = min(arch * gap, 0.6 * L) * max(1 - x * x, 0).squareRoot()
++                return max(L - back - min(0.4 * 0.5 * gap / 5, 0.15 * L) * 4 * f * (1 - f), 0.05 * L)
++            }
++            func grid(_ cut: Bool, _ tied: Bool = false) -> [[SIMD3<Double>]] {
++                (0...rows).map { row in (0...columns).map { c in
++                    let across = 0.5 - 0.5 * cos(.pi * Double(c) / Double(columns))
++                    return rest(across, (cut ? edge(across, tied) : L) * Double(row) / Double(rows)).0
++                } }
++            }
++            return WebShape(id: m.id, cls: Self.webClass(m.kind, a, b), size: m.size, bulk: m.bulk,
++                            radius: min(a.surfaceRadius(at: m.rangeA.start + L / 2), b.surfaceRadius(at: m.rangeB.start + L / 2)),
++                            gens: (a.generation, b.generation), span: m.span, length: L, vitality: m.vitality, age: m.age, tension: m.tension,
++                            tear: m.tear, perforation: m.perforation, drawn: grid(true, WebProbe.ties), old: grid(true), full: grid(false), halt: webHalt(m), branches: (a.id, b.id))
++        }
++    }
++
++    /// Why a web does not advance now.
++    func webHalt(_ m: Membrane) -> String {
++        let a = branch(id: m.branchA)!, b = branch(id: m.branchB)!
++        if !a.bearsMembranes || !b.bearsMembranes { return "limb gone" }
++        if senescence(of: m) >= 1 { return "old" }
++        if m.tear >= 0.2 { return "torn" }
++        if m.tension >= m.daring { return "taut" }
++        if extend(m.kind, size: m.size, a, from: m.rangeA.start, b, from: m.rangeB.start, length: m.rangeA.length, span: m.span) == nil { return WebProbe.stop }
++        if spare(a) + spare(b) <= 0 { return "hungry" }
++        return "growing"
++    }
++
++    /// Pairs of stout limbs, by relation: how many there are whose skins come within reach of a web somewhere over a fair stretch,
++    /// and how many bear one.
++    public func webNeighbours(stout: Double) -> [(relation: String, near: Int, webbed: Int, area: Double, webbedArea: Double)] {
++        let limbs = branches.filter { $0.bearsMembranes && $0.radius >= stout && $0.length > 4 * stout }
++        var table: [String: (Int, Int, Double, Double)] = [:]
++        func points(_ limb: Branch) -> [(SIMD3<Double>, Double)] {
++            let n = max(8, Int(limb.length / 1.5))
++            return (0...n).map { let s = limb.length * Double($0) / Double(n); return (limb.sample(at: s).position, limb.surfaceRadius(at: s)) }
++        }
++        let all = limbs.map(points)
++        for i in limbs.indices { for j in limbs.indices where j > i {
++            let a = limbs[i], b = limbs[j]
++            // The strip of A that faces B across an open gap within reach.
++            var stretch = 0.0, area = 0.0
++            for (p, r) in all[i] where r >= 0.6 * stout {
++                var gap = Double.infinity, other = 0.0
++                for (q, t) in all[j] where t >= 0.6 * stout { let g = simd_distance(p, q) - r - t; if g < gap { (gap, other) = (g, t) } }
++                let size = min(r, other)
++                if gap > 0.5 * size, gap < membraneReach(size) { stretch += 1.5; area += 1.5 * gap }
++            }
++            guard stretch > 4 * stout else { continue }
++            let relation: String
++            if b.parent == a.id || a.parent == b.id { relation = "mother-child" }
++            else if a.parent == b.parent { relation = "siblings" }
++            else if a.mother?.parent == b.parent || b.mother?.parent == a.parent { relation = "aunt-niece" }
++            else if let g = a.mother?.parent, g == b.mother?.parent { relation = "cousins" }
++            else if (sequence(first: a, next: { $0.mother }).contains { $0 === b }) || (sequence(first: b, next: { $0.mother }).contains { $0 === a }) { relation = "ancestor" }
++            else { relation = "distant" }
++            let isWebbed = a.membranes.contains(where: b.membranes.contains)
++            var row = table[relation] ?? (0, 0, 0, 0)
++            row.0 += 1; row.2 += area
++            if isWebbed { row.1 += 1; row.3 += area }
++            table[relation] = row
++        } }
++        return table.map { ($0.key, $0.value.0, $0.value.1, $0.value.2, $0.value.3) }.sorted { $0.relation < $1.relation }
++    }
++
++    public func digestText() -> String { String(stateDigest(), radix: 16) }
++}
++
++/// A web that could be, if two limbs began one at the best place: how far it would run, under given limits.
++public struct WebChance {
++    public let relation: String, limbs: (Int, Int), size: Double, length: Double, span: Double, area: Double, stop: String, startA: Double, startB: Double, score: Double, verdict: String
++}
++
++extension Organism {
++    static func relation(_ a: Branch, _ b: Branch) -> String {
++        if b.parent == a.id || a.parent == b.id { return "mother-child" }
++        if a.parent == b.parent { return "siblings" }
++        if a.mother?.parent == b.parent || b.mother?.parent == a.parent { return "aunt-niece" }
++        if let g = a.mother?.parent, g == b.mother?.parent { return "cousins" }
++        if sequence(first: a, next: { $0.mother }).contains(where: { $0 === b }) || sequence(first: b, next: { $0.mother }).contains(where: { $0 === a }) { return "ancestor" }
++        return "distant"
++    }
++
++    public func webChances(stout: Double, span: Double, lengthLimit: Double, curl: Double) -> [WebChance] {
++        let limbs = branches.filter { $0.bearsMembranes && $0.radius >= stout && $0.length > 4 * stout }
++        func points(_ limb: Branch) -> [(s: Double, p: SIMD3<Double>, r: Double, t: SIMD3<Double>)] {
++            stride(from: 0, to: limb.length, by: 0.5).map { let n = limb.sample(at: $0); return ($0, n.position, limb.surfaceRadius(at: $0), n.frame.tangent) }
++        }
++        let all = limbs.map(points)
++        var out: [WebChance] = []
++        for i in limbs.indices { for j in limbs.indices where j > i {
++            let a = limbs[i], b = limbs[j], relation = Self.relation(a, b)
++            var best: (area: Double, sA: Double, sB: Double, size: Double, length: Double, span: Double, stop: String)?
++            var starts: [(Double, Double)] = []
++            if b.parent == a.id { starts.append((b.attachS, 0)) }
++            for (k, x) in all[i].enumerated() where k % 4 == 0 {
++                var gap = Double.infinity, at = 0
++                for (m, y) in all[j].enumerated() where simd_dot(x.t, y.t) > 0 { let g = simd_distance(x.p, y.p) - x.r - y.r; if g < gap { (gap, at) = (g, m) } }
++                guard gap < .infinity else { continue }
++                let size = membraneSize(a, x.s, b, all[j][at].s)
++                if size >= stout * 0.8, gap > 0, gap <= 0.9 * span * size { starts.append((x.s, all[j][at].s)) }
++            }
++            for (sA, sB) in starts {
++                let size = membraneSize(a, sA, b, sB), step = 0.25 * size, crotch = b.parent == a.id && sB == 0
++                var length = 0.0, width = 0.0, area = 0.0, stop = "length limit"
++                var chords: [(SIMD3<Double>, Bool)] = []
++                while length + step <= lengthLimit * size {
++                    let next = length + step, eA = sA + next, eB = sB + next
++                    guard eA < a.length - 0.5 * a.scale, eB < b.length - 0.5 * b.scale else { stop = "end of limb"; break }
++                    guard a.admitsMembrane(at: eA, radius: curl * size), b.admitsMembrane(at: eB, radius: curl * size) else { stop = "spiral"; break }
++                    let gap = membraneGap(a, eA, b, eB).width
++                    if gap > span * size { stop = "gap limit"; break }
++                    let chord = membraneChord(a, eA, b, eB), unit = simd_normalize(chord)
++                    if !(crotch && width == 0 && gap <= 0) {
++                        guard gap > 0 else { stop = "limbs meet"; break }
++                        guard membraneAdvance(a, eA, b, eB) > 0.2 else { stop = "turns back"; break }
++                        if chords.contains(where: { $0.1 && simd_dot($0.0, unit) <= 0.15 }) { stop = "opposite chord"; break }
++                        area += step * (gap + width) / 2
++                        width = gap
++                    }
++                    chords.append((unit, gap > 0)); length = next
++                }
++                if area > best?.area ?? 0 { best = (area, sA, sB, size, length, width, stop) }
++            }
++            guard let best, best.area > 4 else { continue }
++            var verdict = "", points = 0.0
++            let probe = b.parent == a.id && best.sB == 0 ? a.surfaceRadius(at: b.attachS) + membraneSize(a, b.attachS, b, 0) : best.size
++            if a.membranes.contains(where: b.membranes.contains) { verdict = "webbed" }
++            else if best.sA + probe > a.membraneLimit || best.sB + probe > b.membraneLimit { verdict = "past limit" }
++            else {
++                let nA = a.sample(at: best.sA + probe), nB = b.sample(at: best.sB + probe)
++                let site = MembraneSite(kind: .web, a: a, b: b, startA: best.sA, startB: best.sB, kinship: relation == "mother-child" ? 1 : relation == "siblings" ? 0.75 : relation == "aunt-niece" ? 0.5 : relation == "cousins" ? 0.4 : 0.3,
++                                        probeA: nA, probeB: nB, gap: simd_distance(nA.position, nB.position) - nA.radius - nB.radius, size: best.size)
++                let tendency = (a.metabolism.membraneTendency + b.metabolism.membraneTendency) / 2, affinity = (a.membraneAffinity + b.membraneAffinity) / 2
++                points = score(site).total(config) * tendency + config.membraneClustering * affinity
++                verdict = !isFlourishing(a) || !isFlourishing(b) ? "unfit" : points > config.membraneThreshold ? "would pass" : "score"
++            }
++            out.append(WebChance(relation: relation, limbs: (a.id, b.id), size: best.size, length: best.length, span: best.span, area: best.area, stop: best.stop, startA: best.sA, startB: best.sB, score: points, verdict: verdict))
++        } }
++        return out.sorted { $0.area > $1.area }
++    }
++}
++extension Organism {
++    public func stoutFitness() -> String {
++        let limbs = branches.filter { $0.bearsMembranes && $0.radius >= 0.8 }
++        func share(_ f: (Branch) -> Bool) -> String { String(format: "%.2f", Double(limbs.filter(f).count) / Double(max(limbs.count, 1))) }
++        return "stout \(limbs.count): vigor>.75 \(share { $0.vigor > 0.75 }), energy>.6 \(share { $0.energy > 0.6 * $0.capacity(config) }), >.5 \(share { $0.energy > 0.5 * $0.capacity(config) }), >.45 \(share { $0.energy > 0.45 * $0.capacity(config) }), both \(share { isFlourishing($0) }), resting \(share { time < $0.membraneRestUntil }), growing \(share { $0.isGrowing }), closing \(share { $0.closingStart != nil })"
++    }
++}
+diff --git a/Sources/MorphoRender/GPUTypes.swift b/Sources/MorphoRender/GPUTypes.swift
+index 6843aca..002a190 100644
+--- a/Sources/MorphoRender/GPUTypes.swift
++++ b/Sources/MorphoRender/GPUTypes.swift
+@@ -187,7 +187,7 @@ struct SheetVertex {
+ /// See `Membrane.metal`, where alone these are used.
+ struct SheetPosts {
+     var widths: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+-    var fill: Float
++    var fill: Float, open: Float = 0
+ }
+ 
+ struct SheetColumn {
+diff --git a/Sources/MorphoRender/Shaders/Membrane.metal b/Sources/MorphoRender/Shaders/Membrane.metal
+index e787db9..9723b7c 100644
+--- a/Sources/MorphoRender/Shaders/Membrane.metal
++++ b/Sources/MorphoRender/Shaders/Membrane.metal
+@@ -38,6 +38,8 @@ struct SheetPosts {
+     alignas(16) float widths[12];
+     /// How far a crest of energy in the limb fills the folds at the moment.
+     float fill;
++    /// Of a web: how much of its length lies clear of its limbs.
++    float open;
+ };
+ 
+ /// What all places in a column of the grid of a fan have in common, and the edge of any sheet.
+@@ -251,8 +253,9 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
+     }
+     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
+     float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f, f = fract(turn * webScallops);
+-    float back = min(arch * gap, 0.6f * sheet.length) * sqrt(max(1 - x * x, 0.0f));
+-    return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.15f * sheet.length) * 4 * f * (1 - f), 0.05f * sheet.length);
++    float room = sheet.posts->open;
++    float back = min(arch * gap, 0.36f * room) * sqrt(max(1 - x * x, 0.0f));
++    return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.10f * room) * 4 * f * (1 - f), 0.05f * sheet.length);
+ }
+ 
+ /// How far the tissue stands off from its place at rest. The margin has more of it than room, and folds.
+@@ -327,7 +330,11 @@ kernel void sheetPosts(uint id [[thread_position_in_grid]], constant FrameUnifor
+     Flow flow = flowAt(flows[sheet.record.limbA], sheet.record.startA + 0.5f * sheet.record.length);
+     posts[index].fill = look.breath * saturate(crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power);
+     if (!sheet.isFan) {
+-        posts[index].widths[0] = length(webRest(limbs, limb, limbAt(limbs, sheet.record.limbB), sheet, 0.5f, sheet.length).across);
++        Limb other = limbAt(limbs, sheet.record.limbB);
++        posts[index].widths[0] = length(webRest(limbs, limb, other, sheet, 0.5f, sheet.length).across);
++        int closed = 0;
++        for (int k = 15; k > 0 && closed == 0; k--) if (webRest(limbs, limb, other, sheet, 0.5f, sheet.length * k / 16).skin < 0) closed = k;
++        posts[index].open = sheet.length * (16 - closed) / 16;
+         return;
+     }
+     float3 last = 0;
+diff --git a/Sources/MorphoRender/SheetChoice.swift b/Sources/MorphoRender/SheetChoice.swift
+index 6e11e9f..b99f098 100644
+--- a/Sources/MorphoRender/SheetChoice.swift
++++ b/Sources/MorphoRender/SheetChoice.swift
+@@ -1,8 +1,10 @@
++import Darwin
+ import simd
+ 
+ /// Chooses which sheets, strands and hairs to draw for a frame, and how finely. `lamp` is what the finer map
+ /// of shadows shows.
+ struct SheetChoice {
++    static let hidesWebs = getenv("NOWEBS") != nil
+     static let grids = [SheetGrid(columns: 24, rows: 8), SheetGrid(columns: 48, rows: 14), SheetGrid(columns: 96, rows: 26), SheetGrid(columns: 192, rows: 48)]
+     static let strandGrids = [StrandGrid(points: 8, sides: 4), StrandGrid(points: 16, sides: 5), StrandGrid(points: 32, sides: 7), StrandGrid(points: 48, sides: 12)]
+     /// Hairs of a spray, and buds of a cluster, at most.
+@@ -43,6 +45,7 @@ struct SheetChoice {
+     private mutating func choose(_ sheet: MembraneStore.Sheet, frustum: Frustum, frame: FrameUniforms, look: LookUniforms, detail: Float, lamp: Frustum?, hasFilaments: Bool) {
+         let record = sheet.record, state = record.before.mixed(with: record.now, frame.progress(since: record.stateTick, over: record.stateTicks))
+         guard state.vitality > 0 else { return }
++        if Self.hidesWebs, !sheet.key.isFan { return }
+         guard frustum.shows(sheet.bounds.center, sheet.bounds.reach) else {
+             // It may still cast a shadow into the picture.
+             if let lamp, lamp.shows(sheet.bounds.center, sheet.bounds.reach) { sheets[0].append(SheetItem(sheet: UInt32(sheet.index), share: 1)) }
+diff --git a/Sources/morpho-tool/ChancesCommand.swift b/Sources/morpho-tool/ChancesCommand.swift
+new file mode 100644
+index 0000000..b0cd0f9
+--- /dev/null
++++ b/Sources/morpho-tool/ChancesCommand.swift
+@@ -0,0 +1,17 @@
++import Foundation
++import MorphoCore
++enum Chances {
++    static func run(_ args: [String]) throws {
++        for file in args {
++            let o = try SaveFile.decode(Data(contentsOf: URL(fileURLWithPath: file))).organism
++            print(file, "D", WebsCommand.size(o), o.stoutFitness())
++            for (name, span, length, curl) in [("now", 5.0, 13.0, 3.0), ("span 8", 8, 13, 3), ("curl 1.5", 5, 13, 1.5), ("span 8 curl 1.5", 8, 13, 1.5), ("span 8 curl 1.5 len 26", 8, 26, 1.5)] {
++                let c = o.webChances(stout: 0.8, span: span, lengthLimit: length, curl: curl)
++                var byRelation: [String: (Int, Double)] = [:]
++                for x in c { let y = byRelation[x.relation] ?? (0, 0); byRelation[x.relation] = (y.0 + 1, y.1 + x.area) }
++                print(" ", name, "sum", Int(c.reduce(0) { $0 + $1.area }), byRelation.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.0)/\(Int($0.value.1))" }.joined(separator: ", "))
++                for x in c.prefix(name == "now" ? 8 : 4) { print(String(format: "     %@ %d-%d size %.1f len %.1f span %.1f area %.0f stop %@ | start %.0f/%.0f points %.2f %@", x.relation, x.limbs.0, x.limbs.1, x.size, x.length, x.span, x.area, x.stop, x.startA, x.startB, x.score, x.verdict)) }
++            }
++        }
++    }
++}
+diff --git a/Sources/morpho-tool/WebsCommand.swift b/Sources/morpho-tool/WebsCommand.swift
+new file mode 100644
+index 0000000..b720b19
+--- /dev/null
++++ b/Sources/morpho-tool/WebsCommand.swift
+@@ -0,0 +1,252 @@
++import Foundation
++import MorphoCamera
++import MorphoCore
++import MorphoRender
++import simd
++
++/// A small software picture: limbs as balls with depth, webs and fans as triangles.
++final class Raster {
++    let w: Int, h: Int
++    var depth: [Float], web: [Bool], fan: [Bool], stamp: [Int32]
++    init(_ w: Int, _ h: Int) { (self.w, self.h) = (w, h); depth = .init(repeating: .infinity, count: w * h); web = .init(repeating: false, count: w * h); fan = web; stamp = .init(repeating: -1, count: w * h) }
++    var eye = SIMD3<Double>.zero, r = SIMD3<Double>.zero, u = SIMD3<Double>.zero, f = SIMD3<Double>.zero
++    var scale = 1.0, isOrtho = true
++    /// `width` is that of the picture at the target.
++    func look(from eye: SIMD3<Double>, to target: SIMD3<Double>, width: Double, ortho: Bool) {
++        self.eye = eye; f = simd_normalize(target - eye)
++        r = simd_normalize(simd_cross(f, abs(f.y) > 0.98 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0))); u = simd_cross(r, f)
++        isOrtho = ortho
++        scale = ortho ? Double(w) / width : Double(w) / width * simd_distance(eye, target)
++        for i in depth.indices { depth[i] = .infinity; web[i] = false; fan[i] = false; stamp[i] = -1 }
++    }
++    @inline(__always) func project(_ p: SIMD3<Double>) -> (Double, Double, Double, Double)? {
++        let d = p - eye, z = simd_dot(d, f)
++        guard isOrtho || z > 0.05 else { return nil }
++        let k = isOrtho ? scale : scale / z
++        return (simd_dot(d, r) * k + Double(w) / 2, Double(h) / 2 - simd_dot(d, u) * k, z, k)
++    }
++    func balls(_ balls: [(SIMD3<Double>, Double)]) {
++        for (p, radius) in balls {
++            guard let (x, y, z, k) = project(p) else { continue }
++            let R = radius * k
++            guard R > 0.3, x + R > 0, x - R < Double(w), y + R > 0, y - R < Double(h) else { continue }
++            let S = max(R, 0.5)
++            let x0 = max(0, Int((x - S).rounded(.up))), x1 = min(w - 1, Int(x + S)), y0 = max(0, Int((y - S).rounded(.up))), y1 = min(h - 1, Int(y + S))
++            guard x0 <= x1, y0 <= y1 else { continue }
++            for j in y0...y1 { for i in x0...x1 {
++                let dx = Double(i) - x, dy = Double(j) - y, q = 1 - (dx * dx + dy * dy) / (S * S)
++                if q >= 0 { let d = Float(z - radius * q.squareRoot()); if d < depth[j * w + i] { depth[j * w + i] = d } }
++            } }
++        }
++    }
++    /// Pixels in all, and those not behind limbs. Marks them in `web` or `fan`.
++    /// Depths between which a sheet counts.
++    var zone: ClosedRange<Float> = -Float.infinity...Float.infinity
++    func sheet(_ grid: [[SIMD3<Double>]], id: Int32, isWeb: Bool) -> (all: Int, seen: Int) {
++        var all = 0, seen = 0
++        var points: [[(Double, Double, Double)?]] = []
++        for row in grid { points.append(row.map { project($0).map { ($0.0, $0.1, $0.2) } }) }
++        func triangle(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ c: (Double, Double, Double)) {
++            let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)
++            guard abs(area) > 1e-9 else { return }
++            let x0 = max(0, Int(min(a.0, b.0, c.0).rounded(.up).clamped(-1e6, 1e6))), x1 = min(w - 1, Int(max(a.0, b.0, c.0).clamped(-1e6, 1e6)))
++            let y0 = max(0, Int(min(a.1, b.1, c.1).rounded(.up).clamped(-1e6, 1e6))), y1 = min(h - 1, Int(max(a.1, b.1, c.1).clamped(-1e6, 1e6)))
++            guard x0 <= x1, y0 <= y1 else { return }
++            for j in y0...y1 { for i in x0...x1 {
++                let x = Double(i), y = Double(j)
++                let q = ((c.0 - b.0) * (y - b.1) - (c.1 - b.1) * (x - b.0)) / area, s = ((a.0 - c.0) * (y - c.1) - (a.1 - c.1) * (x - c.0)) / area, t = 1 - q - s
++                guard q >= 0, s >= 0, t >= 0 else { continue }
++                let at = j * w + i, z = Float(q * a.2 + s * b.2 + t * c.2), isSeen = z < depth[at] && zone.contains(z)
++                if stamp[at] != id { if stamp[at] != -id - 2 { all += 1 }; stamp[at] = -id - 2 } else { continue }
++                if isSeen { seen += 1; stamp[at] = id; if isWeb { web[at] = true } else { fan[at] = true } }
++            } }
++        }
++        for j in 0..<(grid.count - 1) { for i in 0..<(grid[j].count - 1) {
++            guard let a = points[j][i], let b = points[j][i + 1], let c = points[j + 1][i], let d = points[j + 1][i + 1] else { continue }
++            triangle(a, b, c); triangle(b, d, c)
++        } }
++        return (all, seen)
++    }
++    var limbShare: Double { Double(depth.lazy.filter { $0 < .infinity }.count) / Double(w * h) }
++    var webShare: Double { Double(web.lazy.filter { $0 }.count) / Double(w * h) }
++    var fanShare: Double { Double(fan.lazy.filter { $0 }.count) / Double(w * h) }
++    var cover: Double { var n = 0; for i in depth.indices where depth[i] < .infinity || web[i] || fan[i] { n += 1 }; return Double(n) / Double(w * h) }
++}
++extension Double { func clamped(_ a: Double, _ b: Double) -> Double { Swift.min(Swift.max(self, a), b) } }
++
++struct WebsCommand {
++    var seed: UInt64 = 1, ages: [Double] = [], load: URL?, config = SimConfig.standard, save: String?, views = true, watch = false, poses = true, start = 0.0
++    init(arguments: [String]) throws {
++        var rest = arguments[...]
++        while let o = rest.popFirst() {
++            guard let v = rest.popFirst() else { throw UsageError(description: "\(o) needs a value") }
++            switch o {
++            case "--seed": seed = UInt64(v)!
++            case "--ages": ages = v.split(separator: ",").map { Double($0)! }
++            case "--load": load = URL(fileURLWithPath: v)
++            case "--config": config = try SimConfig.load(from: URL(fileURLWithPath: v))
++            case "--save": save = v
++            case "--views": views = v == "yes"
++            case "--poses": poses = v == "yes"
++            case "--ties": WebProbe.ties = v == "yes"
++            case "--watch": watch = v == "yes"
++            default: throw UsageError(description: "unknown \(o)")
++            }
++        }
++    }
++    func run() throws {
++        let organism = try load.map { try SaveFile.decode(Data(contentsOf: $0)).organism } ?? Organism(seed: seed, config: config)
++        WebProbe.on = true
++        // Largest webs, looked at every 50 s, for how often there is a dominant one.
++        var trace: [[String: Any]] = []
++        var spent = 0.0, steps = 0
++        for age in ages.isEmpty ? [organism.time] : ages {
++            let end = Int((age / organism.config.timeStep).rounded())
++            while organism.tick < end {
++                let n = min(watch ? 500 : 5000, end - organism.tick), t = Date()
++                organism.advance(ticks: n); spent += Date().timeIntervalSince(t); steps += n
++                if watch, organism.time >= 600 {
++                    let shapes = organism.webShapes().filter { $0.vitality > 0.2 }
++                    let best = shapes.filter { $0.cls != "frill" }.map { Self.area($0.drawn, organism) }.sorted(by: >)
++                    trace.append(["t": organism.time, "areas": Array(best.prefix(6)).map { ($0 * 10).rounded() / 10 }, "D": Self.size(organism), "living": organism.branches.lazy.filter(\.isLiving).count, "webs": shapes.count])
++                }
++            }
++            var report = survey(organism)
++            report["msPerStep"] = steps > 0 ? spent / Double(steps) * 1e3 : 0
++            if watch { report["trace"] = trace }
++            report["funnel"] = WebProbe.counts
++            report["lives"] = WebProbe.lives.map { ["cls": $0.cls, "size": $0.size, "life": $0.end - $0.born, "length": $0.length, "span": $0.span, "cause": $0.cause] as [String: Any] }
++            print(String(data: try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]), encoding: .utf8)!)
++            fflush(stdout)
++            if let save { try SaveFile(organism: organism, life: UUID()).encode().write(to: URL(fileURLWithPath: "\(save)-\(Int(age)).morpho")) }
++        }
++    }
++    static func quads(_ g: [[SIMD3<Double>]]) -> [(SIMD3<Double>, Double)] {
++        var out: [(SIMD3<Double>, Double)] = []
++        for j in 0..<(g.count - 1) { for i in 0..<(g[j].count - 1) {
++            let a = g[j][i], b = g[j][i + 1], c = g[j + 1][i], d = g[j + 1][i + 1]
++            out.append(((a + b + c + d) / 4, 0.5 * simd_length(simd_cross(d - a, c - b))))
++        } }
++        return out
++    }
++    /// Outside of all limbs.
++    static func area(_ g: [[SIMD3<Double>]], _ organism: Organism) -> Double {
++        quads(g).reduce(0) { $0 + (organism.nearestSurface(to: $1.0, within: 0.5).map { $0.distance > 0 } ?? true ? $1.1 : 0) }
++    }
++    static func samples(_ organism: Organism) -> [(SIMD3<Double>, Double)] {
++        var out: [(SIMD3<Double>, Double)] = []
++        for limb in organism.branches where limb.decay < 1 {
++            var s = 0.0
++            while s <= limb.length { let r = limb.tissueRadius(at: s); if r > 0 { out.append((limb.sample(at: s).position, r)) }; s += max(0.35 * r, 0.12) }
++        }
++        return out
++    }
++    /// The body's diameter: the greatest side of the box around limbs.
++    static func size(_ organism: Organism) -> Double {
++        let p = organism.branches.flatMap { b in stride(from: 0, through: 1, by: 0.1).map { b.sample(at: b.length * $0).position } }
++        return simd_reduce_max(p.reduce(p[0]) { simd_max($0, $1) } - p.reduce(p[0]) { simd_min($0, $1) })
++    }
++    static func directions(_ n: Int) -> [SIMD3<Double>] {
++        (0..<n).map { let y = 1 - 2 * (Double($0) + 0.5) / Double(n), a = Double($0) * Golden.goldenAngle, q = (1 - y * y).squareRoot(); return SIMD3(q * cos(a), y, q * sin(a)) }
++    }
++    func survey(_ organism: Organism) -> [String: Any] {
++        let balls = Self.samples(organism), D = Self.size(organism), shapes = organism.webShapes()
++        let places = balls.filter { $0.1 > 0.5 }.map(\.0), center = places.reduce(.zero, +) / Double(max(places.count, 1))
++        let fans: [[[SIMD3<Double>]]] = organism.fans.filter { $0.vitality > 0.2 }.map { fan in
++            let limb = organism.branch(id: fan.branch)!
++            return (0...6).map { v in (0...16).map { u in fan.point(along: Double(u) / 16, out: Double(v) / 6, on: limb) } }
++        }
++        var webs = shapes.map { s -> [String: Any] in
++            let whole = Self.quads(s.full).reduce(0) { $0 + $1.1 }
++            return ["id": s.id, "cls": s.cls, "size": s.size, "bulk": s.bulk, "radius": s.radius, "gens": [s.gens.0, s.gens.1], "limbs": [s.branches.0, s.branches.1], "span": s.span, "length": s.length, "vitality": s.vitality, "age": s.age,
++                    "tension": s.tension, "tear": s.tear, "perforation": s.perforation, "halt": s.halt, "areaWhole": whole, "areaFull": Self.area(s.full, organism), "areaOld": Self.area(s.old, organism), "areaDrawn": Self.area(s.drawn, organism)]
++        }
++        var report: [String: Any] = ["seed": organism.config.seed, "t": organism.time, "D": D, "living": organism.branches.lazy.filter(\.isLiving).count, "digest": organism.digestText(),
++                                     "limbArea": organism.branches.reduce(0.0) { sum, b in sum + stride(from: 0.05, to: 1, by: 0.1).reduce(0) { $0 + 0.2 * .pi * b.length * b.tissueRadius(at: b.length * $1) } },
++                                     "fanAreas": fans.map { Self.area($0, organism) }.sorted(by: >).prefix(40).map { $0 },
++                                     "stoutLimbs": organism.branches.filter { $0.isLiving && $0.radius >= 0.8 }.count]
++        for (name, stout) in [("near08", 0.8), ("near2", 2.0)] {
++            report[name] = organism.webNeighbours(stout: stout).map { ["relation": $0.relation, "near": $0.near, "webbed": $0.webbed, "area": $0.area, "webbedArea": $0.webbedArea] as [String: Any] }
++        }
++        let alive = shapes.indices.filter { shapes[$0].vitality > 0.2 }
++        guard views else { report["webs"] = webs; return report }
++        // Whole body, from all around.
++        let raster = Raster(480, 480), around = Self.directions(48)
++        var all = [Double](repeating: 0, count: shapes.count), seen = all, top = all, web = 0.0, limb = 0.0, fan = 0.0, cover = 0.0, webMax = 0.0
++        for d in around {
++            raster.look(from: center + 2 * D * d, to: center, width: 1.3 * D, ortho: true)
++            raster.balls(balls)
++            let pixel = pow(1.3 * D / 480, 2)
++            for i in alive { let (a, s) = raster.sheet(shapes[i].drawn, id: Int32(i), isWeb: true); all[i] += Double(a) * pixel / 48; seen[i] += Double(s) * pixel / 48; top[i] = max(top[i], Double(s) * pixel) }
++            for (k, f) in fans.enumerated() { _ = raster.sheet(f, id: Int32(10000 + k), isWeb: false) }
++            let limbs = raster.limbShare
++            limb += limbs / 48; web += raster.webShare / 48; fan += raster.fanShare / 48; cover += raster.cover / 48; webMax = max(webMax, raster.webShare / raster.cover)
++        }
++        let near = Raster(120, 120)
++        for i in alive where (webs[i]["areaDrawn"] as! Double) > 2 {
++            let own = [shapes[i].branches.0, shapes[i].branches.1].flatMap { id -> [(SIMD3<Double>, Double)] in
++                let limb = organism.branch(id: id)!; var s = 0.0, out: [(SIMD3<Double>, Double)] = []
++                while s <= limb.length { let r = limb.tissueRadius(at: s); out.append((limb.sample(at: s).position, r)); s += max(0.35 * r, 0.12) }
++                return out
++            }
++            let points = shapes[i].drawn.flatMap { $0 }, middle = points.reduce(.zero, +) / Double(points.count), reach = points.map { simd_distance($0, middle) }.max()!
++            var free = 0.0, full = 0.0
++            for d in around {
++                near.look(from: middle + 2 * D * d, to: middle, width: 2.1 * reach, ortho: true); near.balls(own)
++                let (a, s) = near.sheet(shapes[i].drawn, id: 1, isWeb: true), pixel = pow(2.1 * reach / 120, 2) / 48
++                full += Double(a) * pixel; free += Double(s) * pixel
++            }
++            webs[i]["shadowFine"] = full; webs[i]["seenOwn"] = free
++        }
++        for i in alive { webs[i]["shadow"] = all[i]; webs[i]["seen"] = seen[i]; webs[i]["seenBest"] = top[i] }
++        report["webs"] = webs
++        report["body"] = ["limb": limb, "web": web, "fan": fan, "cover": cover, "webMaxOfCover": webMax]
++        // Pictures at some sizes of the frame.
++        let screen = Raster(320, 180)
++        func picture(_ eye: SIMD3<Double>, _ target: SIMD3<Double>, width: Double, strict: Bool = false) -> (share: Double, one: Double, id: Int, fan: Double, limb: Double, cover: Double) {
++            screen.look(from: eye, to: target, width: width, ortho: false)
++            screen.balls(balls)
++            let focus = Float(simd_distance(eye, target))
++            // For a search: near enough to the focus to be sharp, and no wall of limb before the lens.
++            screen.zone = strict ? 0.6 * focus...1.7 * focus : -Float.infinity...Float.infinity
++            if strict, screen.depth.lazy.filter({ $0 < 0.5 * focus }).count > 320 * 180 / 8 { return (0, 0, -1, 0, 0, 0) }
++            var one = 0, id = -1
++            for i in alive { let s = screen.sheet(shapes[i].drawn, id: Int32(i), isWeb: true).seen; if s > one { (one, id) = (s, shapes[i].id) } }
++            for (k, f) in fans.enumerated() { _ = screen.sheet(f, id: Int32(10000 + k), isWeb: false) }
++            return (screen.webShare, Double(one) / Double(320 * 180), id, screen.fanShare, screen.limbShare, screen.cover)
++        }
++        if poses {
++            let names = ["whole", "limb:0", "limb:1", "branch:0", "branch:1", "reach:0", "reach:1", "junction:0", "junction:1", "junction:2", "fan:0", "fan:1", "end:0", "margin:0", "micro:0", "web:0", "web:1", "web:2"]
++            report["poses"] = names.map { name -> [String: Any] in
++                let p = StillPose(name)!.pose(in: organism, aspect: 16.0 / 9), target = p.position + p.forward * p.focusDistance
++                let width = 2 * tan(p.fovY / 2) * p.focusDistance * 16 / 9, s = picture(p.position, target, width: width)
++                return ["pose": name, "width": width / D, "web": s.share, "one": s.one, "fan": s.fan, "limb": s.limb, "cover": s.cover]
++            }
++        }
++        let ranked = alive.sorted { top[$0] > top[$1] }.prefix(8), k = 2 * tan(35 * Double.pi / 360) * 16 / 9
++        report["search"] = [1.4, 0.7, 0.35, 0.18].map { size -> [String: Any] in
++            let width = size * D
++            var best: (Double, String, Double, Double) = (0, "", 0, 0), bestOne: (Double, String, Int, Double) = (0, "", 0, 0)
++            func attempt(_ target: SIMD3<Double>, _ d: SIMD3<Double>) {
++                let eye = target + d * width / k
++                if let n = organism.nearestSurface(to: eye, within: 0.02 * width), n.distance < 0.02 * width { return }
++                let s = picture(eye, target, width: width, strict: true), text = [eye, target].flatMap { [$0.x, $0.y, $0.z] }.map { String(format: "%.3f", $0) }.joined(separator: ",")
++                if s.share > best.0 { best = (s.share, text, s.fan, s.cover) }
++                if s.one > bestOne.0 { bestOne = (s.one, text, s.id, s.cover) }
++            }
++            if size > 1 { for d in Self.directions(80) { attempt(center, d) } } else {
++                for i in ranked { let q = Self.quads(shapes[i].drawn), sum = q.reduce(0) { $0 + $1.1 }, middle = q.reduce(SIMD3<Double>.zero) { $0 + $1.0 * $1.1 } / max(sum, 1e-9)
++                    for d in Self.directions(60) { attempt(middle, d) } }
++            }
++            // What an eye without intent would see: random stout places from random sides.
++            var random = 0.0, randomFan = 0.0, n = 0
++            for (j, d) in Self.directions(40).enumerated() where !places.isEmpty {
++                let target = size > 1 ? center : places[(j * 7919 + 13) % places.count], eye = target + d * width / k
++                if size <= 1, let c = organism.nearestSurface(to: eye, within: 0.02 * width), c.distance < 0.02 * width { continue }
++                let s = picture(eye, target, width: width); random += s.share; randomFan += s.fan; n += 1
++            }
++            return ["width": size, "best": best.0, "view": best.1, "bestFan": best.2, "bestCover": best.3, "one": bestOne.0, "oneView": bestOne.1, "oneID": bestOne.2, "oneCover": bestOne.3, "random": random / Double(max(n, 1)), "randomFan": randomFan / Double(max(n, 1))]
++        }
++        return report
++    }
++}
+diff --git a/Sources/morpho-tool/main.swift b/Sources/morpho-tool/main.swift
+index 3958f68..421b248 100644
+--- a/Sources/morpho-tool/main.swift
++++ b/Sources/morpho-tool/main.swift
+@@ -9,6 +9,10 @@ do {
+     switch arguments.first {
+     case "grow":
+         try GrowCommand(arguments: Array(arguments.dropFirst())).run()
++    case "webs":
++        try WebsCommand(arguments: Array(arguments.dropFirst())).run()
++    case "chances":
++        try Chances.run(Array(arguments.dropFirst()))
+     case "still":
+         try StillCommand(arguments: Array(arguments.dropFirst())).run()
+     default:

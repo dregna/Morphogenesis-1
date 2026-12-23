@@ -179,6 +179,12 @@
 
 - [ ] Implement, iterate, commit.
 
+## Task 8B: Membranes between limbs (set aside)
+
+Set aside by the user until the organism has been seen through the autonomous camera. Findings, proposals, open questions and the trial patch: docs/MEMBRANES.md. To be raised again after Tasks 9 and 10. Until then nothing about how webs grow or are drawn changes.
+
+---
+
 ## Task 9: Autonomous camera
 
 **Files:** `Sources/MorphoCamera/{CameraPose,WorldView,InterestModel,CameraMemory,ShotGrammar,Director,ManualCamera,TemporalDirector}.swift`; tests `CameraTests`.

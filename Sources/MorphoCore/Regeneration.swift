@@ -6,6 +6,10 @@ extension Organism {
     /// open only from the scars of old ones, which keeps a branch's history bounded.
     private static let siteLimit = 12
 
+    /// Where less than this share of the budget of living limbs is left, tissue does not wait for a better outlook. Lives with the usual settings are
+    /// never that bare once their yolk is used up.
+    private static let bare = 0.02
+
     /// Lets vigorous mature tissue open new growth centres, wherever there are energy and
     /// room at present. These are not milestone births and leave the parent's clock alone.
     func regenerate(for duration: Double) {
@@ -14,13 +18,16 @@ extension Organism {
         // Growing tips hold resting buds back, as they do in plants. Where few are left,
         // buds awaken sooner.
         let release = 1 / (0.12 + 4 * economy.pressure.tips)
+        // The outlook is of all that surrounds a limb. The last ones would wait for ever for that to change, as nothing else is left that could change it.
+        // `openCentre` still wants a good place.
+        let need = max(1 - economy.pressure.living / Self.bare, 0)
         for branch in branches where branch.isLiving {
             let isMature = branch.isAtRest || branch.milestoneCount > 3
             // Where the tip lies is no matter: `openCentre` looks for a place with room.
             guard isMature, !branch.isCollapsing, branch.state != .senescent,
                   branch.vigor > 0.6, branch.senescence(at: time) < 0.7,
                   economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release
-                    * min(max((branch.outlook - 0.25) / 0.35, 0), 1) else { continue }
+                    * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need) else { continue }
             openCentre(on: branch)
         }
     }

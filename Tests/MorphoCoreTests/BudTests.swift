@@ -145,4 +145,21 @@ import simd
         #expect(life.history.allSatisfy { $0.stats.buds == 0 })
         #expect(life.history.map(\.stats.living).max()! < 6 * SimConfig.standard.maxLiving / 10)
     }
+
+    /// The most sparing settings on offer, and a seed whose body once came down to its trunk. That was in full vigour, with good places along
+    /// it, but the greater part of what it had around it was barren, and so it waited for ever.
+    @Test func theLastLimbGrowsAgain() {
+        var config = SimConfig.standard
+        (config.firstThresholdIndex, config.fibonacciUnit, config.mutationIntensity) = (7, 1.6, 1.5)
+        let organism = Organism(seed: 21, config: config)
+        var fewest = Int.max, births: [Int] = []
+        while organism.time < 3600 {
+            organism.advance(ticks: 1000)
+            births.append(organism.stats.births)
+            if organism.time > 2000 { fewest = min(fewest, organism.stats.living) }
+        }
+        #expect(fewest < 60, "it never came to that: \(fewest)")
+        #expect(births.last! > births[births.count - 11] + 100, "\(births)")
+        #expect(organism.stats.living > 100)
+    }
 }

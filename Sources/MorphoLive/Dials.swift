@@ -109,8 +109,8 @@ public struct LifeDial: Dial {
         }
     }
 
-    /// The bounds are where a life still keeps within its budgets for hours. Below the usual thresholds, or with a smaller scale, limbs bear children
-    /// before want can stop them, and there is no end to it: 250 000 of them by an age of 400 s. With twice the mutation some lineages get there by themselves within hours.
+    /// The bounds are where a life keeps within its budgets by its own economy. Below the usual thresholds, or with a smaller scale, limbs in want would bear
+    /// children in want without end. Buds stop that, see `Organism.bearsBud`, but such a body is full of what is starved and never does well.
     public static let all: [LifeDial] = [
         LifeDial(thresholds: 5...7),
         LifeDial("unit", "Fibonacci Scale", 1...1.6, \.fibonacciUnit, "The length that a Fibonacci number stands for"),

@@ -34,7 +34,7 @@ final class MembraneStore {
             sheets.removeAll { removed.contains($0.key) }
         }
         for update in delta.sheets {
-            guard let a = limbs.limb(update.limbs.0), let b = limbs.limb(update.limbs.1) else { continue }
+            guard let a = limbs.limb(update.limbs.0), let b = limbs.limb(update.limbs.1) else { throw RenderError.failed("a sheet came without the limbs that bear it") }
             var record = update.record
             (record.limbA, record.limbB) = (UInt32(a.index), UInt32(b.index))
             let place = sheets.partitioningIndex { $0.key >= update.key }

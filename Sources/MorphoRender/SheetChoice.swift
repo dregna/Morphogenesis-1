@@ -52,7 +52,9 @@ struct SheetChoice {
     private mutating func choose(_ sheet: MembraneStore.Sheet, frustum: Frustum, frame: FrameUniforms, look: LookUniforms, detail: Float, lamp: Frustum?, hasFilaments: Bool) {
         let record = sheet.record, state = record.before.mixed(with: record.now, frame.progress(since: record.stateTick, over: record.stateTicks))
         guard state.vitality > 0 else { return }
-        guard frustum.shows(sheet.bounds.center, sheet.bounds.reach) else {
+        // Threads hang out of the bounds of the sheet itself.
+        let around = sheet.bounds.reach + (hasFilaments ? 1.6 * look.threadLength * record.gauge : 0)
+        guard frustum.shows(sheet.bounds.center, around) else {
             // It may still cast a shadow into the picture.
             if let lamp, lamp.shows(sheet.bounds.center, sheet.bounds.reach) { sheets[0].append(SheetItem(sheet: UInt32(sheet.index))) }
             return
@@ -62,7 +64,7 @@ struct SheetChoice {
         guard wide > 4 else { return }
         let distance = simd_dot(sheet.bounds.center - frustum.eye, SIMD3(frame.forward.x, frame.forward.y, frame.forward.z))
         let blur = abs(frame.blur * (1 - frame.focusDistance / max(distance, 1e-3)))
-        let step = 1.25 * detail * (1 + 0.6 * blur), wanted = wide / step
+        let step = 1.25 * detail * (1 + 0.9 * blur), wanted = wide / step
         let level = Self.grids.firstIndex { Float($0.columns) >= wanted } ?? Self.grids.count - 1
         order.append((level, sheets[level].count, distance))
         sheets[level].append(SheetItem(sheet: UInt32(sheet.index)))
@@ -98,7 +100,7 @@ struct SheetChoice {
     private mutating func chooseTip(of limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, look: LookUniforms) {
         let record = limb.record, isGrowing = max(record.life.growing, record.lifeBefore.growing) > 0
         guard isGrowing || Float(record.seed >> 8 & 0xFFFF) / 0xFFFF < look.budShare, let end = limb.bounds.leaves.last else { return }
-        let reach = 2.5 * record.scale + end.reach
+        let reach = (1 + 1.2 * look.sprayLength) * record.scale + end.reach
         guard max(record.life.glow, record.lifeBefore.glow) > 0.05 || !isGrowing, frustum.shows(end.center, reach) else { return }
         let scale = pixels(at: end.center, 0, frustum, frame)
         if isGrowing {

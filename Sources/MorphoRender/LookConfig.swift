@@ -285,7 +285,7 @@ public struct LookConfig: Codable, Equatable {
         /// How far strands of the limb run out into the film, in radii of the limb.
         public var rootReach: Float = 1.0
         /// Strength of the light in the margin.
-        public var rimGlow: Float = 3.4
+        public var rimGlow: Float = 4.4
 
         public init() {}
     }
@@ -375,13 +375,15 @@ struct LookUniforms {
         // A crest has died away before the next one comes.
         crestSpacing = max(crestSpacing, 5 * crestLength)
         shineWidth = max(shineWidth, 1)
-        for size in [\LookUniforms.filmDensity, \.fibreDensity, \.filmGlow, \.filmPearl, \.ribGirth, \.rimGirth, \.rimGlow, \.threadLength, \.sprayLength,
-                     \.sprayGirth, \.beadSize, \.beadLight, \.budSize, \.laceWear] {
-            self[keyPath: size] = max(self[keyPath: size], 0)
+        // Beyond these a sheet is a white patch, or its threads cross the whole picture.
+        for (size, most) in [(\LookUniforms.filmDensity, 3), (\.fibreDensity, 5), (\.filmGlow, 4), (\.filmPearl, 5), (\.ribGirth, 0.25), (\.rimGirth, 0.2), (\.rimGlow, 12),
+                             (\.threadLength, 8), (\.sprayLength, 5), (\.sprayGirth, 0.03), (\.beadSize, 6), (\.beadLight, 12), (\.budSize, 0.5), (\.laceWear, 4)]
+            as [(WritableKeyPath<LookUniforms, Float>, Float)] {
+            self[keyPath: size] = min(max(self[keyPath: size], 0), most)
         }
         for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth, \.iridescence] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
-        laceCell = max(laceCell, 0.02)
-        rootReach = max(rootReach, 0.05)
+        laceCell = min(max(laceCell, 0.02), 2)
+        rootReach = min(max(rootReach, 0.05), 5)
         // More than that would tear a sheet from what it lies against.
         breath = min(max(breath, 0), 3)
         // Beyond that scallops would reach the limb.

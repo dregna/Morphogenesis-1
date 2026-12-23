@@ -8,7 +8,7 @@ struct SheetPipelines {
     /// Two triangles for every cell of a grid. Sheets are open on all sides, strands close to a ring.
     let sheetIndices: [MTLBuffer], strandIndices: [MTLBuffer]
     /// For shadows every other row will do.
-    let strandShadowIndices: [MTLBuffer]
+    let sheetShadowIndices: [MTLBuffer], strandShadowIndices: [MTLBuffer]
 
     /// Those that give material, which depend on the profile.
     struct Surface {
@@ -37,6 +37,7 @@ struct SheetPipelines {
         strandShadow = try shadow("strandVertex", nil)
         sheetIndices = try SheetChoice.grids.map { try Self.indices(device, columns: Int($0.columns), rows: Int($0.rows), closes: false) }
         strandIndices = try SheetChoice.strandGrids.map { try Self.indices(device, columns: Int($0.sides), rows: Int($0.points), closes: true) }
+        sheetShadowIndices = try SheetChoice.grids.map { try Self.indices(device, columns: Int($0.columns), rows: Int($0.rows), every: 2, closes: false) }
         strandShadowIndices = try SheetChoice.strandGrids.map { try Self.indices(device, columns: Int($0.sides), rows: Int($0.points), every: 2, closes: true) }
     }
 
@@ -49,7 +50,7 @@ struct SheetPipelines {
                        film: try make("sheetVertex", "sheetFilmFragment", blends: .filters))
     }
 
-    var bytes: Int { (sheetIndices + strandIndices + strandShadowIndices).reduce(0) { $0 + $1.length } }
+    var bytes: Int { (sheetIndices + strandIndices + sheetShadowIndices + strandShadowIndices).reduce(0) { $0 + $1.length } }
 
     private static func indices(_ device: MTLDevice, columns: Int, rows: Int, every stride: Int = 1, closes: Bool) throws -> MTLBuffer {
         let wide = closes ? columns : columns + 1
@@ -163,6 +164,7 @@ final class SheetView {
 
     var hasShapes: Bool { !batches.isEmpty }
 
+    /// `encoder` lets what follows begin before what came earlier is done, but where told not to.
     func shape(_ uniforms: FrameUniforms, slot: Int, limbs: [MTLBuffer], sheets: MTLBuffer, flows: MTLBuffer, look: LookUniforms, pipelines: SheetPipelines,
                with encoder: MTLComputeCommandEncoder) {
         var uniforms = uniforms, look = look
@@ -177,27 +179,31 @@ final class SheetView {
             encoder.setBuffer(itemBuffers[slot], offset: batch.items, index: 5)
             encoder.dispatchThreads(MTLSize(width: batch.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         }
-        for batch in batches {
+        encoder.memoryBarrier(scope: .buffers)
+        // Strands wait for nothing else, and the steps of all sheets are taken together.
+        for batch in batches where batch.kind != .sheet {
+            var grid = SheetChoice.strandGrids[batch.level]
             encoder.setBuffer(itemBuffers[slot], offset: batch.items, index: 5)
-            if batch.kind == .sheet {
+            encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
+            encoder.setBuffer(points.buffer, offset: batch.shape, index: 9)
+            encoder.setComputePipelineState(pipelines.strands)
+            encoder.dispatchThreads(MTLSize(width: batch.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        }
+        for (step, pipeline) in [pipelines.edges, pipelines.places, pipelines.normals].enumerated() {
+            if step > 0 { encoder.memoryBarrier(scope: .buffers) }
+            encoder.setComputePipelineState(pipeline)
+            for batch in batches where batch.kind == .sheet {
                 var grid = SheetChoice.grids[batch.level]
                 let wide = Int(grid.columns) + 1, rows = Int(grid.rows) + 1
+                encoder.setBuffer(itemBuffers[slot], offset: batch.items, index: 5)
                 encoder.setBytes(&grid, length: MemoryLayout<SheetGrid>.stride, index: 6)
                 encoder.setBuffer(columns.buffer, offset: batch.columns, index: 8)
                 encoder.setBuffer(vertices.buffer, offset: batch.shape, index: 9)
-                encoder.setComputePipelineState(pipelines.edges)
-                encoder.dispatchThreads(MTLSize(width: wide, height: batch.count, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 4, depth: 1))
-                let all = MTLSize(width: wide, height: rows, depth: batch.count), group = MTLSize(width: 8, height: 8, depth: 1)
-                encoder.setComputePipelineState(pipelines.places)
-                encoder.dispatchThreads(all, threadsPerThreadgroup: group)
-                encoder.setComputePipelineState(pipelines.normals)
-                encoder.dispatchThreads(all, threadsPerThreadgroup: group)
-            } else {
-                var grid = SheetChoice.strandGrids[batch.level]
-                encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
-                encoder.setBuffer(points.buffer, offset: batch.shape, index: 9)
-                encoder.setComputePipelineState(pipelines.strands)
-                encoder.dispatchThreads(MTLSize(width: batch.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                if step == 0 {
+                    encoder.dispatchThreads(MTLSize(width: wide, height: batch.count, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 4, depth: 1))
+                } else {
+                    encoder.dispatchThreads(MTLSize(width: wide, height: rows, depth: batch.count), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                }
             }
         }
     }
@@ -211,16 +217,16 @@ final class SheetView {
     }
 
     /// The firm tissue of sheets.
-    func drawSheets(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, shift: SIMD3<Float> = .zero, with encoder: MTLRenderCommandEncoder) {
+    func drawSheets(_ uniforms: FrameUniforms, slot: Int, pipeline: MTLRenderPipelineState, pipelines: SheetPipelines, shift: SIMD3<Float> = .zero, isShadow: Bool = false, with encoder: MTLRenderCommandEncoder) {
         bind(uniforms, shift: shift, with: encoder)
         encoder.setRenderPipelineState(pipeline)
         for batch in batches where batch.kind == .sheet {
+            let indices = (isShadow ? pipelines.sheetShadowIndices : pipelines.sheetIndices)[batch.level]
             var grid = SheetChoice.grids[batch.level]
             encoder.setVertexBuffer(itemBuffers[slot], offset: batch.items, index: 5)
             encoder.setVertexBytes(&grid, length: MemoryLayout<SheetGrid>.stride, index: 6)
             encoder.setVertexBuffer(vertices.buffer, offset: batch.shape, index: 9)
-            encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * Int(grid.columns * grid.rows), indexType: .uint16,
-                                          indexBuffer: pipelines.sheetIndices[batch.level], indexBufferOffset: 0, instanceCount: batch.count)
+            encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 2, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0, instanceCount: batch.count)
         }
     }
 

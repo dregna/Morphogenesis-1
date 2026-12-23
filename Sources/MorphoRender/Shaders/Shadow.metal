@@ -9,9 +9,10 @@ struct KeyLight {
     float depth;
 };
 
-/// `pixel` tells neighbouring pixels to look in different places, which makes noise of the steps.
+/// `pixel` tells neighbouring pixels to look in different places, which makes noise of the steps. `softest` is how
+/// far they look around at least, in texels: where nothing hides that noise it takes more than the usual.
 KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUniforms &frame, constant ShadowUniforms &shadows,
-                  depth2d<float> fine, depth2d<float> wide, int taps) {
+                  depth2d<float> fine, depth2d<float> wide, int taps, float softest = 1.5f) {
     constexpr sampler point(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Tells for four texels whether something is in front of a place, and mixes the answers.
     constexpr sampler clear(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::greater_equal);
@@ -45,7 +46,7 @@ KeyLight keyLight(float3 place, float3 normal, float2 pixel, constant FrameUnifo
         KeyLight found = { 1, 0 };
         if (blockers > 0) {
             found.depth = max(distance - sum / blockers, 0.0f);
-            float spread = clamp(found.depth * widest, 1.5f / shadows.size[map], widest * shadows.search[map]);
+            float spread = clamp(found.depth * widest, softest / shadows.size[map], max(widest * shadows.search[map], softest / shadows.size[map]));
             // Only what stands clear of the place counts: the wider the look around, the more its own slope rises.
             float lit = 0, edge = near / (distance - 2 * texel - spread / shadows.uvPerUnit[map]);
             for (int i = 0; i < taps; i++) {

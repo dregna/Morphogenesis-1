@@ -38,7 +38,7 @@ final class FilamentPass {
     func shape(_ frame: FrameUniforms, slot: Int, limbs: [MTLBuffer], sheets: MTLBuffer, flows: MTLBuffer, look: LookUniforms,
                into commands: MTLCommandBuffer, timer: PassTimer?) {
         guard view.hasShapes else { return }
-        let encoder = commands.makeComputeCommandEncoder()!
+        let encoder = commands.makeComputeCommandEncoder(dispatchType: .concurrent)!
         encoder.label = "sheets"
         timer?.start("sheets", encoder)
         view.shape(frame, slot: slot, limbs: limbs, sheets: sheets, flows: flows, look: look, pipelines: pipelines, with: encoder)
@@ -63,7 +63,7 @@ final class FilamentPass {
         view.drawStrands(frame, slot: slot, pipeline: pipelines.strandShadow, pipelines: pipelines, shift: between, isShadow: true, with: encoder)
         // A sheet is not to shade itself.
         encoder.setDepthBias(0, slopeScale: -3, clamp: 0)
-        view.drawSheets(frame, slot: slot, pipeline: pipelines.sheetShadow, pipelines: pipelines, shift: between, with: encoder)
+        view.drawSheets(frame, slot: slot, pipeline: pipelines.sheetShadow, pipelines: pipelines, shift: between, isShadow: true, with: encoder)
         encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
     }
 

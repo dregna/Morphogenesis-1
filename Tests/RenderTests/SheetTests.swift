@@ -158,6 +158,34 @@ extension RenderTests {
         }
     }
 
+    /// A web grows along its limbs, and what is there stays between the same places of theirs. Only as they thicken does it draw in.
+    @Test(.enabled(if: hasGPU, noGPU)) func websStayWhereTheyWereLaid() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 400), builder = SceneBuilder()
+        var before: [SheetKey: (record: SheetRecord, places: [SIMD4<Float>])] = [:], first: [SheetKey: Float] = [:], grownWebs = Set<SheetKey>()
+        for _ in 0..<10 {
+            try reader.renderer.apply(builder.delta(from: organism))
+            reader.tick = organism.tick
+            let webs = reader.renderer.sheetStore.sheets.filter { !$0.key.isFan }
+            let parts: [Float] = [0.25, 0.5, 1], spots = webs.flatMap { web in parts.map { SIMD4(0.5, $0 * (before[web.key]?.record.length ?? web.record.length), Float(web.index), 0) } }
+            let now = webs.flatMap { web in parts.map { SIMD4(0.5, $0 * web.record.length, Float(web.index), 0) } }
+            let same = try reader.places(spots), next = try reader.places(now)
+            for (index, web) in webs.enumerated() {
+                if let old = before[web.key] {
+                    #expect(old.record.anchor == web.record.anchor && web.record.length >= old.record.length)
+                    if web.record.length > 1.2 * first[web.key]! { grownWebs.insert(web.key) }
+                    for part in 0..<3 {
+                        let a = old.places[part], b = same[3 * index + part]
+                        #expect(simd_distance(SIMD3(a.x, a.y, a.z), SIMD3(b.x, b.y, b.z)) < 1e-3 + 0.1 * web.record.now.size, "part \(part) of \(web.key)")
+                    }
+                }
+                if first[web.key] == nil { first[web.key] = web.record.length }
+                before[web.key] = (web.record, Array(next[(3 * index)..<(3 * index + 3)]))
+            }
+            organism.advance(ticks: 100)
+        }
+        #expect(grownWebs.count > 5, "\(grownWebs.count) of \(first.count) have grown")
+    }
+
     /// While a fan grows, what is there stays where it is, and so do the holes in it, which are cut by place.
     @Test(.enabled(if: hasGPU, noGPU)) func tissueStaysWhereItWasLaid() throws {
         let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 220)
@@ -260,7 +288,7 @@ extension RenderTests {
         }
     }
 
-    /// Nothing is drawn of a sheet without life, nor of anything that is switched off, and memory does not grow for it.
+    /// Nothing is chosen for drawing of a sheet without life, nor of its strands.
     @Test(.enabled(if: hasGPU, noGPU)) func lifelessSheetsAreNotDrawn() throws {
         let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 300)
         try reader.take(organism)
@@ -276,6 +304,36 @@ extension RenderTests {
         for index in sheets.indices { (sheets[index].record.before.vitality, sheets[index].record.now.vitality) = (0, 0) }
         choose()
         #expect(choice.sheets.allSatisfy(\.isEmpty) && choice.strands.allSatisfy(\.isEmpty) && choice.roots.allSatisfy(\.isEmpty) && choice.hairs.allSatisfy(\.isEmpty) && choice.buds.isEmpty)
+    }
+
+    /// How finely a sheet is drawn depends on itself and the eye alone, whatever else is there, and nearer is never coarser. The farthest comes first.
+    @Test(.enabled(if: hasGPU, noGPU)) func sheetsAreChosenEachByItself() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 700)
+        try reader.take(organism)
+        var frame = reader.frame
+        frame.focalPixels = 1700
+        let sheets = reader.renderer.sheetStore.sheets, look = LookUniforms(LookConfig())
+        func choice(_ sheets: [MembraneStore.Sheet], from distance: Float) -> SheetChoice {
+            var choice = SheetChoice()
+            let eye = Frustum(eye: SIMD3(0, 0, Double(distance)), right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), forward: SIMD3(0, 0, -1), low: SIMD2(-9, -9), high: SIMD2(9, 9))
+            choice.choose(from: sheets, limbs: [], frustum: eye, frame: frame, look: look, detail: 7, lamp: nil, hasFilaments: true)
+            return choice
+        }
+        func levels(_ choice: SheetChoice) -> [UInt32: Int] { Dictionary(uniqueKeysWithValues: choice.sheets.enumerated().flatMap { level, items in items.map { ($0.sheet, level) } }) }
+        let steps = stride(from: Float(150), to: 20, by: -4).map { ($0, choice(sheets, from: $0)) }
+        var refined = 0
+        for ((_, far), (_, near)) in zip(steps, steps.dropFirst()) {
+            let before = levels(far)
+            for (sheet, level) in levels(near) { if let old = before[sheet] { #expect(level >= old); refined += level - old } }
+            #expect(near.triangleCount < far.triangleCount * 3 / 2, "from \(far.triangleCount) to \(near.triangleCount)")
+        }
+        #expect(refined > 50, "\(refined) refined")
+        for (distance, all) in steps.prefix(3) + steps.suffix(3) {
+            let crowded = levels(all)
+            for sheet in sheets.prefix(40) { #expect(levels(choice([sheet], from: distance))[UInt32(sheet.index)] == crowded[UInt32(sheet.index)]) }
+            #expect(all.order.count == all.sheets.reduce(0) { $0 + $1.count })
+            #expect(zip(all.order, all.order.dropFirst()).allSatisfy { $0.distance >= $1.distance })
+        }
     }
 
     /// What many small changes lead to is what a new start would show, while sheets are born, grow, tear and vanish.

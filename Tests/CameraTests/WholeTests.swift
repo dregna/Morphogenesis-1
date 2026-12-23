@@ -43,6 +43,22 @@ import simd
         }
     }
 
+    /// A young body soon grows out of a picture that stands still. It is followed until the user moves on.
+    @Test(arguments: [0.6, 16.0 / 9])
+    func byHandWhileItGrows(aspect: Double) async {
+        let worlds = await grown.value
+        var manual = ManualCamera(taking: CameraBody(position: worlds[5].center + SIMD3(0, 0, 3 * worlds[5].radius), forward: SIMD3(0, 0, -1), focusDistance: worlds[5].radius))
+        manual.frameWholeBody(in: worlds[5], aspect: aspect)
+        for frame in 0..<Int(80 * 30) {
+            let world = worlds[min(5 + frame / 60, worlds.count - 1)], pose = manual.update(world: world, dt: 1.0 / 30)
+            if frame > 150 { #expect(world.reach(in: pose, aspect: aspect) < 1, "\(frame)") }
+        }
+        // What the user does then is not undone.
+        manual.zoom(by: 0.5)
+        for _ in 0..<600 { _ = manual.update(world: worlds.last!, dt: 1.0 / 30) }
+        #expect(worlds.last!.reach(in: manual.body.pose, aspect: aspect) > 1.2)
+    }
+
     /// Also while it grows, and for as long as the camera stays.
     @Test(arguments: [0.4, 1, 16.0 / 9, 3])
     func byItself(aspect: Double) async {

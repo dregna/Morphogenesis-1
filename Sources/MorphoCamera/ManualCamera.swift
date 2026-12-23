@@ -18,6 +18,10 @@ public struct ManualCamera: Sendable {
     private var flight = SIMD3<Double>.zero
     /// How far off the whole body was shown from: further than usual if the window is narrow.
     private var wholeFrom = 0.0
+    /// The side from which the whole body is shown while it grows, until the user moves on.
+    private var wholeSide: SIMD3<Double>?
+    /// Width of the picture over its height.
+    public var aspect = 16.0 / 9
 
     /// The nearest and the furthest it may be zoomed, the latter relative to the body.
     static let nearest = 0.3, furthest = 12.0
@@ -36,6 +40,7 @@ public struct ManualCamera: Sendable {
     /// Turns around what is in the middle, in radians: `right` moves the eye to the right, `up` upward.
     public mutating func orbit(right: Double, up: Double) {
         guard right.isFinite, up.isFinite else { return }
+        wholeSide = nil
         let pivot = pivot
         turn(right, up)
         position = pivot - reach * forward
@@ -44,6 +49,7 @@ public struct ManualCamera: Sendable {
     /// Turns the eye itself, in radians.
     public mutating func look(right: Double, up: Double) {
         guard right.isFinite, up.isFinite else { return }
+        wholeSide = nil
         turn(-right, -up)
     }
 
@@ -59,6 +65,7 @@ public struct ManualCamera: Sendable {
     /// Goes nearer for a factor below 1, and further for one above.
     public mutating func zoom(by factor: Double) {
         guard factor.isFinite, factor > 0 else { return }
+        wholeSide = nil
         let pivot = pivot
         reach = max(reach * factor, Self.nearest)
         position = pivot - reach * forward
@@ -69,20 +76,33 @@ public struct ManualCamera: Sendable {
         let wanted = SIMD3(right, up, ahead)
         guard simd_length(wanted).isFinite else { return }
         flight = clamped(wanted, to: 1)
+        if simd_length(flight) > 0 { wholeSide = nil }
     }
 
-    /// Shows the whole body, all of it, from the side where it is, though never from steeply above or below.
+    /// Shows the whole body, all of it, from the side where it is, though never from steeply above or below. It is kept in the picture
+    /// while it grows, until the user moves on.
     public mutating func frameWholeBody(in world: WorldView, aspect: Double = 16.0 / 9) {
         let way = body.position - world.center, level = SIMD3(way.x, 0, way.z), side = simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(0, 0, 1)
         let height = min(max(way.y / max(simd_length(way), 1e-6), -0.7), 0.7), direction = (1 - height * height).squareRoot() * side + SIMD3(0, height, 0)
-        let view = WholeView(world: world, aspect: aspect, fovY: body.fovY, share: 0.9).view(from: direction)
+        (self.aspect, wholeSide) = (aspect, direction)
+        keepWhole(in: world, share: 1)
+    }
+
+    /// Goes this share of the way to where the whole body is in the picture.
+    private mutating func keepWhole(in world: WorldView, share: Double) {
+        guard let wholeSide else { return }
+        let view = WholeView(world: world, aspect: aspect, fovY: body.fovY, share: 0.9).view(from: wholeSide)
         wholeFrom = simd_distance(view.eye, world.center)
-        (position, forward, reach) = (view.eye, simd_normalize(view.subject - view.eye), simd_distance(view.eye, view.subject))
+        position += share * (view.eye - position)
+        reach += share * (simd_distance(view.eye, view.subject) - reach)
+        forward = -wholeSide
     }
 
     public mutating func update(world: WorldView, dt: Double) -> CameraPose {
         guard dt.isFinite, dt > 0 else { return body.pose }
         let dt = min(dt, Director.longestFrame)
+        // Without a jolt whenever there is news of it.
+        keepWhole(in: world, share: 1 - exp(-dt))
         let furthest = max(Self.furthest * world.radius, 1.05 * wholeFrom)
         reach = min(reach, furthest)
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-6 ? simd_normalize(side) : body.right

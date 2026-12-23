@@ -177,7 +177,7 @@ public struct LookConfig: Codable, Equatable {
         /// The colour of its brightest places.
         public var core = SIMD3<Float>(1.0, 0.43, 0.07)
         /// Strength at growing tips.
-        public var tip: Float = 3.2
+        public var tip: Float = 2.2
         /// How far it reaches from there, at scale 1.
         public var reach: Float = 3
         /// How strongly it comes through strands, compared with the gaps between them.
@@ -263,7 +263,7 @@ public struct LookConfig: Codable, Equatable {
         /// How brightly the key light shines through from behind.
         public var glow: Float = 1.1
         /// Strength of the pearly shimmer where one looks along it.
-        public var pearl: Float = 1.0
+        public var pearl: Float = 1.7
         /// How much colour that shimmer has: 0 is none, 1 all that so thin a film can have.
         public var iridescence: Float = 0.4
         /// How far the folds of a sheet fill as a crest of energy passes in its limb.
@@ -273,11 +273,11 @@ public struct LookConfig: Codable, Equatable {
         /// Width of a cell of the lace.
         public var laceCell: Float = 0.20
         /// How far lace reaches in from the margin.
-        public var laceWidth: Float = 0.20
+        public var laceWidth: Float = 0.30
         /// How readily worn tissue opens all over.
         public var laceWear: Float = 0.8
         /// How far the margin hangs back between two ribs, as a share of the distance between these.
-        public var scallop: Float = 0.4
+        public var scallop: Float = 0.21
         /// Radius of the ribs where they leave the limb, as a share of the present size of the sheet.
         public var ribGirth: Float = 0.065
         /// Radius of the cord along the margin, likewise.

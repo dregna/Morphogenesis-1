@@ -125,7 +125,7 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
 
 /// How stout the margin is. It swells where ribs end.
 float rimGirth(Sheet sheet, float toPost, float chance, constant LookUniforms &look) {
-    return look.rimGirth * sheet.state.size * (0.75f + 0.35f * exp(-9 * toPost) + 0.35f * chance) * mix(0.45f, 1.0f, smoothstep(0.0f, 0.14f, toPost));
+    return look.rimGirth * sheet.state.size * (0.42f + 0.85f * exp(-5 * toPost) + 0.65f * chance * chance) * mix(0.7f, 1.0f, smoothstep(0.0f, 0.10f, toPost));
 }
 
 StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookUniforms &look) {
@@ -140,10 +140,12 @@ StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookU
     }
     float edge = edgeAt(limbs, sheet, across, look);
     SheetPoint point = sheetPoint(limbs, sheet, across, edge, edge);
+    // Now stout, where walls of the lace have gone into it, now thin.
+    float phase = float(sheet.record.seed & 255), chance = 0.5f + 0.27f * sin(29 * across + phase) + 0.23f * sin(71 * across + 2 * phase);
     StrandSpot spot;
     spot.place = point.place;
-    spot.radius = min(rimGirth(sheet, toPost, 0.5f + 0.5f * sin(17 * across + float(sheet.record.seed & 255)), look), 0.3f * max(edge, 0.0f));
-    spot.heat = rimHeat(sheet, look) * (0.65f + 0.5f * exp(-10 * toPost));
+    spot.radius = min(rimGirth(sheet, toPost, chance, look), 0.3f * max(edge, 0.0f));
+    spot.heat = rimHeat(sheet, look) * (0.25f + 0.6f * exp(-7 * toPost) + 0.7f * chance * (0.5f + 0.5f * sin(13 * across + 3 * phase)));
     spot.share = 1;
     return spot;
 }

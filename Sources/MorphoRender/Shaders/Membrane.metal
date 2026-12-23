@@ -220,7 +220,8 @@ float2 forkOf(Sheet sheet, int k) {
 
 /// Whether a rib of a fan holds the margin out. The others end where it hangs, so scallops are of uneven length.
 bool isPost(Sheet sheet, int k) {
-    return k <= 0 || k >= ribCount - 1 || (k + int(sheet.record.seed & 3)) % 3 == 0 || chanceOf(sheet, k, 5).x > 0.75f;
+    int place = k + int(sheet.record.seed % 3);
+    return k <= 0 || k >= ribCount - 1 || place % 3 == int(2 * chanceOf(sheet, place / 3, 5).x);
 }
 
 /// The posts on either side of a place, in ribs.
@@ -242,12 +243,16 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         // Not the same on both sides.
         float4 h = chanceOf(sheet, posts.x, 4);
         x = pow(x, exp2(0.45f * (h.y - 0.5f)));
-        // Round at the bottom, and pointed only a little where a rib holds it.
-        float wave = sin(M_PI_F * x), back = (0.45f * 4 * x * (1 - x) + 0.55f * wave * wave) * (0.5f + 0.9f * h.x);
-        // Ribs that have grown far beyond their neighbours do not drag the margin along as spikes.
-        float side = 1.2f / (ribCount - 1), near = 0.5f * (fanLine(sheet, across - side).reach + fanLine(sheet, across + side).reach);
-        float reach = min(line.reach, mix(line.reach, near, 0.65f));
-        return reach - min(look.scallop * width * back, 0.35f * reach);
+        // It sags between them like a cord.
+        float back = 4 * x * (1 - x) * (0.55f + 0.9f * h.x * h.x);
+        // The points lie on one long line, from which no rib stands out by itself. Where some have been held up
+        // the line turns inward, as softly.
+        float near = 0.22f * line.reach, side = 1.7f / (ribCount - 1), most = 1.12f * line.reach;
+        near += 0.21f * (fanLine(sheet, across - side).reach + fanLine(sheet, across + side).reach);
+        near += 0.18f * (fanLine(sheet, across - 2 * side).reach + fanLine(sheet, across + 2 * side).reach);
+        float soft = 0.4f * near + 1e-6f, both = max(soft - abs(most - near), 0.0f) / soft;
+        float reach = max(min(most, near) - 0.25f * both * both * soft, 0.0f);
+        return reach - min(look.scallop * width * back, 0.4f * reach);
     }
     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
     float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f, f = fract(turn * webScallops);
@@ -263,7 +268,7 @@ float foldAt(Sheet sheet, float across, float out, float edge, float spread) {
     float belly = 0.35f * width * a * sin(M_PI_F * f) * v * (1 - 0.35f * sheet.state.tension);
     float4 h = fractions(sheet.record.seed) * 2 * M_PI_F;
     float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.12f);
-    float ruffle = 0.80f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.26f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
+    float ruffle = 1.05f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.34f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
     float bow = sheet.isFan ? 0 : 0.10f * spread * sin(M_PI_F * across) * (h.w > M_PI_F ? 1 : -1) * smoothstep(0.0f, 1.0f, v) * (1 - 0.4f * sheet.state.tension);
     return clamp(belly + min(width, 2 * sheet.state.size) * surplus * ruffle + bow, -1.5f * sheet.state.size, 1.5f * sheet.state.size);
 }
@@ -535,7 +540,7 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     film.cloud = lace.sample(tissueSampler, spot * 0.37f + 0.2f, level(2.5f)).g;
     // How far the tissue has drawn together into cords. This has no steps, so the cords have none.
     // It spreads from the margin inward, in tongues, so that all cords hang together.
-    float open = 1 - smoothstep(0.1f, 1.25f, inward - 1.6f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
+    float open = 1 - smoothstep(0.1f, 1.25f, inward - 3.0f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
     open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
     // Half the thickness of a wall, as a share of a cell.
     float thick = 0.065f + 0.055f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
@@ -682,7 +687,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     color *= 1 + 1.6f * film.firm * film.lost;
     // Pearl: light from the two faces of the film meets again, and which colours are left depends on how thick
     // it is and on the angle. Young film and thin margins have it, and most where one looks along it.
-    float facingEye = abs(dot(normal, view)), edge = 1 - facingEye, grazing = edge * edge * edge;
+    float facingEye = abs(dot(normal, view)), edge = 1 - facingEye, grazing = edge * edge * (0.4f + 0.6f * edge);
     // In millionths of a metre, as in the wall of a bubble: this film is thinnest at its margin.
     float layer = mix(0.46f, 0.22f, smoothstep(0.2f, 1.0f, film.margin)) * (0.75f + 0.5f * film.cloud) * (0.92f + 0.16f * fibres);
     float way = 2 * 1.38f * layer * sqrt(1 - (1 - facingEye * facingEye) / (1.38f * 1.38f));
@@ -693,7 +698,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 between = normalize(frame.light.xyz + view);
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.
-    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.10f * film.margin + 0.02f);
+    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.10f * film.margin + 0.02f) * (0.3f + 1.4f * film.cloud);
     color += look.ember.rgb * warm;
 
     float3 seen = throughAir(color, in.place, frame, look);

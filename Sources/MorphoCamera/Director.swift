@@ -375,8 +375,8 @@ public final class Director {
         let lag = simd_distance(goal, body.position), slack = 0.12 * body.focusDistance + 0.05
         wanted *= max(0, 1 - lag / slack * 0.7)
         // Nor faster than its gaze can follow, or it would look past everything.
-        if !shot.isStaying, state.refuge == nil, let ahead = shot.look(at: progress) {
-            wanted *= 1 - 0.95 * smooth((acos(min(max(simd_dot(ahead.way, body.forward), -1), 1)) - 0.2) / 0.4)
+        if !shot.isStaying, let ahead = state.refuge.map({ simd_normalize($0 - body.position) }) ?? shot.look(at: progress)?.way {
+            wanted *= 1 - 0.95 * smooth((acos(min(max(simd_dot(ahead, body.forward), -1), 1)) - 0.2) / 0.4)
         }
         state.goalSpeed += (wanted - state.goalSpeed) * (1 - exp(-dt / (wanted < state.goalSpeed ? 1.2 : 2.6)))
         shot.along = min(shot.along + state.goalSpeed * dt, way.length)
@@ -408,9 +408,15 @@ public final class Director {
         // A stay with little to see is cut short, unless it is still on its way nearer to a great web.
         let isNearing = shot.isStaying && region?.isGreatWeb == true && shot.wideness > shot.wanted + 0.05
         if shot.isStaying, !isNearing, state.dull > 2 || state.refuge != nil { shot.stayTime = min(shot.stayTime, shot.elapsed + 4) }
+        let wasElsewhere = state.refuge != nil
         seekRefuge(from: body, instead: look, at: shot.isStaying ? focus...focus : nil, isArriving: isArriving,
                    unless: isNearing || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
         if let refuge = state.refuge { (look, focus) = (simd_normalize(refuge - body.position), max(simd_distance(refuge, body.position), CameraBody.Limits.nearestFocus)) }
+
+        // Only now it has come to what it went to see.
+        if shot.isStaying, wasElsewhere, state.refuge == nil, let region, state.memory.visit(region.key)?.lastTime ?? -1e12 < state.time - shot.elapsed - 0.001 {
+            state.memory.begin(region, from: body.position, at: state.time)
+        }
 
         // A small thing before the haze it looks at from nearer.
         if shot.isStaying, shot.key.kind == .tip || shot.key.kind == .limb, state.clear < 0.11 { shot.wanted = min(shot.wanted, 0.65) }
@@ -449,7 +455,7 @@ public final class Director {
 
         if !shot.isStaying, shot.along >= way.length * 0.9995 {
             (shot.isStaying, shot.along, shot.elapsed) = (true, 0, 0)
-            if let region { state.memory.begin(region, from: body.position, at: state.time) }
+            if let region, state.refuge == nil { state.memory.begin(region, from: body.position, at: state.time) }
             if let region, region.isGreatWeb {
                 (shot.wanted, state.dull) = (approach(to: region, on: shot, in: world), 0)
                 // If there is no way nearer, it stays no longer than its way along the web lets it move.
@@ -552,7 +558,7 @@ public final class Director {
         state.sinceMemory = 0
         state.memory.forget(for: seconds)
         state.memory.see(body.position + body.focusDistance * body.forward, at: state.time)
-        if let shot = state.shot, let region = world.region(shot.key), shot.isStaying {
+        if let shot = state.shot, let region = world.region(shot.key), shot.isStaying, state.refuge == nil {
             state.memory.dwell(on: region, from: body.position, for: seconds, at: state.time)
         }
         if body.focusDistance > 1.3 * world.radius, simd_dot(simd_normalize(world.center - body.position), body.forward) > 0.95 {
@@ -576,10 +582,11 @@ extension Director.State {
     func suits(_ world: WorldView) -> Bool {
         guard let body else { return true }
         // The hand of the user may have led it as far out as it goes. Of itself it would never go there.
-        let shots = [shot, plan?.shot].compactMap { $0 }, ways = [body.position] + shots.flatMap { $0.travel.points + [$0.gazeFrom] }
+        let shots = [shot, plan?.shot].compactMap { $0 }, ways = [body.position] + shots.flatMap { $0.travel.points }
         let goals = [anchor] + shots.flatMap { $0.stay.points + [$0.anchor, $0.gaze, $0.gazeEnd] }
         func areWithin(_ places: [SIMD3<Double>], _ radii: Double) -> Bool { places.allSatisfy { simd_distance($0, world.center) < radii * world.radius } }
-        return areWithin(ways, 1.1 * ManualCamera.furthest) && areWithin(goals, 5) && body.focusDistance < 2 * ManualCamera.furthest * world.radius
+        // From out there it may even have looked away from the body, as far as it can focus.
+        return areWithin(ways, 1.1 * ManualCamera.furthest) && areWithin(shots.map(\.gazeFrom), 2.2 * ManualCamera.furthest) && areWithin(goals, 5) && body.focusDistance < 2 * ManualCamera.furthest * world.radius
             && world.distance(to: body.position, within: 1) ?? 1 > 0
     }
 }

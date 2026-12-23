@@ -75,6 +75,8 @@ struct JourneyStatistics {
     private(set) var sequence: [Behaviour] = []
     /// By the second: the longest without visible movement, and all such seconds.
     private var mark: (pose: CameraPose, seconds: Double)?, still = 0.0, longestStill = 0.0, allStill = 0.0
+    /// Seconds with the horizon leaning by more than 15 degrees.
+    private var leaning = 0.0, longestLean = 0.0, allLean = 0.0
     /// Pictures with little to see, in a row; how far the body reaches across whole views; and webs.
     private var murky = 0, longestMurk = 0, allMurk = 0, heights: [Double] = [], widths: [Double] = []
     private var webSeconds = 0.0, greatSeconds = 0.0, greatWebs: Set<Int> = [], shownWebs: Set<Int> = []
@@ -96,6 +98,11 @@ struct JourneyStatistics {
         }
         last = (pose.position, pose.forward, pose.up, pose.focusDistance)
         seconds[director.behaviour, default: 0] += dt
+        // Looking steeply up or down there is no horizon to lean.
+        let isLeaning = abs(pose.forward.y) < 0.6 && Self.lean(of: pose) > 15
+        leaning = isLeaning ? leaning + dt : 0
+        allLean += isLeaning ? dt : 0
+        longestLean = max(longestLean, leaning)
         mark = mark.map { ($0.pose, $0.seconds + dt) } ?? (pose, 0)
         if let old = mark, old.seconds > 1 - 1e-6 {
             // What moves is seen by its shift against what lies behind it, or by the turning of all.
@@ -128,8 +135,7 @@ struct JourneyStatistics {
         fills.append(picture.filled)
         blocks.append(picture.blocked)
         films.append(picture.film)
-        angles.append(abs(asin(simd_dot(simd_cross(pose.forward, pose.up), SIMD3(0, 1, 0)))) * 180 / .pi)
-        // Looking steeply up or down there is no horizon to lean.
+        angles.append(Self.lean(of: pose))
         if abs(pose.forward.y) < 0.6 { levelAngles.append(angles.last!) }
         if director.isStaying, let target = director.target, target.kind != .body, let region = journey.world.region(target) {
             stays += 1
@@ -151,6 +157,11 @@ struct JourneyStatistics {
         longestVeil = max(longestVeil, veiled)
         if picture.filled < 0.03 { empty += 1 }
         if picture.filled > 0.97 { full += 1 }
+    }
+
+    /// Degrees by which the picture is turned about the direction of the gaze from where up is up.
+    private static func lean(of pose: CameraPose) -> Double {
+        abs(asin(min(max(simd_normalize(simd_cross(pose.forward, pose.up)).y / max(1 - pose.forward.y * pose.forward.y, 1e-9).squareRoot(), -1), 1))) * 180 / .pi
     }
 
     mutating func began(_ behaviour: Behaviour) {
@@ -186,6 +197,7 @@ struct JourneyStatistics {
             webs: \(String(format: "%.1f%% of the time, great ones %.1f%%", 100 * webSeconds / whole, 100 * greatSeconds / whole)); of \(greatWebs.count) great ones \(shownWebs.count) shown
             \(spread("lean of the horizon in degrees:", angles))
             \(spread("the same where it looks less than 37 degrees up or down:", levelAngles))
+              there more than 15 degrees: at most \(String(format: "%.1f", longestLean)) s on end, \(String(format: "%.1f", allLean)) s in all
             great limbs \(top(families))
             lineages \(top(lineages))
             """

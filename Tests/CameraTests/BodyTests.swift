@@ -106,6 +106,23 @@ import simd
         }
     }
 
+    /// Turning far aside while it looks up or down: the horizon hardly leans, and still it comes around.
+    @Test(arguments: [0.45, 0.55, -0.55, 0.75]) func wideTurnsDoNotLean(height: Double) {
+        let empty = straightLimb(to: 0), across = (1 - height * height).squareRoot()
+        var body = CameraBody(position: SIMD3(0, 40, 0), forward: SIMD3(0, height, across), focusDistance: 10), frames: [(pose: CameraPose, dt: Double)] = [], most = 0.0
+        for index in 0..<(100 * 60) {
+            // The goal stays ahead, twice around, and then rests.
+            let turn = min(Double(index) / 60 * 0.2, 4 * .pi)
+            body.follow(.init(position: body.position, forward: SIMD3(across * sin(turn), height, across * cos(turn)), fovY: 0.6, focus: 10, berth: 1), in: empty, for: 1.0 / 60)
+            frames.append((body.pose, 1.0 / 60))
+            most = max(most, abs(asin(simd_normalize(simd_cross(body.forward, body.up)).y)))
+        }
+        #expect(longestLean(frames) < 4, "seconds")
+        #expect(most < 0.4)
+        let motion = Motion(frames)
+        #expect(motion.spin < CameraBody.Limits.spin && motion.spinUp < CameraBody.Limits.spinUp && motion.roll < CameraBody.Limits.roll)
+    }
+
     /// From the director to the user and back, in the middle of movements.
     @Test func handsChangeWithoutAJump() async {
         let world = await grown.value[25], director = Director(seed: 14), dt = 1.0 / 60

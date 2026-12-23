@@ -95,3 +95,16 @@ func longestStandstill(_ frames: [(pose: CameraPose, dt: Double)]) -> Double {
     }
     return longest
 }
+
+/// How long in seconds the picture has leaned by more than 15 degrees on end, while it looks
+/// less than 37 degrees up or down, where one sees what is upright. From the poses alone.
+func longestLean(_ frames: [(pose: CameraPose, dt: Double)]) -> Double {
+    var seconds = 0.0, longest = 0.0
+    for (pose, dt) in frames {
+        let right = simd_normalize(simd_cross(pose.forward, pose.up)), level = max(1 - pose.forward.y * pose.forward.y, 1e-9).squareRoot()
+        let lean = abs(asin(min(max(right.y / level, -1), 1)))
+        seconds = abs(pose.forward.y) < 0.6 && lean > 15 * .pi / 180 ? seconds + dt : 0
+        longest = max(longest, seconds)
+    }
+    return longest
+}

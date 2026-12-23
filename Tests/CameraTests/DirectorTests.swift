@@ -320,7 +320,8 @@ import simd
         #expect(longest.murky <= 12, "seconds")
     }
 
-    /// However it goes: it does not look long into empty water, nor into the haze.
+    /// It does not look long into empty water, nor into the haze, with these ten, most of which once did. It is no promise for
+    /// all: of the first sixty, 7, 14 and 37 still have a longer stretch, up to 34 s.
     @Test(arguments: [8, 11, 15, 19, 26, 27, 36, 45, 52, 57] as [UInt64]) func itNeverLooksLongIntoWater(seed: UInt64) async {
         let worlds = await grown.value, director = Director(seed: seed), count = 600 * 30
         var murky = 0, longest = 0, at = 0
@@ -331,6 +332,56 @@ import simd
             if murky > longest { (longest, at) = (murky, index / 30) }
         }
         #expect(longest <= 20, "\(Double(longest) / 2) s until \(at) s")
+    }
+
+    /// The horizon stays where it is, on whole journeys too.
+    @Test(arguments: Array(1...16) as [UInt64]) func theHorizonDoesNotLeanForLong(seed: UInt64) async {
+        let worlds = await grown.value, director = Director(seed: seed), count = 600 * 30
+        let frames = (0..<count).map { (pose: director.update(world: worlds[$0 * worlds.count / count], dt: 1.0 / 30), dt: 1.0 / 30) }
+        #expect(longestLean(frames) < 6, "seconds")
+    }
+
+    /// Where the planned look meets nothing but water, it soon turns to what there is.
+    @Test func itTurnsFromWaterToWhatThereIs() throws {
+        let world = limbs([(SIMD3(-40, 0, 0), SIMD3(40, 0, 0)), (SIMD3(-40, 1, -1), SIMD3(40, 1, -1))]), director = Director(seed: 2)
+        _ = director.update(world: world, dt: 0)
+        let start = SIMD3(-20.0, 0, 4), way = simd_normalize(SIMD3(1, 0, 0.45))
+        var state = director.state, shot = try #require(state.shot)
+        (shot.isStaying, shot.travel, shot.looks, shot.gazeFrom, shot.berth) = (false, Route([start, SIMD3(20, 0, 4)]), [], start + 100 * way, 0.5)
+        (state.shot, state.body) = (shot, CameraBody(position: start, forward: way, focusDistance: 4))
+        let copy = Director(seed: 2, restoring: try Self.encoded(state))
+        var seconds = 0.0
+        for index in 0..<450 {
+            let pose = copy.update(world: world, dt: 1.0 / 30)
+            if index == 0 { #expect(world.composition(of: pose, aspect: 16.0 / 9).clear < 0.02) }
+            if world.composition(of: pose, aspect: 16.0 / 9).clear < 0.08 { seconds += 1.0 / 30 }
+        }
+        #expect(copy.time > 14 && seconds < 9, "\(seconds) s")
+    }
+
+    /// What it came to but did not look at, because it had to look elsewhere, it has not visited; and what it saw, it visited once.
+    @Test func onlyWhatItSeesCountsAsVisited() async {
+        let worlds = await grown.value, count = 600 * 30
+        var unseen = 0, wrong = 0
+        for seed in 1...6 as ClosedRange<UInt64> {
+            let director = Director(seed: seed)
+            var arrival: (key: RegionKey, visits: Int, hasLooked: Bool)?, last: Director.State?
+            for index in 0..<count {
+                _ = director.update(world: worlds[index * worlds.count / count], dt: 1.0 / 30)
+                let state = director.state
+                defer { last = state }
+                guard let shot = state.shot, let before = last?.shot, shot.isStaying, worlds[index * worlds.count / count].region(shot.key) != nil else {
+                    arrival = nil
+                    continue
+                }
+                if !before.isStaying { arrival = (shot.key, last?.memory.visit(shot.key)?.count ?? 0, false) }
+                guard let now = arrival, now.key == shot.key else { continue }
+                if state.refuge == nil { arrival?.hasLooked = true } else if !now.hasLooked { unseen += 1 }
+                let expected = now.visits + (arrival!.hasLooked ? 1 : 0)
+                if (state.memory.visit(shot.key)?.count ?? 0) != expected { wrong += 1 }
+            }
+        }
+        #expect(unseen > 0 && wrong == 0, "\(unseen) frames of stays without a look, \(wrong) wrong")
     }
 
     /// Taken over at rest, it moves at once, though it has nothing in mind yet.
@@ -361,6 +412,12 @@ import simd
         #expect(try isTakenUp { _ in })
         #expect(try isTakenUp { $0.body?.position = world.center + 11 * away })
         #expect(try !isTakenUp { $0.body?.position = world.center + 15 * away })
+        // Out there, looking away from the body, far into the water.
+        #expect(try isTakenUp {
+            $0.body?.position = world.center + 11 * away
+            $0.shot?.gazeFrom = world.center + 23 * away
+        })
+        #expect(try !isTakenUp { $0.shot?.gazeFrom = world.center + 40 * away })
         #expect(try !isTakenUp { $0.shot?.gaze = world.center + 8 * away })
     }
 

@@ -19,6 +19,16 @@ enum StillPose {
     case junction(Int)
     /// The base of the limb with this ID.
     case base(BranchID)
+    /// The n-th largest fan at the side of a limb, from where most of it is to be seen.
+    case fan(Int)
+    /// The n-th largest fan that a limb runs out into.
+    case end(Int)
+    /// The n-th largest web.
+    case web(Int)
+    /// The margin of the n-th largest fan, from close by.
+    case margin(Int)
+    /// The tip of the n-th largest growing limb.
+    case tip(Int)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -32,7 +42,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | tip[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -53,6 +63,11 @@ enum StillPose {
         case "reach": self = .reach(n)
         case "junction": self = .junction(n)
         case "base": self = .base(n)
+        case "fan": self = .fan(n)
+        case "end": self = .end(n)
+        case "web": self = .web(n)
+        case "margin": self = .margin(n)
+        case "tip": self = .tip(n)
         default: return nil
         }
     }
@@ -83,6 +98,31 @@ enum StillPose {
         case .base(let id):
             guard let limb = organism.branch(id: id), limb.parent != nil else { return StillPose.whole.pose(in: organism, aspect: aspect) }
             return Self.base(of: limb, in: organism, aspect: aspect)
+        case .fan(let n), .end(let n):
+            var place = Fan.Place.side
+            if case .end = self { place = .end }
+            guard let fan = Self.pickFan(n, place, organism), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            let points = (0...8).flatMap { u in (0...3).map { fan.point(along: Double(u) / 8, out: Double($0) / 3, on: limb) } }
+            return Self.clearView(of: points, size: 1.1, in: organism, aspect: aspect)
+        case .margin(let n):
+            guard let fan = Self.pickFan(n, .side, organism), let limb = organism.branch(id: fan.branch) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            let u = stride(from: 0.0, through: 1, by: 0.05).max { fan.reach(at: $0) < fan.reach(at: $1) }!
+            let points = (0...6).flatMap { step in [0.82, 1.0].map { fan.point(along: min(max(u + 0.03 * Double(step - 3), 0), 1), out: $0, on: limb) } }
+            return Self.clearView(of: points, size: 1.2, in: organism, aspect: aspect)
+        case .web(let n):
+            let webs = organism.membranes.sorted { ($0.size * $0.rangeA.length, $1.id) > ($1.size * $1.rangeA.length, $0.id) }
+            guard !webs.isEmpty else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            let web = webs[min(n, webs.count - 1)], a = organism.branch(id: web.branchA)!, b = organism.branch(id: web.branchB)!
+            let points = (0...6).flatMap { step in
+                let places = web.places(at: Double(step) / 6), from = a.sample(at: places.a).position, to = b.sample(at: places.b).position
+                return [0.1, 0.5, 0.9].map { from + (to - from) * $0 }
+            }
+            return Self.clearView(of: points, size: 1.1, in: organism, aspect: aspect)
+        case .tip(let n):
+            let limb = Self.pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
+            let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }
+                + [limb.sample(at: limb.length).position + simd_normalize(limb.sample(at: limb.length).position - limb.sample(at: max(limb.length - 0.2 * limb.scale, 0)).position) * limb.scale]
+            return Self.clearView(of: points, size: 1.3, in: organism, aspect: aspect)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }
@@ -100,6 +140,11 @@ enum StillPose {
         guard !limbs.isEmpty else { return organism.root }
         let sorted = limbs.sorted { (size($0), $1.id) > (size($1), $0.id) }
         return sorted[min(n, sorted.count - 1)]
+    }
+
+    private static func pickFan(_ n: Int, _ place: Fan.Place, _ organism: Organism) -> Fan? {
+        let fans = organism.fans.filter { $0.place == place }.sorted { ($0.reach * $0.root.length, $1.id) > ($1.reach * $1.root.length, $0.id) }
+        return fans.isEmpty ? nil : fans[min(n, fans.count - 1)]
     }
 
     private static func samples(of branch: Branch, from start: Double = 0) -> [SIMD3<Double>] {
@@ -141,7 +186,7 @@ enum StillPose {
             for point in points {
                 let isFree = (1...12).allSatisfy { step in
                     let place = point + (center + direction * distance - point) * (0.25 + 0.75 * Double(step) / 12)
-                    return (organism.nearestSurface(to: place, within: radius)?.distance ?? radius) > 0.02 * distance
+                    return (organism.nearestSurface(to: place, within: 0.03 * distance)?.distance ?? distance) > 0.02 * distance
                 }
                 if isFree { clear += 1 }
             }

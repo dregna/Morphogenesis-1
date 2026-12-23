@@ -1,0 +1,629 @@
+// Sheets of thin living tissue: webs between two limbs, and fans that flare from one.
+//
+// Where the tissue of a sheet lies follows from the limbs that bear it and from courses that never change,
+// so it is worked out here for every frame, and only the reach of its ribs and its condition are sent.
+// A place in a sheet is `across` it, from 0 to 1, and `out` from where it is rooted, in units of the world.
+// Neither ever changes for tissue once laid, and nor does its place in the world: the lace is cut by the latter.
+
+constant uint sheetWeb = 0, sheetFrill = 1, sheetSide = 2, sheetEnd = 3;
+constant int ribCount = 13;
+constant float spiralB = 0.306348962530033f;
+
+struct SheetState {
+    float tension, perforation, ruffle, vitality, tear, thickness, size, growing;
+};
+
+struct SheetRecord {
+    float4 anchor;
+    float4 courses[13];
+    float2 reaches[13];
+    uint kind, limbA, limbB, seed;
+    float startA, startB, lengthBefore, length;
+    float azimuth, gauge, scale;
+    int bornTick, growthTick;
+    float growthTicks;
+    int stateTick;
+    float stateTicks;
+    SheetState before, now;
+};
+
+struct SheetVertex {
+    packed_float3 place, normal, rest;
+    float across, out, edge, spread, skin, heat, along;
+};
+
+/// What all lines of a sheet have to know of its neighbours: how far apart the ends of its ribs are, or
+/// for a web first how wide it is at its end.
+struct SheetPosts {
+    float widths[12];
+};
+
+/// What all places in a column of the grid of a fan have in common, and the edge of any sheet.
+struct SheetColumn {
+    packed_float3 place, along, outside, nextPlace, nextAlong, nextOutside;
+    float4 course, nextCourse;
+    float radius, whole, arc, edge;
+};
+
+/// A sheet at the moment of the frame.
+struct Sheet {
+    const device SheetRecord &record;
+    /// Only for work before drawing.
+    const device SheetPosts *posts;
+    SheetState state;
+    float grown, length;
+    /// How much of it is to be seen: nothing at vitality 0.
+    float shown;
+    bool isFan;
+};
+
+Sheet sheetAt(const device SheetRecord &record, constant FrameUniforms &frame, const device SheetPosts *posts = nullptr) {
+    SheetState a = record.before, b = record.now, s;
+    float t = progress(frame, record.stateTick, record.stateTicks);
+    s.tension = mix(a.tension, b.tension, t);
+    s.perforation = mix(a.perforation, b.perforation, t);
+    s.ruffle = mix(a.ruffle, b.ruffle, t);
+    s.vitality = mix(a.vitality, b.vitality, t);
+    s.tear = mix(a.tear, b.tear, t);
+    s.thickness = mix(a.thickness, b.thickness, t);
+    s.size = mix(a.size, b.size, t);
+    s.growing = mix(a.growing, b.growing, t);
+    float grown = progress(frame, record.growthTick, record.growthTicks);
+    return { record, posts, s, grown, mix(record.lengthBefore, record.length, grown), smoothstep(0.0f, 0.5f, s.vitality), record.kind >= sheetSide };
+}
+
+/// Monotone cubic interpolation, as `Fan.blend`: between two ribs never beyond the values of both.
+float4 harmonic(float4 a, float4 b) {
+    return select(float4(0), 2 * a * b / (a + b), a * b > 0);
+}
+
+float4 monotone(float4 before, float4 from, float4 to, float4 after, float x, bool isFirst, bool isLast) {
+    float4 step = to - from;
+    float4 a = isFirst ? step : harmonic(from - before, step), b = isLast ? step : harmonic(step, after - to);
+    float rest = 1 - x;
+    return from * (1 + 2 * x) * rest * rest + a * x * rest * rest + to * x * x * (3 - 2 * x) - b * x * x * rest;
+}
+
+/// The way a line of a fan takes, and how far it reaches.
+struct FanLine {
+    float4 course;
+    float reach;
+};
+
+FanLine fanLine(Sheet sheet, float u) {
+    const device SheetRecord &r = sheet.record;
+    float place = saturate(u) * (ribCount - 1);
+    int k = min(int(place), ribCount - 2), first = max(k - 1, 0), last = min(k + 2, ribCount - 1);
+    float x = place - k;
+    FanLine line;
+    line.course = monotone(r.courses[first], r.courses[k], r.courses[k + 1], r.courses[last], x, k == 0, k == ribCount - 2);
+    float4 reaches = mix(float4(r.reaches[first].x, r.reaches[k].x, r.reaches[k + 1].x, r.reaches[last].x),
+                         float4(r.reaches[first].y, r.reaches[k].y, r.reaches[k + 1].y, r.reaches[last].y), sheet.grown);
+    line.reach = monotone(reaches.xxxx, reaches.yyyy, reaches.zzzz, reaches.wwww, x, k == 0, k == ribCount - 2).x;
+    return line;
+}
+
+/// A place on the limb of a fan, and the directions there.
+struct FanBase {
+    float3 place, along, outside, across;
+    /// As it is drawn, and as it would be without the sheet that it runs out into.
+    float radius, whole, arc;
+};
+
+FanBase fanBase(Limbs limbs, Limb limb, float azimuth, float arc) {
+    Station here = station(limbs, limb, arc / limb.record.spacing);
+    FanBase base;
+    base.place = here.place;
+    base.along = normalize(here.first);
+    float3 normal = bearing(limbs, limb, arc / limb.record.spacing, base.along);
+    base.outside = cos(azimuth) * normal + sin(azimuth) * cross(base.along, normal);
+    base.across = cross(base.along, base.outside);
+    base.radius = here.radius;
+    base.whole = here.whole;
+    base.arc = arc;
+    return base;
+}
+
+float fanArc(Sheet sheet, float u) {
+    float length = sheet.record.length;
+    if (sheet.record.kind == sheetSide) return sheet.record.startA + u * length;
+    float back = 2 * u - 1;
+    return sheet.record.startA + length * (1 - back * back);
+}
+
+/// As `Fan.Base.point(on:distance:)`: a golden spiral that opens outward.
+float3 fanWay(FanBase base, float4 course, float distance) {
+    float2 lean = float2(cos(course.x), sin(course.x)), lift = float2(cos(course.y), sin(course.y));
+    float3 forth = lean.x * base.along + lean.y * base.outside, ahead = lift.x * forth + lift.y * base.across;
+    float tightness = length(course.zw), q = tightness * distance;
+    if (q < 1e-3f) return base.place + distance * ahead;
+    float3 back = lean.x * base.outside - lean.y * base.along, up = lift.x * base.across - lift.y * forth;
+    float3 side = (course.z * back + course.w * up) / tightness;
+    float turned = log(1 + q) / spiralB, x = (1 + q) * cos(turned) - 1, y = (1 + q) * sin(turned);
+    float unit = tightness * (1 + 1 / (spiralB * spiralB));
+    return base.place + (x + y / spiralB) / unit * ahead + (y - x / spiralB) / unit * side;
+}
+
+/// The tissue of a sheet at rest, without its folds, and how it lies.
+struct RestPoint {
+    float3 place, normal;
+    /// How it goes on across the sheet, for all of its width, and outward for a unit of the world.
+    float3 across, outward;
+    /// Distance from the nearest skin of a limb, in radii of that; less than 0 inside.
+    float skin;
+    /// The arc length on the limb that it belongs to, and which of the two that is.
+    float arc;
+    bool isB;
+};
+
+constant float columnStep = 1.0f / 128;
+
+RestPoint fanRest(FanBase here, FanBase there, FanLine line, FanLine next, Sheet sheet, float u, float d) {
+    float other = u < 0.5f ? u + columnStep : u - columnStep;
+    float ahead = 0.01f * sheet.record.gauge;
+    RestPoint p;
+    p.place = fanWay(here, line.course, d);
+    p.across = (fanWay(there, next.course, max(d, ahead)) - (d > ahead ? p.place : fanWay(here, line.course, ahead))) / (other - u);
+    p.outward = (fanWay(here, line.course, d + ahead) - p.place) / ahead;
+    p.normal = unit(cross(p.across, p.outward), here.across);
+    float3 off = p.place - here.place;
+    p.skin = length(off - dot(off, here.along) * here.along) / max(here.whole, 1e-6f) - 1;
+    p.arc = here.arc;
+    p.isB = false;
+    return p;
+}
+
+RestPoint fanRest(Limbs limbs, Limb limb, Sheet sheet, float u, float d) {
+    float other = u < 0.5f ? u + columnStep : u - columnStep;
+    return fanRest(fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, u)), fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, other)),
+                   fanLine(sheet, u), fanLine(sheet, other), sheet, u, d);
+}
+
+RestPoint webRest(Limbs limbs, Limb a, Limb b, Sheet sheet, float across, float s) {
+    Station from = station(limbs, a, (sheet.record.startA + s) / a.record.spacing), to = station(limbs, b, (sheet.record.startB + s) / b.record.spacing);
+    float3 chord = to.place - from.place;
+    float width = max(length(chord), 1e-6f), low = 0.8f * from.radius / width, high = 1 - 0.8f * to.radius / width;
+    if (low > high) low = high = low / (low + 1 - high);
+    float w = mix(low, high, across);
+    RestPoint p;
+    p.place = from.place + w * chord;
+    p.across = chord * max(high - low, 1e-3f);
+    p.outward = normalize(mix(from.first / a.record.spacing, to.first / b.record.spacing, w));
+    p.normal = unit(cross(p.across, p.outward), limbs.frame.up.xyz);
+    float fromA = w * width / max(from.radius, 1e-6f) - 1, fromB = (1 - w) * width / max(to.radius, 1e-6f) - 1;
+    p.skin = min(fromA, fromB);
+    p.isB = fromB < fromA;
+    p.arc = (p.isB ? sheet.record.startB : sheet.record.startA) + s;
+    return p;
+}
+
+RestPoint restAt(Limbs limbs, Sheet sheet, float across, float out) {
+    Limb a = limbAt(limbs, sheet.record.limbA);
+    if (sheet.isFan) return fanRest(limbs, a, sheet, across, out);
+    return webRest(limbs, a, limbAt(limbs, sheet.record.limbB), sheet, across, out);
+}
+
+/// How many scallops the margin of a web has, by its width.
+constant float webScallops = 5;
+
+/// A share of its own for each rib or scallop, always the same.
+float4 chanceOf(Sheet sheet, int index, uint use) { return fractions(scatter(scatter(sheet.record.seed, uint(index)), use)); }
+
+/// How far out the rib between two others branches off from one of them, and how far it has grown since: 0 to 1.
+float2 forkOf(Sheet sheet, int k) {
+    float start = sheet.record.gauge * (0.9f + 1.5f * chanceOf(sheet, k, 3).x);
+    float reach = fanLine(sheet, (float(k) + 0.5f) / (ribCount - 1)).reach;
+    return float2(start, smoothstep(0.0f, 1.0f, (reach - start) / (1.6f * sheet.record.gauge)));
+}
+
+/// How far out the sheet ends. Ribs hold the margin, and between them it hangs back.
+float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look) {
+    if (sheet.isFan) {
+        FanLine line = fanLine(sheet, across);
+        float place = saturate(across) * (ribCount - 1);
+        int k = min(int(place), ribCount - 2);
+        float x = place - k, width = sheet.posts->widths[k];
+        float y = fract(2 * x), forked = forkOf(sheet, k).y;
+        float back = mix(4 * x * (1 - x), 2 * y * (1 - y), forked) * (0.75f + 0.5f * chanceOf(sheet, k, 4).x);
+        return line.reach - min(look.scallop * width * back, 0.4f * line.reach);
+    }
+    float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
+    float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f, f = fract(turn * webScallops);
+    float back = min(arch * gap, 0.6f * sheet.length) * sqrt(max(1 - x * x, 0.0f));
+    return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.15f * sheet.length) * 4 * f * (1 - f), 0.05f * sheet.length);
+}
+
+/// How far the tissue stands off from its place at rest. The margin has more of it than room, and folds.
+float foldAt(Sheet sheet, float across, float out, float edge, float spread) {
+    float v = saturate(out / max(edge, 1e-6f)), posts = sheet.isFan ? float(ribCount - 1) : 3, x = across * posts, width = spread / posts;
+    int k = int(floor(x));
+    float f = x - k, a = chanceOf(sheet, k, 7).x - 0.5f;
+    float belly = 0.35f * width * a * sin(M_PI_F * f) * v * (1 - 0.35f * sheet.state.tension);
+    float4 h = fractions(sheet.record.seed) * 2 * M_PI_F;
+    float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.02f);
+    float ruffle = 0.40f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.17f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
+    float bow = sheet.isFan ? 0 : 0.10f * spread * sin(M_PI_F * across) * (h.w > M_PI_F ? 1 : -1) * smoothstep(0.0f, 1.0f, v) * (1 - 0.4f * sheet.state.tension);
+    return clamp(belly + min(width, 2 * sheet.state.size) * surplus * ruffle + bow, -1.5f * sheet.state.size, 1.5f * sheet.state.size);
+}
+
+/// Tissue as it hangs, folds and all.
+struct SheetPoint {
+    float3 place;
+    RestPoint rest;
+    float fold, spread;
+};
+
+SheetPoint hung(RestPoint rest, Sheet sheet, float across, float out, float edge) {
+    SheetPoint p;
+    p.rest = rest;
+    p.spread = length(p.rest.across);
+    p.fold = foldAt(sheet, across, out, edge, p.spread) * smoothstep(0.0f, 2.5f, p.rest.skin);
+    p.place = p.rest.place + p.fold * p.rest.normal;
+    return p;
+}
+
+SheetPoint sheetPoint(Limbs limbs, Sheet sheet, float across, float out, float edge) { return hung(restAt(limbs, sheet, across, out), sheet, across, out, edge); }
+
+/// The light in the sheet: it comes out of the limb, and gathers where tissue is made.
+float sheetHeat(Limbs limbs, Sheet sheet, RestPoint rest, float out, const device LimbFlow *flows, constant LookUniforms &look) {
+    uint index = rest.isB ? sheet.record.limbB : sheet.record.limbA;
+    const device LimbRecord &limb = limbs.records[index];
+    Flow flow = flowAt(flows[index], rest.arc);
+    float reach = 2.5f * sheet.record.gauge;
+    float crest = crestAt(flow.path + max(out, 0.0f), limbs.frame.beat, limbs.frame.beatPart, look) * flow.power * exp(-out / (3 * reach));
+    LimbLife life = lifeOf(limb, limbs.frame);
+    return look.glow * look.pulseGlow * crest * (0.4f + 0.6f * life.vigor);
+}
+
+// MARK: Work before drawing
+
+struct SheetGrid {
+    /// Intervals across and outward.
+    uint columns, rows;
+};
+
+struct SheetItem {
+    uint sheet;
+    /// 1, or less while a level of detail gives way to another.
+    float share;
+};
+
+/// First the distances between posts, for every sheet.
+kernel void sheetPosts(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                       const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                       const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                       const device SheetItem *items [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device SheetPosts *posts [[buffer(12)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    uint index = items[id].sheet;
+    Sheet sheet = sheetAt(sheets[index], frame);
+    Limb limb = limbAt(limbs, sheet.record.limbA);
+    if (!sheet.isFan) {
+        posts[index].widths[0] = length(webRest(limbs, limb, limbAt(limbs, sheet.record.limbB), sheet, 0.5f, sheet.length).across);
+        return;
+    }
+    float3 last = 0;
+    for (int k = 0; k < ribCount; k++) {
+        float u = float(k) / (ribCount - 1);
+        FanLine line = fanLine(sheet, u);
+        float3 end = fanWay(fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, u)), line.course, line.reach);
+        if (k > 0) posts[index].widths[k - 1] = distance(end, last);
+        last = end;
+    }
+}
+
+/// Then the margin, and what a column has in common.
+kernel void sheetEdges(uint2 id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                       const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                       const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                       const device SheetItem *items [[buffer(5)]], constant SheetGrid &grid [[buffer(6)]],
+                       const device SheetRecord *sheets [[buffer(7)]], device SheetColumn *columns [[buffer(8)]],
+                       constant LookUniforms &look [[buffer(10)]], const device SheetPosts *posts [[buffer(12)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    uint index = items[id.y].sheet;
+    Sheet sheet = sheetAt(sheets[index], frame, posts + index);
+    float t = float(id.x) / grid.columns;
+    // Those of a web lie closer toward the limbs, where its margin turns into their direction.
+    device SheetColumn &column = columns[id.y * (grid.columns + 1) + id.x];
+    column.edge = edgeAt(limbs, sheet, sheet.isFan ? t : 0.5f - 0.5f * cos(M_PI_F * t), look);
+    if (!sheet.isFan) return;
+    float other = t < 0.5f ? t + columnStep : t - columnStep;
+    Limb limb = limbAt(limbs, sheet.record.limbA);
+    FanBase here = fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, t)), there = fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, other));
+    (column.place = here.place, column.along = here.along, column.outside = here.outside);
+    (column.nextPlace = there.place, column.nextAlong = there.along, column.nextOutside = there.outside);
+    (column.course = fanLine(sheet, t).course, column.nextCourse = fanLine(sheet, other).course);
+    (column.radius = here.radius, column.whole = here.whole, column.arc = here.arc);
+}
+
+kernel void sheetPlaces(uint3 id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                        const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                        const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                        const device SheetItem *items [[buffer(5)]], constant SheetGrid &grid [[buffer(6)]],
+                        const device SheetRecord *sheets [[buffer(7)]], const device SheetColumn *columns [[buffer(8)]],
+                        device SheetVertex *vertices [[buffer(9)]], constant LookUniforms &look [[buffer(10)]],
+                        const device LimbFlow *flows [[buffer(11)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    Sheet sheet = sheetAt(sheets[items[id.z].sheet], frame);
+    float t = float(id.x) / grid.columns, across = sheet.isFan ? t : 0.5f - 0.5f * cos(M_PI_F * t);
+    const device SheetColumn &column = columns[id.z * (grid.columns + 1) + id.x];
+    float edge = column.edge, out = edge * float(id.y) / grid.rows;
+    RestPoint rest;
+    if (sheet.isFan) {
+        float3 along = column.along, outside = column.outside, nextAlong = column.nextAlong, nextOutside = column.nextOutside;
+        FanBase here = { column.place, along, outside, cross(along, outside), column.radius, column.whole, column.arc };
+        FanBase there = { column.nextPlace, nextAlong, nextOutside, cross(nextAlong, nextOutside), column.radius, column.whole, column.arc };
+        rest = fanRest(here, there, { column.course, 0 }, { column.nextCourse, 0 }, sheet, across, out);
+    } else {
+        rest = restAt(limbs, sheet, across, out);
+    }
+    SheetPoint point = hung(rest, sheet, across, out, edge);
+    device SheetVertex &v = vertices[(id.z * (grid.rows + 1) + id.y) * (grid.columns + 1) + id.x];
+    v.place = point.place;
+    v.normal = point.rest.normal;
+    v.rest = point.rest.place + (frame.eyeCell.xyz - sheet.record.anchor.xyz) + frame.eyeOffset.xyz;
+    v.across = across;
+    v.out = out;
+    v.edge = edge;
+    v.spread = point.spread;
+    v.skin = point.rest.skin;
+    v.heat = sheetHeat(limbs, sheet, point.rest, out, flows, look);
+    v.along = point.rest.arc;
+}
+
+/// Then normals, from where the neighbours have come to lie.
+kernel void sheetNormals(uint3 id [[thread_position_in_grid]], constant SheetGrid &grid [[buffer(6)]], device SheetVertex *vertices [[buffer(9)]]) {
+    device SheetVertex *mine = vertices + id.z * (grid.rows + 1) * (grid.columns + 1);
+    uint wide = grid.columns + 1, left = id.x > 0 ? id.x - 1 : 0, right = min(id.x + 1, grid.columns), low = id.y > 0 ? id.y - 1 : 0, high = min(id.y + 1, grid.rows);
+    uint here = id.y * wide + id.x;
+    // On the first row of a fan's end all lies on one line; there the next one tells.
+    uint row = max(id.y, 1u);
+    float3 across = float3(mine[row * wide + right].place) - float3(mine[row * wide + left].place);
+    float3 outward = float3(mine[high * wide + id.x].place) - float3(mine[low * wide + id.x].place);
+    float3 rest = float3(mine[here].normal);
+    mine[here].normal = unit(cross(across, outward), rest);
+}
+
+// MARK: The sheet itself
+
+struct SheetFragment {
+    float4 position [[position, invariant]];
+    float3 place, normal, rest;
+    float across, out, edge, spread, skin, heat;
+    float share [[flat]];
+    uint sheet [[flat]];
+};
+
+vertex SheetFragment sheetVertex(uint index [[vertex_id]], uint instance [[instance_id]], constant FrameUniforms &frame [[buffer(0)]],
+                                 const device SheetItem *items [[buffer(5)]], constant SheetGrid &grid [[buffer(6)]],
+                                 const device SheetVertex *vertices [[buffer(9)]], constant float4 &shift [[buffer(12)]]) {
+    const device SheetVertex &v = vertices[instance * (grid.rows + 1) * (grid.columns + 1) + index];
+    SheetFragment out;
+    // The places are relative to the eye of the picture. A lamp has another.
+    out.place = v.place + shift.xyz;
+    out.position = frame.clipFromEye * float4(out.place, 1);
+    out.normal = v.normal;
+    out.rest = v.rest;
+    out.across = v.across;
+    out.out = v.out;
+    out.edge = v.edge;
+    out.spread = v.spread;
+    out.skin = v.skin;
+    out.heat = v.heat;
+    out.share = items[instance].share;
+    out.sheet = items[instance].sheet;
+    return out;
+}
+
+/// How brightly the margin glows: while it grows, and faintly as long as it lives.
+float rimHeat(Sheet sheet, constant LookUniforms &look) {
+    float sound = saturate(1.2f * sheet.state.vitality) * (1 - 0.7f * sheet.state.tear);
+    return look.glow * look.rimGlow * sound * mix(0.4f, 1.0f, sheet.state.growing);
+}
+
+/// The matter of a sheet: like that of its limbs, but thinner.
+Tissue sheetTissue(Sheet sheet, constant FrameUniforms &frame, constant LookUniforms &look) {
+    float age = max(ticksSince(frame, sheet.record.bornTick), 0.0f) * frame.timeStep;
+    float mature = 1 - exp(-age / look.matureAge), old = look.aging * (1 - exp(-age / look.oldAge)), fading = 1 - smoothstep(0.0f, 0.5f, sheet.state.vitality);
+    Tissue tissue;
+    tissue.albedo = mix(mix(look.pearl.rgb, look.ivory.rgb, mature), look.champagne.rgb, old);
+    tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.45f, 0.6f * fading);
+    tissue.emission = 0;
+    tissue.openness = 1;
+    tissue.translucency = 1.3f;
+    tissue.sheen = look.sheen * mix(2.0f, 1.0f, mature);
+    tissue.freshness = 1 - mature - old;
+    return tissue;
+}
+
+/// Tissue as it looks at a pixel of the whole picture, in the light and through the air.
+float4 litTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, float2 pixel, constant FrameUniforms &frame, constant LookUniforms &look,
+                 constant ShadowUniforms &shadows, depth2d<float> fineShadow, depth2d<float> wideShadow, texture2d<float> occlusion) {
+    float ambient = hasOcclusion ? occlusionAt(pixel, dot(place, frame.forward.xyz), occlusion).x : 1;
+    KeyLight key = { 1, 1e6f };
+    if (hasShadows) key = keyLight(place, smooth, pixel, frame, shadows, fineShadow, wideShadow, shadowTaps);
+    return float4(sound(throughAir(lightTissue(tissue, place, normal, smooth, key, ambient, frame, look), place, frame, look)), 1);
+}
+
+/// What the tissue of a sheet is like at one place.
+struct Film {
+    /// How much of the pixel firm tissue covers, and how much is left open altogether.
+    float firm, open;
+    /// How far firm tissue stands out there, in units of the world.
+    float height;
+    /// Fibres in the film, and slow clouds in how dense it is.
+    float fibres, cloud;
+    /// Near the margin 1, and further in 0.
+    float margin;
+    /// How fine the lace is for the eye: 1 where its cells are lost in a pixel.
+    float lost;
+};
+
+constexpr sampler tissueSampler(coord::normalized, filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
+
+/// Fibres that run outward with the ribs, or across a web from limb to limb. Where the sheet widens they part.
+float fibresAt(Sheet sheet, float across, float out, float spread, texture2d<float> tangle) {
+    float gauge = sheet.record.gauge;
+    float2 offset = fractions(sheet.record.seed).xy;
+    if (!sheet.isFan) {
+        float2 spot = float2(out, across * spread) / (3.2f * gauge);
+        spot.x += 0.35f * (across - 0.5f) * (across - 0.5f) * spread / gauge;
+        return 0.6f * tangle.sample(tissueSampler, spot + offset).r + 0.5f * tangle.sample(tissueSampler, spot * 2.3f + offset.yx).r;
+    }
+    // Twice as many for each doubling of the width, which follows from the place alone.
+    float level = log2(max(spread / gauge, 0.25f)), whole = floor(level), t = smoothstep(0.2f, 0.8f, level - whole), sum = 0;
+    for (int i = 0; i < 2; i++) {
+        float2 spot = float2(across * exp2(whole + i) * 0.45f, 0.30f * out / gauge) + offset;
+        float found = 0.6f * tangle.sample(tissueSampler, spot).r + 0.5f * tangle.sample(tissueSampler, float2(1.9f, 2.3f) * spot + 0.37f).r;
+        sum += (i == 0 ? 1 - t : t) * found;
+    }
+    return sum;
+}
+
+/// `lace` holds how far a place is from the wall between two cells, and a number for each cell.
+Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3d<float> lace, texture2d<float> tangle) {
+    float gauge = sheet.record.gauge, cell = look.laceCell * gauge;
+    Film film;
+    float back = in.edge - in.out, band = look.laceWidth * min(in.edge, 5 * gauge);
+    film.margin = 1 - smoothstep(0.0f, 1.0f, back / max(band, 1e-6f));
+    // The texture has eight cells on a side.
+    float3 spot = in.rest / (8 * cell);
+    spot += 0.035f * sin(spot.yzx * 9 + 2) + fractions(sheet.record.seed).xyz;
+    float print = max(length(dfdx(in.rest)), length(dfdy(in.rest))) / cell;
+    float2 found = lace.sample(tissueSampler, spot).rg;
+    float wall = found.x, chance = found.y;
+    film.lost = smoothstep(0.35f, 0.9f, print);
+
+    // Openings: toward the margin, in worn tissue everywhere, and wide where it is torn.
+    float worn = sheet.state.perforation * look.laceWear, v = saturate(in.out / max(in.edge, 1e-6f));
+    film.cloud = lace.sample(tissueSampler, spot * 0.37f + 0.2f, level(2.5f)).g;
+    // How far the tissue has drawn together into cords. This has no steps, so the cords have none.
+    float open = film.margin * (0.75f + 0.4f * sheet.state.perforation) + smoothstep(0.35f, 0.95f, worn + 1.6f * (film.cloud - 0.5f) + 0.35f * (v - 0.5f))
+        + 1.2f * sheet.state.tear * smoothstep(0.4f, 0.6f, film.cloud + 0.3f * v);
+    open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
+    // Half the thickness of a wall, as a share of a cell.
+    float thick = mix(0.17f, 0.10f, open), firm = thick * smoothstep(0.12f, 0.55f, open);
+    // Between them each cell opens by itself, from its middle.
+    float hole = mix(0.7f, 1.1f * thick, smoothstep(0.3f, 0.75f, open + 0.5f * (chance - 0.5f)));
+    float soft = max(0.7f * print, 0.02f);
+    film.open = open > 0.02f ? smoothstep(hole - soft, hole + soft, wall) : 0;
+    film.firm = firm > 0 ? 1 - smoothstep(firm - soft, firm + soft, wall) : 0;
+    float r = saturate(1 - wall / max(firm, 1e-4f));
+    film.height = cell * firm * sqrt(r * (2 - r));
+
+    film.fibres = fibresAt(sheet, in.across, in.out, in.spread, tangle);
+    // What comes out of the skin of the limb are its own strands, which part and thin out into film.
+    float root = 1 - smoothstep(-0.1f, look.rootReach, in.skin), strand = smoothstep(1.05f - 1.1f * root, 1.25f - 1.1f * root, film.fibres);
+    film.firm = max(film.firm, strand * step(0.01f, root));
+    film.height = max(film.height, 0.03f * gauge * strand * film.fibres);
+    return film;
+}
+
+/// The same samples in every pass that asks.
+uint samplesOf(float coverage, float2 pixel) { return samplesCovered(coverage, pixel); }
+
+fragment FineMask sheetDepthFragment(SheetFragment in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
+                                     const device SheetRecord *sheets [[buffer(7)]], texture3d<float> lace [[texture(4)]], texture2d<float> tangle [[texture(5)]]) {
+    Sheet sheet = sheetAt(sheets[in.sheet], frame);
+    Film film = filmAt(sheet, in, look, lace, tangle);
+    return { samplesOf(film.firm * (1 - film.lost) * smoothstep(0.0f, 0.4f, sheet.shown), in.position.xy + frame.corner) };
+}
+
+/// What the lamp sees of a sheet: firm tissue, and of the film a part of its texels, which soft shadows blend.
+fragment void sheetShadowFragment(SheetFragment in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
+                                  const device SheetRecord *sheets [[buffer(7)]], texture3d<float> lace [[texture(4)]], texture2d<float> tangle [[texture(5)]]) {
+    Sheet sheet = sheetAt(sheets[in.sheet], frame);
+    Film film = filmAt(sheet, in, look, lace, tangle);
+    uint2 spot = uint2(in.position.xy) & 3;
+    float dither = (float(((spot.x ^ spot.y) & 1) * 8 + (spot.y & 1) * 4 + (((spot.x ^ spot.y) >> 1) & 1) * 2 + ((spot.y >> 1) & 1)) + 0.5f) / 16;
+    float cover = max(film.firm * 0.9f, (1 - film.open) * look.filmShadow) * sheet.shown;
+    if (cover < dither) discard_fragment();
+}
+
+/// Bends a normal by how a height above the surface changes from pixel to pixel.
+float3 embossed(float3 normal, float3 place, float height) {
+    float3 dx = dfdx(place), dy = dfdy(place), a = cross(dy, normal), b = cross(normal, dx);
+    float size = dot(dx, a);
+    float3 slope = (size < 0 ? -1.0f : 1.0f) * (dfdx(height) * a + dfdy(height) * b);
+    return normalize(max(abs(size), 1e-12f) * normal - slope);
+}
+
+float3 facing(float3 normal, float3 view) { return dot(normal, view) < 0 ? -normal : normal; }
+
+fragment float4 sheetFirmFragment(SheetFragment in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
+                                  constant ShadowUniforms &shadows [[buffer(3)]], const device SheetRecord *sheets [[buffer(7)]],
+                                  depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
+                                  texture2d<float> occlusion [[texture(2)]], texture3d<float> lace [[texture(4)]], texture2d<float> tangle [[texture(5)]]) {
+    Sheet sheet = sheetAt(sheets[in.sheet], frame);
+    Film film = filmAt(sheet, in, look, lace, tangle);
+    float3 view = -normalize(in.place), smooth = facing(unit(in.normal, view), view), normal = facing(embossed(smooth, in.place, film.height), view);
+    Tissue tissue = sheetTissue(sheet, frame, look);
+    tissue.albedo *= 0.86f + 0.28f * saturate(film.fibres);
+    float amber = film.margin * film.margin * rimHeat(sheet, look) * 0.5f + in.heat;
+    tissue.emission = emberColor(amber, look) * 0.6f;
+    // What glows inside looks amber also in the light.
+    tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.8f * amber));
+    return litTissue(tissue, in.place, normal, smooth, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
+}
+
+struct FilmColor {
+    /// Light that comes from the film, and what share of the light from behind it keeps back, by colour.
+    float4 light [[color(0), index(0)]];
+    float4 kept [[color(0), index(1)]];
+};
+
+/// The film itself. It lets through what is behind it. What it adds and what it keeps back do not depend much on
+/// the order in which several are drawn, so they are not sorted, and nothing leaps when the eye moves.
+fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
+                                     constant ShadowUniforms &shadows [[buffer(3)]], const device SheetRecord *sheets [[buffer(7)]],
+                                     depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
+                                     depth2d<float> scene [[texture(3)]], texture3d<float> lace [[texture(4)]], texture2d<float> tangle [[texture(5)]]) {
+    Sheet sheet = sheetAt(sheets[in.sheet], frame);
+    Film film = filmAt(sheet, in, look, lace, tangle);
+    float distance = dot(in.place, frame.forward.xyz), blur = abs(blurAt(distance, frame));
+    float detail = 1 - smoothstep(1.5f, 5.0f, blur);
+    float3 view = -normalize(in.place), normal = facing(unit(in.normal, view), view);
+    float slant = max(abs(dot(normal, view)), 0.18f);
+    float fibres = mix(0.35f, film.fibres, detail);
+
+    // The thicker and the more aslant, the less gets through.
+    float body = look.filmDensity * (0.55f + 0.9f * film.cloud) * (0.6f + 8 * sheet.state.thickness / max(sheet.state.size, 1e-6f));
+    body += look.fibreDensity * fibres + 0.35f * look.filmDensity * film.margin;
+    // It clings to what it meets.
+    float2 pixel = in.position.xy;
+    float behind = near / max(scene.read(uint2(pixel)), 1e-12f) - distance;
+    float touch = behind > 0 ? 1 - smoothstep(0.0f, 0.30f * sheet.record.gauge, behind) : 0;
+    body += 0.8f * touch * touch * (0.3f + 0.7f * fibres);
+    float cover = 1 - exp(-body / slant);
+    // Where walls are too fine to be drawn one by one, they are here.
+    cover = mix(cover, 0.85f, film.firm * film.lost);
+    cover *= (1 - film.open) * sheet.shown * in.share;
+    if (cover < 0.002f) discard_fragment();
+
+    KeyLight key = { 1, 1e6f };
+    if (hasShadows) key = keyLight(in.place, dot(normal, frame.light.xyz) < 0 ? -normal : normal, pixel + frame.corner, frame, shadows, fineShadow, wideShadow, max(shadowTaps / 2, 4));
+    float toward = dot(normal, frame.light.xyz), front = saturate(toward), through = saturate(-toward);
+    float3 forward = view * -1;
+    float ahead = pow(saturate(dot(forward, frame.light.xyz) * 0.5f + 0.5f), 3.0f);
+    Tissue tissue = sheetTissue(sheet, frame, look);
+    float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y);
+    // Fibres are paler than the film that holds them.
+    tissue.albedo *= 0.55f + 0.9f * fibres;
+    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.22f * front + 0.10f + look.filmGlow * through * (0.35f + ahead)) + 1.1f * around);
+    // Pearl, where one looks along it: a breath of rose and blue that changes with the angle and the thickness.
+    float edge = 1 - abs(dot(normal, view)), grazing = edge * edge * edge;
+    float3 pearl = 0.5f + 0.5f * cos(2 * M_PI_F * (1.6f * edge + 0.9f * film.cloud + float3(0.0f, 0.36f, 0.62f)));
+    color += look.pearl.rgb * mix(float3(0.6f), pearl, 0.65f) * look.filmPearl * grazing * (0.35f * key.share * dot(look.key.rgb, 0.33f) + around.g);
+    float3 between = normalize(frame.light.xyz + view);
+    color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
+    // Warm light from the limb and from the margin.
+    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.22f * film.margin * film.margin + 0.015f);
+    color += look.ember.rgb * warm;
+
+    float3 seen = throughAir(color, in.place, frame, look);
+    float3 kept = cover * mix(float3(0.86f, 0.93f, 1.0f), float3(1), cover);
+    FilmColor out;
+    out.light = float4(sound(seen) * cover, 1);
+    // It is as sharp as it is itself, whatever is behind.
+    out.kept = float4(kept, saturate(2.5f * cover) * detail);
+    return out;
+}

@@ -39,6 +39,9 @@ final class LimbForm {
     private var lifeBefore = LimbLife(), life = LimbLife()
     private var lifeTick: Int?
     private static let lifeEase = 30
+    private var endLength: Float = 0
+    /// As last sent.
+    var ending: Float { life.ending }
 
     // What the latest update has changed.
     private(set) var firstNewShape = 0
@@ -250,9 +253,9 @@ final class LimbForm {
 
     /// The organism takes stock every few seconds, and tells of small changes later or not at all. So
     /// that nothing leaps, a limb goes over to its present state from the one in which it is shown.
-    private func updateLife(from branch: Branch, start: Int) {
+    private func updateLife(from branch: Branch, start: Int, ending: Float) {
         let now = LimbLife(glow: Float(branch.glow), vigor: Float(branch.vigor), damage: Float(branch.damage), porosity: Float(branch.porosity),
-                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0)
+                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending)
         if let lifeTick {
             let share = min(Double(start - lifeTick) / Double(Self.lifeEase), 1)
             lifeBefore = lifeBefore.mixed(with: life, Float(share))
@@ -262,8 +265,9 @@ final class LimbForm {
         (life, lifeTick) = (now, start)
     }
 
-    func record(of branch: Branch, tick: Int) -> LimbRecord {
-        updateLife(from: branch, start: tick - lengthTicks)
+    /// `ending` says how far it has given up its own end for that of a fan, which it does over the last `endLength`.
+    func record(of branch: Branch, tick: Int, ending: (share: Float, length: Float)) -> LimbRecord {
+        updateLife(from: branch, start: tick - lengthTicks, ending: ending.share)
         var record = LimbRecord()
         record.nodeCount = UInt32(count)
         record.spacing = Float(spacing)
@@ -278,6 +282,9 @@ final class LimbForm {
         (record.rootTick, record.rootTicks) = change(since: rootTick, over: rootTicks)
         record.rootBefore = rootBefore
         record.root = rooting.shape
+        // Kept while the end comes back.
+        if ending.length > 0 { endLength = ending.length }
+        record.endLength = endLength
         record.bornTick = SceneClock.tick(ofBirth: branch.bornAt, timeStep: timeStep, now: tick)
         record.pathDistance = Float(branch.pathDistanceAtBase)
         record.scale = Float(branch.scale)

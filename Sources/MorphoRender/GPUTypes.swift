@@ -60,12 +60,15 @@ struct LimbLife: Equatable {
     var decay: Float = 0
     /// 1 while its tip grows, or else 0.
     var growing: Float = 0
+    /// How far its end has gone over into the fan around it, see `LimbRecord.endLength`.
+    var ending: Float = 0
 
     func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
         // Without key paths, which take long: this is done for every limb in every frame.
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }
         return LimbLife(glow: mix(glow, other.glow), vigor: mix(vigor, other.vigor), damage: mix(damage, other.damage),
-                        porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing))
+                        porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing),
+                        ending: mix(ending, other.ending))
     }
 }
 
@@ -94,9 +97,7 @@ struct LimbRecord: Equatable {
     var rootBefore = LimbRoot()
     var root = LimbRoot()
 
-    /// The radius is multiplied by `endScale` at the tip, and by a factor rising to 1 over the last
-    /// `endLength`. For limbs that run out into sheets; no effect at length 0.
-    var endScale: Float = 1
+    /// Over this length before its tip a limb runs out into a fan, as far as `LimbLife.ending` says. No effect at 0.
     var endLength: Float = 0
 
     // Not used by the geometry.
@@ -117,6 +118,123 @@ struct LimbRecord: Equatable {
     var seed: UInt32 = 0
 
     static let noLimb = UInt32.max
+}
+
+/// The condition of a sheet, as `Membrane` and `Fan` have it.
+struct SheetState: Equatable {
+    var tension: Float = 0, perforation: Float = 0, ruffle: Float = 0, vitality: Float = 0
+    var tear: Float = 0, thickness: Float = 0, size: Float = 0
+    /// 1 while its margin moves on, or else 0.
+    var growing: Float = 0
+
+    func mixed(with other: SheetState, _ t: Float) -> SheetState {
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * t }
+        return SheetState(tension: mix(tension, other.tension), perforation: mix(perforation, other.perforation), ruffle: mix(ruffle, other.ruffle),
+                          vitality: mix(vitality, other.vitality), tear: mix(tear, other.tear), thickness: mix(thickness, other.thickness),
+                          size: mix(size, other.size), growing: mix(growing, other.growing))
+    }
+}
+
+/// Something for each rib of a fan. An array in the shaders.
+struct PerRib<Value: Equatable>: Equatable {
+    var v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12: Value
+
+    init(_ value: (Int) -> Value) {
+        (v0, v1, v2, v3, v4, v5, v6) = (value(0), value(1), value(2), value(3), value(4), value(5), value(6))
+        (v7, v8, v9, v10, v11, v12) = (value(7), value(8), value(9), value(10), value(11), value(12))
+    }
+
+    subscript(index: Int) -> Value { withUnsafeBytes(of: self) { $0.bindMemory(to: Value.self)[index] } }
+}
+
+/// Everything about one web or fan. Where its tissue lies follows from the limbs that bear it.
+struct SheetRecord: Equatable {
+    /// A point of the grid of `NodeStore.originGrid` near its root. The lace is cut relative to this.
+    var anchor = SIMD4<Float>.zero
+    /// Of the ribs of a fan: `lean`, `lift` and `bend`, see `Fan.Course`.
+    var courses = PerRib { _ in SIMD4<Float>.zero }
+    /// How far they reach: before the latest growth, and after.
+    var reaches = PerRib { _ in SIMD2<Float>.zero }
+    /// See below, and the indices of the limbs. A fan has but the first.
+    var kind: UInt32 = 0
+    var limbA: UInt32 = 0, limbB: UInt32 = 0
+    var seed: UInt32 = 0
+    /// Where it begins on each of them, as arc lengths.
+    var startA: Float = 0, startB: Float = 0
+    /// How far a web has grown; the length of the root of a fan, which never changes.
+    var lengthBefore: Float = 0, length: Float = 0
+    var azimuth: Float = 0
+    /// `Fan.gauge`, or the size with which a web began.
+    var gauge: Float = 0
+    var scale: Float = 0
+    var bornTick: Int32 = 0
+    /// When it began to go over to its present reach, and to its present condition, and how long that takes.
+    var growthTick: Int32 = 0
+    var growthTicks: Float = 0
+    var stateTick: Int32 = 0
+    var stateTicks: Float = 0
+    var before = SheetState(), now = SheetState()
+
+    static let web: UInt32 = 0, frill: UInt32 = 1, side: UInt32 = 2, end: UInt32 = 3
+}
+
+/// A corner of a sheet as the GPU works it out for every frame, see `Membrane.metal`.
+struct SheetVertex {
+    var place: PackedVector, normal: PackedVector, rest: PackedVector
+    var across: Float, out: Float, edge: Float, spread: Float, skin: Float, heat: Float, along: Float
+}
+
+/// See `Membrane.metal`, where alone these are used.
+struct SheetPosts {
+    var widths: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
+}
+
+struct SheetColumn {
+    var place: PackedVector, along: PackedVector, outside: PackedVector
+    var nextPlace: PackedVector, nextAlong: PackedVector, nextOutside: PackedVector
+    /// To begin at a multiple of 16 bytes.
+    var room: SIMD2<Float>
+    var course: SIMD4<Float>, nextCourse: SIMD4<Float>
+    var radius: Float, whole: Float, arc: Float, edge: Float
+}
+
+/// A sheet to draw, and one with how fine a grid.
+struct SheetItem: Equatable {
+    var sheet: UInt32
+    var share: Float
+}
+
+struct SheetGrid: Hashable {
+    var columns: UInt32
+    var rows: UInt32
+}
+
+/// A rib, rim, thread or hair to draw. `owner` is a sheet, or a limb for those at tips.
+struct StrandItem: Equatable {
+    var owner: UInt32
+    var kind: UInt32
+    var index: UInt32
+    var share: Float
+
+    static let rib: UInt32 = 0, fork: UInt32 = 1, rim: UInt32 = 2, thread: UInt32 = 3
+    static let arc: UInt32 = 4, webRim: UInt32 = 5, webThread: UInt32 = 6, hair: UInt32 = 7, bud: UInt32 = 8
+}
+
+/// Intervals along a strand, and corners around it.
+struct StrandGrid: Hashable {
+    var points: UInt32
+    var sides: UInt32
+}
+
+/// A place on the axis of a strand, as the GPU works it out for every frame.
+struct StrandPoint {
+    var place: PackedVector
+    var radius: Float
+    var forth: PackedVector
+    var along: Float
+    var side: PackedVector
+    var heat: Float
+    var share: Float, tone: Float, cool: Float, light: Float
 }
 
 /// One line of a collar, from its upper ring down to the host's skin, as the GPU works it out for

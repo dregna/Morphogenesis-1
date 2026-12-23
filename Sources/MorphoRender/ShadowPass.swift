@@ -77,6 +77,9 @@ final class ShadowPass {
         return result
     }
 
+    /// What the finer map shows, for whoever else casts shadows.
+    var nearby: Frustum { spaces[0].frustum(spaces[0].whole) }
+
     /// `choose` may run on several threads, each with an index of its own.
     var choices: Int { views.count }
     func choose(_ index: Int, from limbs: ContiguousArray<NodeStore.Limb>) {
@@ -86,7 +89,9 @@ final class ShadowPass {
     func prepare(slot: Int) throws { for view in views { try view.prepare(slot: slot) } }
     func fill(slot: Int) { for view in views { view.fill(slot: slot) } }
 
-    func draw(slot: Int, limbs: [MTLBuffer], indices: [MTLBuffer], into commands: MTLCommandBuffer, timer: PassTimer?) {
+    /// `others` adds what is no limb to a map.
+    func draw(slot: Int, limbs: [MTLBuffer], indices: [MTLBuffer], into commands: MTLCommandBuffer, timer: PassTimer?,
+              others: (FrameUniforms, MTLRenderCommandEncoder) -> Void) {
         for (index, view) in views.enumerated() {
             let pass = MTLRenderPassDescriptor()
             pass.depthAttachment.texture = maps[index]
@@ -98,6 +103,9 @@ final class ShadowPass {
             timer?.start("shadows", encoder)
             encoder.setDepthStencilState(depthState)
             view.draw(frames[index], slot: slot, limbs: limbs, indices: indices, with: encoder) { _ in pipeline }
+            timer?.stop(encoder)
+            timer?.start("shadows of sheets", encoder)
+            others(frames[index], encoder)
             timer?.stop(encoder)
             encoder.endEncoding()
         }

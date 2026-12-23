@@ -47,6 +47,10 @@ public struct RenderStats: Equatable {
     public var drawCalls = 0
     public var visibleLimbs = 0
     public var limbs = 0
+    /// Webs and fans in view, and the strands and hairs that are drawn one by one.
+    public var visibleSheets = 0
+    public var strands = 0
+    public var sheetTriangles = 0
     /// Seconds in which the processor chose what to draw, and worked out the energy in the limbs.
     public var cullTime = 0.0
     /// Copied to the GPU for it.
@@ -91,10 +95,12 @@ public final class Renderer {
     private var timeStep = 0.1
 
     let store: NodeStore
+    let sheetStore: MembraneStore
     /// What the picture shows. The shadows have their own.
     private let picture: LimbView
     private let shadows: ShadowPass
     private let occlusion: OcclusionPass
+    private let filaments: FilamentPass
     private let post: PostChain
     private let library: MTLLibrary
     private let indexBuffers: [MTLBuffer]
@@ -103,7 +109,7 @@ public final class Renderer {
     private let fineDepthPipeline: MTLRenderPipelineState
     private let airPipeline: MTLRenderPipelineState
     private let hairPipeline: MTLRenderPipelineState
-    private var surfacePipelines: [SurfaceParts: MTLRenderPipelineState] = [:]
+    private var surfacePipelines: [SurfaceParts: SurfacePipelines] = [:]
     /// `LimbFlow`s of all limbs, for each frame in flight.
     private var flowBuffers: [MTLBuffer]
     private let columnPipeline: MTLComputePipelineState
@@ -118,6 +124,14 @@ public final class Renderer {
     private struct SurfaceParts: Hashable {
         var hasShadows: Bool, hasOcclusion: Bool, shadowTaps: Int
     }
+
+    private struct SurfacePipelines {
+        let limbs: MTLRenderPipelineState
+        let sheets: SheetPipelines.Surface
+    }
+
+    /// How what is drawn goes together with what is behind it.
+    enum Blending { case none, covers, filters }
 
     /// The latest frame, which the caller has to commit, and what to do if that does not happen.
     private var latestFrame: (commands: MTLCommandBuffer, hasUploads: Bool, finish: Once)?
@@ -139,19 +153,21 @@ public final class Renderer {
         guard let queue = device.makeCommandQueue() else { throw RenderError.failed("the GPU gives no command queue") }
         self.queue = queue
         store = try NodeStore(device: device)
+        sheetStore = try MembraneStore(device: device, staging: store.staging)
         picture = try LimbView(device: device, framesInFlight: Self.framesInFlight, hasCollars: true)
         indexBuffers = try LimbView.indexBuffers(device)
         flowBuffers = try (0..<Self.framesInFlight).map { _ in try Self.flowBuffer(device, count: 1 << 12) }
         library = try ShaderLibrary.make(device: device)
         shadows = try ShadowPass(device: device, library: library, framesInFlight: Self.framesInFlight)
         occlusion = try OcclusionPass(device: device, library: library)
+        filaments = try FilamentPass(device: device, library: library, queue: queue, framesInFlight: Self.framesInFlight)
         post = try PostChain(device: device, library: library)
         columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
         placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
         depthPipeline = try Self.limbPipeline(device, library, nil, vertex: "depthVertex")
         fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"), vertex: "depthVertex")
         airPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "airFragment"), vertex: "airVertex", hasColor: true)
-        hairPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "hairFragment"), vertex: "hairVertex", hasColor: true, blends: true)
+        hairPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "hairFragment"), vertex: "hairVertex", hasColor: true, blending: .covers)
         // The far end is at 0, where floats are finest.
         depthStates = (Self.depthState(device, .greater, writes: true), Self.depthState(device, .equal, writes: false),
                        Self.depthState(device, .greater, writes: false))
@@ -172,14 +188,21 @@ public final class Renderer {
         return device.makeDepthStencilState(descriptor: depth)!
     }
 
-    private static func limbPipeline(_ device: MTLDevice, _ library: MTLLibrary, _ fragment: MTLFunction?, vertex: String = "surfaceVertex",
-                                     hasColor: Bool = false, blends: Bool = false) throws -> MTLRenderPipelineState {
+    static func limbPipeline(_ device: MTLDevice, _ library: MTLLibrary, _ fragment: MTLFunction?, vertex: String = "surfaceVertex",
+                                     hasColor: Bool = false, blending: Blending = .none) throws -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = fragment?.name ?? vertex
         descriptor.vertexFunction = library.makeFunction(name: vertex)
         descriptor.fragmentFunction = fragment
         if hasColor { descriptor.colorAttachments[0].pixelFormat = colorFormat }
-        if blends {
+        if blending == .filters {
+            // The second colour says what share of each colour is kept back, and of what is left of the background.
+            descriptor.colorAttachments[0].isBlendingEnabled = true
+            descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSource1Color
+            descriptor.colorAttachments[0].sourceAlphaBlendFactor = .zero
+            descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSource1Alpha
+        }
+        if blending == .covers {
             // The colour comes multiplied with its share. The fourth channel keeps what is left of what is behind.
             descriptor.colorAttachments[0].isBlendingEnabled = true
             descriptor.colorAttachments[0].sourceAlphaBlendFactor = .zero
@@ -206,14 +229,15 @@ public final class Renderer {
         return try device.makeRenderPipelineState(descriptor: descriptor)
     }
 
-    private func surfacePipeline(_ parts: SurfaceParts) throws -> MTLRenderPipelineState {
+    private func surfacePipeline(_ parts: SurfaceParts) throws -> SurfacePipelines {
         if let known = surfacePipelines[parts] { return known }
         let constants = MTLFunctionConstantValues()
         var (hasShadows, hasOcclusion, taps) = (parts.hasShadows, parts.hasOcclusion, Int32(parts.shadowTaps))
         constants.setConstantValue(&hasShadows, type: .bool, index: 0)
         constants.setConstantValue(&hasOcclusion, type: .bool, index: 1)
         constants.setConstantValue(&taps, type: .int, index: 2)
-        let made = try Self.limbPipeline(device, library, library.makeFunction(name: "surfaceFragment", constantValues: constants), hasColor: true)
+        let made = SurfacePipelines(limbs: try Self.limbPipeline(device, library, library.makeFunction(name: "surfaceFragment", constantValues: constants), hasColor: true),
+                                    sheets: try SheetPipelines.surface(device, library, constants))
         surfacePipelines[parts] = made
         return made
     }
@@ -221,7 +245,7 @@ public final class Renderer {
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
-        stats.geometryBytes = store.bufferBytes + picture.bytes + shadows.geometryBytes + (indexBuffers + flowBuffers).reduce(0) { $0 + $1.length }
+        stats.geometryBytes = store.bufferBytes + sheetStore.records.buffer.length + filaments.bytes + picture.bytes + shadows.geometryBytes + (indexBuffers + flowBuffers).reduce(0) { $0 + $1.length }
         stats.targetBytes = (targets?.bytes ?? 0) + shadows.bytes + occlusion.bytes + post.bytes
         stats.stagingBytes = store.staging.allocatedBytes
         stats.gpuTime = gpuTime.value
@@ -243,6 +267,7 @@ public final class Renderer {
         timeStep = delta.timeStep
         do {
             try store.apply(delta)
+            try sheetStore.apply(delta, limbs: store)
             if store.staging.pendingBytes > mostPending { try upload() }
         } catch {
             // Done by half. What is pending is of no use any more, and its memory may be what is missing.
@@ -306,13 +331,16 @@ public final class Renderer {
                 return uniforms
             }
         }
-        let start = DispatchTime.now().uptimeNanoseconds
+        let start = DispatchTime.now().uptimeNanoseconds, lookUniforms = LookUniforms(look)
         let limbs = store.limbs, detail = Culling.Detail(largestTurn: profile.largestTurn), frustum = space.frustum(space.whole)
-        DispatchQueue.concurrentPerform(iterations: hasShadows ? 1 + shadows.choices : 1) { index in
+        DispatchQueue.concurrentPerform(iterations: hasShadows ? 2 + shadows.choices : 2) { index in
             if index == 0 {
                 picture.choose(from: limbs, frustum: frustum, frame: uniforms, detail: detail)
+            } else if index == 1 {
+                filaments.choose(from: sheetStore, limbs: limbs, frustum: frustum, frame: uniforms, lamp: hasShadows ? shadows.nearby : nil,
+                                 look: lookUniforms, profile: profile)
             } else {
-                shadows.choose(index - 1, from: limbs)
+                shadows.choose(index - 2, from: limbs)
             }
         }
         let flows = store.flows(at: uniforms)
@@ -322,6 +350,7 @@ public final class Renderer {
         let slot = frame % Self.framesInFlight
         if let error = injected.preparation { throw error }
         try picture.prepare(slot: slot)
+        try filaments.prepare(slot: slot, sheets: sheetStore)
         if hasShadows { try shadows.prepare(slot: slot) }
         if flowBuffers[slot].length < flows.count * MemoryLayout<LimbFlow>.stride {
             flowBuffers[slot] = try Self.flowBuffer(device, count: flows.count * 3 / 2)
@@ -330,6 +359,7 @@ public final class Renderer {
         latest.pieces = picture.culling.pieceCount
         latest.drawCalls = picture.batches.count
         latest.visibleLimbs = picture.culling.visibleLimbs
+        (latest.visibleSheets, latest.strands, latest.sheetTriangles) = filaments.counts
 
         // Nothing throws after this.
         available.wait()
@@ -364,24 +394,28 @@ public final class Renderer {
             timer?.stop(encoder)
             encoder.endEncoding()
         }
+        filaments.fill(slot: slot)
+        filaments.shape(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer,
+                        flows: flowBuffers[slot], look: lookUniforms, into: commands, timer: timer)
         if hasShadows {
             shadows.fill(slot: slot)
-            shadows.draw(slot: slot, limbs: limbBuffers, indices: indexBuffers, into: commands, timer: timer)
+            shadows.draw(slot: slot, limbs: limbBuffers, indices: indexBuffers, into: commands, timer: timer) { lamp, encoder in
+                filaments.drawShadows(lamp, eye: uniforms, slot: slot, sheets: sheetStore.records.buffer, look: lookUniforms, with: encoder)
+            }
         }
 
         // First only what is in front, so that each pixel is given its material once, and so that
         // it is known how closely limbs crowd.
         let frames = tiles.map { self.uniforms(space, light: toLight, tile: $0, simTime: simTime) }
         for (tile, frame) in zip(tiles, frames) {
-            drawDepth(frame, tile: tile, slot: slot, targets: targets, into: commands, timer: timer)
+            drawDepth(frame, tile: tile, slot: slot, look: lookUniforms, targets: targets, into: commands, timer: timer)
             if tiles.count > 1 { targets.keep(tile, color: false, into: commands) }
         }
         if hasOcclusion {
             occlusion.encode(depth: targets.depth, space: space, look: look, taps: profile.occlusionTaps, into: commands, timer: timer)
         }
-        let lookUniforms = LookUniforms(look)
         for (tile, frame) in zip(tiles, frames) {
-            if tiles.count > 1 { drawDepth(frame, tile: tile, slot: slot, targets: targets, into: commands, timer: timer) }
+            if tiles.count > 1 { drawDepth(frame, tile: tile, slot: slot, look: lookUniforms, targets: targets, into: commands, timer: timer) }
             drawSurface(frame, space: space, tile: tile, slot: slot, pipeline: surface, look: lookUniforms, lamp: lamp, targets: targets,
                         into: commands, timer: timer)
             if tiles.count > 1 { targets.keep(tile, color: true, into: commands) }
@@ -416,7 +450,7 @@ public final class Renderer {
         return (SIMD3<Double>(low + high) / 2, max(Double(simd_length(high - low)) / 2, 1e-3))
     }
 
-    private func drawDepth(_ uniforms: FrameUniforms, tile: Tile, slot: Int, targets: Targets, into commands: MTLCommandBuffer, timer: PassTimer?) {
+    private func drawDepth(_ uniforms: FrameUniforms, tile: Tile, slot: Int, look: LookUniforms, targets: Targets, into commands: MTLCommandBuffer, timer: PassTimer?) {
         let pass = MTLRenderPassDescriptor()
         pass.depthAttachment.texture = targets.depthSamples
         pass.depthAttachment.resolveTexture = targets.depthTile
@@ -434,10 +468,13 @@ public final class Renderer {
             $0.level <= 3 ? fineDepthPipeline : depthPipeline
         }
         timer?.stop(encoder)
+        timer?.start("depth of sheets", encoder)
+        filaments.drawDepth(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer, look: look, with: encoder)
+        timer?.stop(encoder)
         encoder.endEncoding()
     }
 
-    private func drawSurface(_ uniforms: FrameUniforms, space: ViewSpace, tile: Tile, slot: Int, pipeline: MTLRenderPipelineState, look: LookUniforms,
+    private func drawSurface(_ uniforms: FrameUniforms, space: ViewSpace, tile: Tile, slot: Int, pipeline: SurfacePipelines, look: LookUniforms,
                              lamp: ShadowUniforms, targets: Targets, into commands: MTLCommandBuffer, timer: PassTimer?) {
         var uniforms = uniforms, look = look, lamp = lamp
         let pass = MTLRenderPassDescriptor()
@@ -460,7 +497,12 @@ public final class Renderer {
         for (index, map) in shadows.maps.enumerated() { encoder.setFragmentTexture(map, index: index) }
         encoder.setFragmentTexture(profile.occlusionTaps > 0 ? occlusion.result : nil, index: 2)
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 9)
-        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline }
+        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline.limbs }
+        timer?.stop(encoder)
+        timer?.start("strands", encoder)
+        encoder.setFragmentTexture(targets.depthTile, index: 3)
+        filaments.drawSurface(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer, look: look, pipelines: pipeline.sheets, with: encoder)
+        timer?.stop(encoder)
 
         // The air, wherever there is nothing else.
         let (low, high) = space.window(tile)
@@ -469,13 +511,16 @@ public final class Renderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         encoder.setVertexBytes(&window, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        timer?.stop(encoder)
 
-        // They let through what is behind them, so they come last.
+        // These let through what is behind them, so they come last.
+        encoder.setDepthStencilState(depthStates.before)
+        timer?.start("film", encoder)
+        filaments.drawFilm(uniforms, slot: slot, pipelines: pipeline.sheets, with: encoder)
+        timer?.stop(encoder)
         if profile.hasHairs {
             timer?.start("hairs", encoder)
-            encoder.setDepthStencilState(depthStates.before)
             encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 9)
+            encoder.setCullMode(.back)
             picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { grid in
                 Self.hairGrids.contains(grid) ? hairPipeline : nil
             }

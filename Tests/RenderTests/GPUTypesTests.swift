@@ -23,13 +23,13 @@ struct GPUTypesTests {
             Layout(LimbRoot.self, [("exit", \.exit), ("end", \.end), ("seat", \.seat), ("width", \.width)]),
             Layout(LimbLife.self, [
                 ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
-                ("growing", \.growing),
+                ("growing", \.growing), ("ending", \.ending),
             ]),
             Layout(LimbRecord.self, [
                 ("firstNode", \.firstNode), ("nodeCount", \.nodeCount), ("host", \.host), ("spacing", \.spacing),
                 ("lengthBefore", \.lengthBefore), ("length", \.length), ("lengthTick", \.lengthTick), ("lengthTicks", \.lengthTicks),
                 ("girthTick", \.girthTick), ("girthTicks", \.girthTicks), ("rootTick", \.rootTick), ("rootTicks", \.rootTicks),
-                ("rootBefore", \.rootBefore), ("root", \.root), ("endScale", \.endScale), ("endLength", \.endLength),
+                ("rootBefore", \.rootBefore), ("root", \.root), ("endLength", \.endLength),
                 ("bornTick", \.bornTick), ("pathDistance", \.pathDistance), ("scale", \.scale), ("state", \.state),
                 ("generation", \.generation), ("lifeTick", \.lifeTick), ("lifeTicks", \.lifeTicks),
                 ("lifeBefore", \.lifeBefore), ("life", \.life),
@@ -63,10 +63,31 @@ struct GPUTypesTests {
                 ("middle", \.middle), ("perPixel", \.perPixel), ("reach", \.reach), ("contactReach", \.contactReach), ("strength", \.strength), ("taps", \.taps),
             ]),
             Layout(LensUniforms.self, [("widest", \.widest), ("taps", \.taps)]),
+            Layout(SheetState.self, [("tension", \.tension), ("perforation", \.perforation), ("ruffle", \.ruffle), ("vitality", \.vitality), ("tear", \.tear), ("thickness", \.thickness), ("size", \.size), ("growing", \.growing)]),
+            Layout(SheetRecord.self, [
+                ("anchor", \.anchor), ("courses", \.courses), ("reaches", \.reaches), ("kind", \.kind), ("limbA", \.limbA), ("limbB", \.limbB), ("seed", \.seed), ("startA", \.startA), ("startB", \.startB),
+                ("lengthBefore", \.lengthBefore), ("length", \.length), ("azimuth", \.azimuth), ("gauge", \.gauge), ("scale", \.scale), ("bornTick", \.bornTick), ("growthTick", \.growthTick), ("growthTicks", \.growthTicks),
+                ("stateTick", \.stateTick), ("stateTicks", \.stateTicks), ("before", \.before), ("now", \.now),
+            ]),
+            Layout(SheetPosts.self, [("widths", \.widths)]),
+            Layout(SheetColumn.self, [
+                ("place", \.place), ("along", \.along), ("outside", \.outside), ("nextPlace", \.nextPlace), ("nextAlong", \.nextAlong), ("nextOutside", \.nextOutside), ("course", \.course), ("nextCourse", \.nextCourse),
+                ("radius", \.radius), ("whole", \.whole), ("arc", \.arc), ("edge", \.edge),
+            ]),
+            Layout(SheetVertex.self, [
+                ("place", \.place), ("normal", \.normal), ("rest", \.rest), ("across", \.across), ("out", \.out), ("edge", \.edge), ("spread", \.spread), ("skin", \.skin), ("heat", \.heat), ("along", \.along),
+            ]),
+            Layout(SheetItem.self, [("sheet", \.sheet), ("share", \.share)]),
+            Layout(SheetGrid.self, [("columns", \.columns), ("rows", \.rows)]),
+            Layout(StrandItem.self, [("owner", \.owner), ("kind", \.kind), ("index", \.index), ("share", \.share)]),
+            Layout(StrandGrid.self, [("points", \.points), ("sides", \.sides)]),
+            Layout(StrandPoint.self, [
+                ("place", \.place), ("radius", \.radius), ("forth", \.forth), ("along", \.along), ("side", \.side), ("heat", \.heat), ("share", \.share), ("tone", \.tone), ("cool", \.cool), ("light", \.light),
+            ]),
             Layout(LookUniforms.self, [
                 ("pearl", \.pearl), ("ivory", \.ivory), ("champagne", \.champagne), ("gold", \.gold), ("amber", \.amber), ("bronze", \.bronze), ("key", \.key),
                 ("rim", \.rim), ("ambientLow", \.ambientLow), ("ambientHigh", \.ambientHigh), ("scatter", \.scatter), ("ember", \.ember),
-                ("emberCore", \.emberCore), ("deep", \.deep), ("haze", \.haze), ("strandCount", \.strandCount), ("strandRadius", \.strandRadius),
+                ("emberCore", \.emberCore), ("deep", \.deep), ("haze", \.haze), ("bead", \.bead), ("strandCount", \.strandCount), ("strandRadius", \.strandRadius),
                 ("strandGrowth", \.strandGrowth), ("swayStrands", \.swayStrands), ("swayLength", \.swayLength), ("gather", \.gather),
                 ("poreCount", \.poreCount), ("poreLength", \.poreLength), ("poreGirth", \.poreGirth), ("poreAge", \.poreAge), ("relief", \.relief),
                 ("streakPixels", \.streakPixels), ("strandContrast", \.strandContrast), ("gapOpenness", \.gapOpenness),
@@ -78,6 +99,8 @@ struct GPUTypesTests {
                 ("exposure", \.exposure), ("bloom", \.bloom), ("bloomThreshold", \.bloomThreshold), ("vignette", \.vignette), ("grain", \.grain),
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
                 ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
+                ("filmDensity", \.filmDensity), ("fibreDensity", \.fibreDensity), ("filmGlow", \.filmGlow), ("filmPearl", \.filmPearl), ("filmShadow", \.filmShadow), ("laceCell", \.laceCell), ("laceWidth", \.laceWidth), ("laceWear", \.laceWear), ("scallop", \.scallop), ("ribGirth", \.ribGirth),
+                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare),
             ]),
         ]
     }

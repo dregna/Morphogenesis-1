@@ -26,7 +26,7 @@ struct StillCommand {
     static let usage = """
         morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
                           [--size WxH] [--time FRAMES] [--passes yes|no]
-                          [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs]
+                          [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs|sheets|filaments]
                           [--frames N] [--turn DEGREES] [--step TICKS] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
         With --frames, each picture is a film: its files are numbered, and from frame to frame the eye turns about
         what it looks at, and the organism lives on by some ticks. --light is the direction toward the key light in the world.
@@ -82,6 +82,8 @@ struct StillCommand {
                 case "lens": profile.lensTaps = 0
                 case "bloom": profile.hasBloom = false
                 case "hairs": profile.hasHairs = false
+                case "sheets": profile.hasSheets = false
+                case "filaments": profile.hasFilaments = false
                 default: throw fail()
                 }
             case "--pose":
@@ -139,6 +141,7 @@ struct StillCommand {
                          name, profile.width, profile.height, median(times), median(cullTimes), stats.triangles, stats.pieces,
                          stats.drawCalls, stats.visibleLimbs, stats.limbs, Double(stats.geometryBytes) / 1_048_576,
                          Double(stats.targetBytes) / 1_048_576))
+            print(String(format: "  %d sheets, %d strands, %d triangles", stats.visibleSheets, stats.strands, stats.sheetTriangles))
             if timesPasses {
                 print("  " + stats.passTimes.map { String(format: "%@ %.2f", $0.name, $0.seconds * 1e3) }.joined(separator: ", ") + " ms")
             }

@@ -7,7 +7,7 @@ import simd
 ///
 /// The first delta, and the first for another organism, replaces everything. Later ones contain
 /// only the limbs that changed: new nodes at the tip, radii where they are different, and collars
-/// where a limb or what it rises from has another shape.
+/// where a limb or what it rises from has another shape. Webs and fans come along as they change.
 public final class SceneBuilder {
     private weak var organism: Organism?
     private var revision = 0
@@ -16,6 +16,9 @@ public final class SceneBuilder {
     private var wholeTick = 0
     var renewal = SceneClock.renewal
     private(set) var forms: [BranchID: LimbForm] = [:]
+    private(set) var sheets: [SheetKey: SheetForm] = [:]
+    /// The fans that limbs run out into, and how far they do so.
+    private var endings: [BranchID: (share: Float, length: Float)] = [:]
     /// How far up its line of ancestors a limb may still be inside of one.
     private static let ancestry = 5
 
@@ -26,11 +29,12 @@ public final class SceneBuilder {
         let retired = organism === self.organism && !isDue ? organism.retiredBranches(since: revision) : nil
         let isWhole = retired == nil
         if isWhole {
-            forms = [:]
+            (forms, sheets, endings) = ([:], [:], [:])
             wholeTick = organism.tick
         }
         self.organism = organism
         let base = isWhole ? nil : revision, previousTick = isWhole ? nil : tick
+        let revisionBefore = revision
         let changed = isWhole ? organism.branches : organism.changedBranches(since: revision).map { organism.branch(id: $0)! }
         revision = organism.revision
         tick = organism.tick
@@ -63,24 +67,64 @@ public final class SceneBuilder {
         }
         let rerooted = zip(rooting, results).filter { $0.take($1, tick: tick, previousTick: previousTick) }.map(\.0.id)
 
+        let (changedSheets, removedSheets, reended) = updateSheets(of: organism, since: revisionBefore, isWhole: isWhole, previousTick: previousTick)
         let known = Dictionary(uniqueKeysWithValues: updated.map { ($0.id, $0) })
-        let updates = Set(known.keys).union(rerooted).sorted().map { id in
+        let updates = Set(known.keys).union(rerooted).union(reended).sorted().map { id in
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
         return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep,
-                          limbs: updates, removed: removed)
+                          limbs: updates, removed: removed, sheets: changedSheets, removedSheets: removedSheets)
     }
 
     private func limbUpdate(_ form: LimbForm, _ branch: Branch, isUpdated: Bool) -> LimbUpdate {
         let firstShape = isUpdated ? form.firstNewShape : form.shapes.count
         let hasNewNodes = firstShape < form.shapes.count, hasNewGirths = isUpdated && form.hasNewGirths
         return LimbUpdate(
-            id: form.id, host: form.rooting.host, record: form.record(of: branch, tick: tick), firstShape: firstShape,
+            id: form.id, host: form.rooting.host, record: form.record(of: branch, tick: tick, ending: endings[form.id] ?? (0, 0)), firstShape: firstShape,
             shapes: Array(form.shapes[firstShape...]),
             origins: hasNewNodes ? Array(form.origins[(firstShape / NodeStore.nodesPerPage)...]) : [],
             girths: hasNewGirths ? form.girths : [],
             bounds: hasNewNodes || hasNewGirths ? form.bounds : nil, collar: form.rooting.collar)
     }
+
+    /// Also returns the limbs whose ends have to be drawn another way for it.
+    private func updateSheets(of organism: Organism, since revision: Int, isWhole: Bool, previousTick: Int?) -> ([SheetUpdate], [SheetKey], Set<BranchID>) {
+        // The organism tells of small changes later, and not of the last one before a sheet is gone.
+        func wants(_ key: SheetKey) -> Bool {
+            guard let form = sheets[key] else { return true }
+            return form.vitality < Self.failing || form.isDue(at: tick)
+        }
+        let changedWebs = Set(isWhole ? [] : organism.changedMembranes(since: revision)), changedFans = Set(isWhole ? [] : organism.changedFans(since: revision))
+        let webs = organism.membranes.filter { changedWebs.contains($0.id) || wants(SheetKey(isFan: false, id: $0.id)) }
+        let fans = organism.fans.filter { changedFans.contains($0.id) || wants(SheetKey(isFan: true, id: $0.id)) }
+        let removed = sheets.keys.filter { $0.isFan ? organism.fan(id: $0.id) == nil : organism.membrane(id: $0.id) == nil }.sorted()
+        for key in removed { sheets[key] = nil }
+
+        var reended: Set<BranchID> = []
+        func form(_ key: SheetKey) -> SheetForm {
+            let form = sheets[key] ?? SheetForm(key)
+            sheets[key] = form
+            return form
+        }
+        var updates = webs.map { form(SheetKey(isFan: false, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick) }
+        updates += fans.map { form(SheetKey(isFan: true, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick) }
+
+        var now: [BranchID: (share: Float, length: Float)] = [:]
+        for fan in organism.fans where fan.place == .end {
+            let grown = min(max(fan.reach / (2 * fan.gauge), 0), 1), sound = min(max(2.5 * fan.vitality, 0), 1)
+            now[fan.branch] = (Float(grown * sound), Float(fan.root.length))
+        }
+        for id in Set(now.keys).union(endings.keys) where forms[id] != nil {
+            let share = now[id]?.share ?? 0, before = endings[id]?.share ?? 0
+            // Only what is to be seen.
+            if abs(share - before) > 0.01 || (share != before && (share == 0 || share == 1)) { reended.insert(id) } else if endings[id] != nil { now[id]?.share = before }
+        }
+        endings = now
+        return (updates, removed, reended)
+    }
+
+    /// Sheets of less vitality are looked at every time.
+    private static let failing: Float = 0.3
 
     /// Also the mothers whose girth depends on that of a changed child, see `carryStoutChildren`.
     private func withThickenedMothers(_ changed: [Branch], in organism: Organism) -> [Branch] {

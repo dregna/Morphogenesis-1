@@ -36,7 +36,7 @@ struct LimbRoot {
 };
 
 struct LimbLife {
-    float glow, vigor, damage, porosity, decay, growing;
+    float glow, vigor, damage, porosity, decay, growing, ending;
 };
 
 struct LimbRecord {
@@ -50,7 +50,7 @@ struct LimbRecord {
     int rootTick;
     float rootTicks;
     LimbRoot rootBefore, root;
-    float endScale, endLength;
+    float endLength;
     int bornTick;
     float pathDistance;
     float scale;
@@ -122,7 +122,7 @@ struct ShadowUniforms {
 struct LookUniforms {
     float4 pearl, ivory, champagne, gold, amber, bronze;
     float4 key, rim, ambientLow, ambientHigh, scatter;
-    float4 ember, emberCore, deep, haze;
+    float4 ember, emberCore, deep, haze, bead;
     float strandCount, strandRadius, strandGrowth, swayStrands;
     float swayLength, gather, poreCount, poreLength;
     float poreGirth, poreAge, relief, streakPixels;
@@ -135,6 +135,11 @@ struct LookUniforms {
     float exposure, bloom, bloomThreshold, vignette;
     float grain, hairLength, hairDensity, hairLight;
     float tipGlow, fineRadius, velvet, contact;
+    float filmDensity, fibreDensity, filmGlow, filmPearl;
+    float filmShadow, laceCell, laceWidth, laceWear;
+    float scallop, ribGirth, rimGirth, rootReach;
+    float rimGlow, threadLength, sprayLength, sprayGirth;
+    float beadSize, beadLight, budSize, budShare;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.
@@ -162,7 +167,7 @@ LimbLife lifeOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
     LimbLife a = limb.lifeBefore, b = limb.life;
     float t = progress(frame, limb.lifeTick, limb.lifeTicks);
     return { mix(a.glow, b.glow, t), mix(a.vigor, b.vigor, t), mix(a.damage, b.damage, t), mix(a.porosity, b.porosity, t),
-             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t) };
+             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t), mix(a.ending, b.ending, t) };
 }
 
 /// A limb at the moment of the frame.
@@ -198,6 +203,8 @@ float3 unpackNormal(uint packed) {
 struct Station {
     float3 place, first, second;
     float radius, slope;
+    /// The radius if it did not run out into a sheet.
+    float whole;
 };
 
 Station station(Limbs limbs, Limb which, float u) {
@@ -223,11 +230,12 @@ Station station(Limbs limbs, Limb which, float u) {
     result.second = 2 * b.xyz + 6 * t * c.xyz;
     result.radius = max(value.w, 0.0f);
     result.slope = value.w > 0 ? first.w : 0;
+    result.whole = result.radius;
     if (limb.endLength > 0) {
         float y = saturate((which.tip - x) * limb.spacing / limb.endLength);
-        float full = mix(limb.endScale, 1.0f, y * y * (3 - 2 * y));
-        result.slope = result.slope * full
-            - result.radius * (1 - limb.endScale) * 6 * y * (1 - y) * limb.spacing / limb.endLength;
+        float ending = mix(limb.lifeBefore.ending, limb.life.ending, progress(limbs.frame, limb.lifeTick, limb.lifeTicks));
+        float full = 1 - ending * (1 - y * y * (3 - 2 * y));
+        result.slope = result.slope * full - result.radius * ending * 6 * y * (1 - y) * limb.spacing / limb.endLength;
         result.radius *= full;
     }
     return result;

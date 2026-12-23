@@ -24,6 +24,10 @@ public struct RenderProfile: Equatable {
     public var hasBloom = false
     /// Loose hairs along outlines.
     public var hasHairs = false
+    /// Webs and fans, with their ribs and margins.
+    public var hasSheets = true
+    /// Hairs at tips, threads and buds.
+    public var hasFilaments = true
 
     /// 1280 × 720.
     public static let development = RenderProfile(kind: .development, width: 1280, height: 720, tolerance: 0.4,

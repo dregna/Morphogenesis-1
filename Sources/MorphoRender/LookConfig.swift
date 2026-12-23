@@ -13,6 +13,8 @@ public struct LookConfig: Codable, Equatable {
     public var atmosphere = Atmosphere()
     public var film = Film()
     public var hairs = Hairs()
+    public var sheets = Sheets()
+    public var filaments = Filaments()
 
     public init() {}
 
@@ -38,6 +40,8 @@ public struct LookConfig: Codable, Equatable {
         atmosphere = try part("atmosphere")
         film = try part("film")
         hairs = try part("hairs")
+        sheets = try part("sheets")
+        filaments = try part("filaments")
     }
 
     /// A number, or the three of a colour or direction.
@@ -250,6 +254,60 @@ public struct LookConfig: Codable, Equatable {
         public init() {}
     }
 
+    /// Webs between limbs, and fans. Lengths count by the size with which a sheet began, unless it says otherwise.
+    public struct Sheets: Codable, Equatable {
+        /// How much of the light behind it the plain film keeps back.
+        public var density: Float = 0.16
+        /// How much more its fibres do.
+        public var fibres: Float = 0.9
+        /// How brightly the key light shines through from behind.
+        public var glow: Float = 0.5
+        /// Strength of the pearly shimmer where one looks along it.
+        public var pearl: Float = 0.6
+        /// Share of the key light that film keeps from what lies behind.
+        public var shadow: Float = 0.3
+        /// Width of a cell of the lace.
+        public var laceCell: Float = 0.34
+        /// How far lace reaches in from the margin.
+        public var laceWidth: Float = 0.35
+        /// How readily worn tissue opens all over.
+        public var laceWear: Float = 0.8
+        /// How far the margin hangs back between two ribs, as a share of the distance between these.
+        public var scallop: Float = 0.42
+        /// Radius of the ribs where they leave the limb, as a share of the present size of the sheet.
+        public var ribGirth: Float = 0.065
+        /// Radius of the cord along the margin, likewise.
+        public var rimGirth: Float = 0.045
+        /// How far strands of the limb run out into the film, in radii of the limb.
+        public var rootReach: Float = 1.0
+        /// Strength of the light in the margin.
+        public var rimGlow: Float = 2.6
+
+        public init() {}
+    }
+
+    /// Fine hairs at growing tips, threads that hang from the margins of sheets, and buds.
+    public struct Filaments: Codable, Equatable {
+        /// Length of the longest threads, by the size with which their sheet began.
+        public var threadLength: Float = 2.6
+        /// Length of the hairs at growing tips, at scale 1.
+        public var sprayLength: Float = 1.5
+        /// Their radius at scale 1.
+        public var sprayGirth: Float = 0.007
+        /// Radius of the beads at their ends, in radii of the hair.
+        public var beadSize: Float = 1
+        /// How brightly the beads shine.
+        public var beadLight: Float = 1.6
+        /// The colour of beads.
+        public var bead = SIMD3<Float>(0.45, 0.92, 1.0)
+        /// Radius of buds at scale 1.
+        public var budSize: Float = 0.10
+        /// Share of the tips at rest that bear buds.
+        public var budShare: Float = 0.3
+
+        public init() {}
+    }
+
     /// A value that is used outside of `LookUniforms`; its default if it is no number.
     func sound(_ value: KeyPath<LookConfig, Float>) -> Float {
         self[keyPath: value].isFinite ? self[keyPath: value] : LookConfig()[keyPath: value]
@@ -269,7 +327,7 @@ public struct LookConfig: Codable, Equatable {
 struct LookUniforms {
     var pearl, ivory, champagne, gold, amber, bronze: SIMD4<Float>
     var key, rim, ambientLow, ambientHigh, scatter: SIMD4<Float>
-    var ember, emberCore, deep, haze: SIMD4<Float>
+    var ember, emberCore, deep, haze, bead: SIMD4<Float>
     var strandCount, strandRadius, strandGrowth, swayStrands: Float
     var swayLength, gather, poreCount, poreLength: Float
     var poreGirth, poreAge, relief, streakPixels: Float
@@ -282,6 +340,11 @@ struct LookUniforms {
     var exposure, bloom, bloomThreshold, vignette: Float
     var grain, hairLength, hairDensity, hairLight: Float
     var tipGlow, fineRadius, velvet, contact: Float
+    var filmDensity, fibreDensity, filmGlow, filmPearl: Float
+    var filmShadow, laceCell, laceWidth, laceWear: Float
+    var scallop, ribGirth, rimGirth, rootReach: Float
+    var rimGlow, threadLength, sprayLength, sprayGirth: Float
+    var beadSize, beadLight, budSize, budShare: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
     /// where there has to be some of a thing there is.
@@ -307,6 +370,15 @@ struct LookUniforms {
         // A crest has died away before the next one comes.
         crestSpacing = max(crestSpacing, 5 * crestLength)
         shineWidth = max(shineWidth, 1)
+        for size in [\LookUniforms.filmDensity, \.fibreDensity, \.filmGlow, \.filmPearl, \.ribGirth, \.rimGirth, \.rimGlow, \.threadLength, \.sprayLength,
+                     \.sprayGirth, \.beadSize, \.beadLight, \.budSize, \.laceWear] {
+            self[keyPath: size] = max(self[keyPath: size], 0)
+        }
+        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
+        laceCell = max(laceCell, 0.02)
+        rootReach = max(rootReach, 0.05)
+        // Beyond that scallops would reach the limb.
+        scallop = min(max(scallop, 0), 1)
     }
 
     private init(raw look: LookConfig) {
@@ -332,6 +404,13 @@ struct LookUniforms {
         (exposure, bloom, bloomThreshold) = (look.film.exposure, look.film.bloom, look.film.bloomThreshold)
         (vignette, grain) = (look.film.vignette, look.film.grain)
         (tipGlow, fineRadius, velvet, contact) = (glow.tip, tissue.fineRadius, tissue.velvet, light.contact)
+        let (sheets, filaments) = (look.sheets, look.filaments)
+        (filmDensity, fibreDensity, filmGlow, filmPearl) = (sheets.density, sheets.fibres, sheets.glow, sheets.pearl)
+        (filmShadow, laceCell, laceWidth, laceWear) = (sheets.shadow, sheets.laceCell, sheets.laceWidth, sheets.laceWear)
+        (scallop, ribGirth, rimGirth, rootReach) = (sheets.scallop, sheets.ribGirth, sheets.rimGirth, sheets.rootReach)
+        (rimGlow, threadLength, sprayLength, sprayGirth) = (sheets.rimGlow, filaments.threadLength, filaments.sprayLength, filaments.sprayGirth)
+        (beadSize, beadLight, budSize, budShare) = (filaments.beadSize, filaments.beadLight, filaments.budSize, filaments.budShare)
+        bead = color(filaments.bead)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
     }
 }

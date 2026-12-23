@@ -16,6 +16,8 @@ public struct ManualCamera: Sendable {
     /// How far away what it turns around is, and what it is to become.
     private var reach: Double
     private var flight = SIMD3<Double>.zero
+    /// How far off the whole body was shown from: further than usual if the window is narrow.
+    private var wholeFrom = 0.0
 
     /// The nearest and the furthest it may be zoomed, the latter relative to the body.
     static let nearest = 0.3, furthest = 12.0
@@ -69,17 +71,19 @@ public struct ManualCamera: Sendable {
         flight = clamped(wanted, to: 1)
     }
 
-    /// Shows the whole body, from the side where it is.
+    /// Shows the whole body, all of it, from the side where it is, though never from steeply above or below.
     public mutating func frameWholeBody(in world: WorldView, aspect: Double = 16.0 / 9) {
-        let way = body.position - world.center, view = ViewScout(world: world, aspect: ViewScout.isSound(aspect: aspect) ? aspect : 16.0 / 9)
-            .whole(from: simd_length(way) > 1e-6 ? simd_normalize(way) : SIMD3(0, 0, 1), fovY: body.fovY, share: 1)
+        let way = body.position - world.center, level = SIMD3(way.x, 0, way.z), side = simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(0, 0, 1)
+        let height = min(max(way.y / max(simd_length(way), 1e-6), -0.7), 0.7), direction = (1 - height * height).squareRoot() * side + SIMD3(0, height, 0)
+        let view = WholeView(world: world, aspect: aspect, fovY: body.fovY, share: 0.9).view(from: direction)
+        wholeFrom = simd_distance(view.eye, world.center)
         (position, forward, reach) = (view.eye, simd_normalize(view.subject - view.eye), simd_distance(view.eye, view.subject))
     }
 
     public mutating func update(world: WorldView, dt: Double) -> CameraPose {
         guard dt.isFinite, dt > 0 else { return body.pose }
         let dt = min(dt, Director.longestFrame)
-        let furthest = Self.furthest * world.radius
+        let furthest = max(Self.furthest * world.radius, 1.05 * wholeFrom)
         reach = min(reach, furthest)
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-6 ? simd_normalize(side) : body.right
         let speed = 0.5 * max(reach, 0.5), move = flight.x * right + flight.y * SIMD3(0, 1, 0) + flight.z * forward

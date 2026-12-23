@@ -30,6 +30,8 @@ struct Shot: Codable, Equatable {
     /// How much of that there was where the way began.
     var room = 1e6
     var isRare = false
+    /// Whether the user has asked for the whole body. Nil in states that were saved before there was this.
+    var isOrdered: Bool?
 
     // How far it has come.
     var isStaying = false

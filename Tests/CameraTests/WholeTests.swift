@@ -1,0 +1,66 @@
+import Testing
+import simd
+@testable import MorphoCamera
+
+/// Asked for the whole body by the user, it shows all of it (SPEC §26).
+@Suite struct WholeTests {
+    private static let aspects = [0.3, 0.6, 1, 16.0 / 9, 3.5]
+
+    /// A round body, a tall and slender one, a long one that lies, and one that comes toward the eye.
+    private func bodies() async -> [WorldView] {
+        let ball = (0..<24).map { index in (SIMD3<Double>.zero, 12 * evenDirection(index, of: 24)) }
+        return [await grown.value[10], await grown.value[59], limbs(ball), limbs([(SIMD3(0, -30, 0), SIMD3(1, 30, 2))]), straightLimb(to: 25), limbs([(SIMD3(-3, 0, -20), SIMD3(2, 4, 25))])]
+    }
+
+    @Test func fromAnySideAndInAnyWindow() async {
+        for (index, world) in await bodies().enumerated() {
+            for aspect in Self.aspects {
+                for side in 0..<24 {
+                    let direction = evenDirection(side, of: 24), whole = WholeView(world: world, aspect: aspect, fovY: 0.6, share: 0.9), view = whole.view(from: direction)
+                    let forward = simd_normalize(view.subject - view.eye), up = simd_normalize(SIMD3(0, 1, 0) - forward.y * forward)
+                    let reach = world.reach(in: CameraPose(position: view.eye, forward: forward, up: up, fovY: 0.6, focusDistance: 1, aperture: 0), aspect: aspect)
+                    #expect(reach < 0.901, "body \(index), \(aspect), \(side)")
+                    // No farther off than it has to be, unless it would come too near to what reaches out toward it.
+                    let gap = simd_distance(view.eye, view.subject) - world.hull.map { simd_dot($0 - view.subject, direction) }.max()!
+                    #expect(reach > 0.899 || gap < 0.1 * world.radius + 1.001, "body \(index), \(aspect), \(side)")
+                }
+            }
+        }
+    }
+
+    @Test func byHand() async {
+        for (index, world) in await bodies().enumerated() {
+            for aspect in Self.aspects {
+                for way in [SIMD3(1.0, 0.2, 0.3), SIMD3(-0.2, 0.95, 0.1), SIMD3(0.1, -0.3, -1)] {
+                    let forward = simd_normalize(-way)
+                    var manual = ManualCamera(taking: CameraBody(position: world.center - 1.4 * world.radius * forward, forward: forward, focusDistance: world.radius))
+                    manual.frameWholeBody(in: world, aspect: aspect)
+                    for _ in 0..<1800 { _ = manual.update(world: world, dt: 1.0 / 30) }
+                    let reach = world.reach(in: manual.body.pose, aspect: aspect)
+                    #expect(reach < 0.97 && reach > 0.55, "body \(index), \(aspect), \(way): \(reach)")
+                }
+            }
+        }
+    }
+
+    /// Also while it grows, and for as long as the camera stays.
+    @Test(arguments: [0.4, 1, 16.0 / 9, 3])
+    func byItself(aspect: Double) async {
+        let worlds = await grown.value
+        for (seed, bodies) in [(1, Array(worlds)), (2, Array(worlds)), (3, [limbs([(SIMD3(0, -30, 0), SIMD3(1, 30, 2))])]), (4, [straightLimb(to: 25)])] {
+            let director = Director(seed: UInt64(seed))
+            director.aspect = aspect
+            var stayed = 0, worst = 0.0
+            for frame in 0..<Int(300 * 30) {
+                let world = bodies[min(frame / 150, bodies.count - 1)]
+                if frame == 40 * 30 { director.frameWholeBody() }
+                let pose = director.update(world: world, dt: 1.0 / 30)
+                guard let shot = director.state.shot, shot.isOrdered == true, shot.isStaying else { continue }
+                stayed += 1
+                if shot.elapsed > 3 { worst = max(worst, world.reach(in: pose, aspect: aspect)) }
+            }
+            #expect(stayed > 8 * 30, "seed \(seed): \(stayed) frames")
+            #expect(worst < 1, "seed \(seed): \(worst)")
+        }
+    }
+}

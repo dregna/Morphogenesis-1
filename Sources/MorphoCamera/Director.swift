@@ -81,6 +81,8 @@ public final class Director {
     public var targetDescription: String { state.shot?.what ?? "" }
     public var selectionReason: String { state.shot?.why ?? "" }
     public var target: RegionKey? { state.shot?.key }
+    /// Whether it has arrived where it shows the whole body, as the user asked.
+    public var isShowingWhole: Bool { state.shot.map { $0.isStaying && $0.isOrdered == true } ?? false }
     public var isStaying: Bool { state.shot?.isStaying ?? false }
     /// Direction toward the key light, for the renderer.
     public var light: SIMD3<Double> { state.body?.light ?? CameraBody.usualLight }
@@ -265,7 +267,8 @@ public final class Director {
             if let shot = state.shot, !shot.isStaying, !shot.isLost, shot.barrier != nil, state.dull < 3, !state.isOrdered {
                 state.plan = .detour(of: shot, by: state.anchor - shot.anchor)
             } else {
-                state.plan = Plan(isOrdered: state.isOrdered || state.holdsWhole)
+                // What was asked for and could not be reached is still asked for.
+                state.plan = Plan(isOrdered: state.isOrdered || state.holdsWhole || state.shot.map { $0.isOrdered == true && !$0.isStaying } ?? false)
             }
             state.thought = 0
         }
@@ -336,7 +339,7 @@ public final class Director {
             return CameraBody.Aim(position: body.position + 1.2 * body.velocity, velocity: drift, forward: body.forward, fovY: body.fovY, focus: body.focusDistance, berth: 0.3 * body.focusDistance)
         }
         // Where the subject is now.
-        let region = world.region(shot.key)
+        let region = world.region(shot.key), showsAll = shot.isStaying && shot.isOrdered == true
         if shot.isTied, let center = center(of: shot, in: world) {
             // Where it will be by now: it has gone on since it was seen.
             let now = center + min(state.time - state.seenAt, 2) * state.drift, error = now - state.anchor
@@ -351,6 +354,13 @@ public final class Director {
         let way = shot.isStaying ? shot.stay : shot.travel, progress = way.length > 0 ? min(shot.along / way.length, 1) : 1
         let tied = shot.isStaying ? 1 : smooth(progress), growth = shot.key.kind == .body ? pow(state.radius / shot.bodyRadius, tied) : 1
         let subjectShift = state.anchor - shot.anchor
+        if showsAll {
+            // It has grown since, or the window has another form.
+            func here(_ point: SIMD3<Double>) -> SIMD3<Double> { shot.anchor + (point - shot.anchor) * growth + subjectShift }
+            let middle = here(shot.gaze), offset = here(way.place(at: shot.along).point) - middle, distance = max(simd_length(offset), 1e-6)
+            let needed = Planner.wholeView(of: world, aspect: aspect, fovY: body.fovY).distance(from: middle, to: offset / distance) / distance
+            shot.wanted = min(max(needed, 1), 2)
+        }
         shot.wideness += (shot.wanted - shot.wideness) * (1 - exp(-dt / 7))
 
         // How fast: by how far away things are.
@@ -396,7 +406,9 @@ public final class Director {
         var look: SIMD3<Double>, focus: Double, isArriving = true
         if shot.isStaying {
             let point = moved(shot.gaze + gazeShift + drift * (shot.gazeEnd - shot.gaze), of: shot, at: 1)
-            (look, focus) = (simd_normalize(point - body.position), simd_distance(point, body.position))
+            // The gaze comes some two seconds behind while it goes around. That is as good as any other picture, but not if all of the body has to be in it.
+            let eye = showsAll ? body.position + body.velocity / 0.55 : body.position
+            (look, focus) = (simd_normalize(point - eye), simd_distance(point, body.position))
         } else {
             // At last it looks to where the subject is now.
             let to = subject - body.position, distance = max(simd_length(to), 1e-6), last = smooth((shot.sense(at: progress) - 0.8) / 0.16)
@@ -410,7 +422,7 @@ public final class Director {
         if shot.isStaying, !isNearing, state.dull > 2 || state.refuge != nil { shot.stayTime = min(shot.stayTime, shot.elapsed + 4) }
         let wasElsewhere = state.refuge != nil
         seekRefuge(from: body, instead: look, at: shot.isStaying ? focus...focus : nil, isArriving: isArriving,
-                   unless: isNearing || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
+                   unless: isNearing || showsAll || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
         if let refuge = state.refuge { (look, focus) = (simd_normalize(refuge - body.position), max(simd_distance(refuge, body.position), CameraBody.Limits.nearestFocus)) }
 
         // Only now it has come to what it went to see.
@@ -433,7 +445,7 @@ public final class Director {
         state.pace += (simd_length(body.velocity) / body.focusDistance - state.pace) * (1 - exp(-dt))
         state.sway += (smooth((0.014 - state.pace) / 0.006) - state.sway) * (1 - exp(-dt / 0.8))
         state.swayAngle = (state.swayAngle + 0.26 * state.sway.squareRoot() * dt).truncatingRemainder(dividingBy: 2 * .pi)
-        let sway = 0.055 * state.sway * (cos(state.swayAngle) * body.right + sin(state.swayAngle) * body.up)
+        let sway = (showsAll ? 0.02 * min(aspect, 1) : 0.055) * state.sway * (cos(state.swayAngle) * body.right + sin(state.swayAngle) * body.up)
         let forward = simd_normalize(look - share * half * (state.place.x * body.right + state.place.y * body.up) + sway)
 
         // If something stands before the subject for long, that is what is in focus.
@@ -445,7 +457,7 @@ public final class Director {
         watchFront(from: body, before: focus, in: world, for: dt)
         // Also if tissue closes in on it, if what stands before it takes up much of the picture, or if all lies in the haze.
         let isCramped = near < 0.5 * CameraBody.hardBerth(focus: body.focusDistance)
-        let isDull = shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04)
+        let isDull = shot.isOrdered != true && (shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04))
         state.dull = isDull ? state.dull + dt : max(state.dull - 2 * dt, 0)
         let nearness = smooth((state.front - 0.22) / 0.2)
         // If all that is in view lies in the haze behind what should be in focus, then rather that.

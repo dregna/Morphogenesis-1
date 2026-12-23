@@ -64,7 +64,7 @@ struct Planner {
         }
         let toEye = simd_normalize(body.position - world.center + SIMD3(1e-9, 0, 0))
         var found: [Plan.Candidate] = []
-        for region in world.regions {
+        for region in world.regions where !plan.isOrdered || region.key.kind == .body {
             var interest = model.interest(in: region, for: behaviour, near: near)
             guard interest.value > 0 else { continue }
             let offset = region.center - world.center, isCentral = simd_length(offset) < 0.65 * world.radius
@@ -111,6 +111,14 @@ struct Planner {
         }
     }
 
+    /// What was asked for is all in the picture, with room for what grows meanwhile and for the last wavering of the gaze.
+    static func wholeView(of world: WorldView, aspect: Double, fovY: Double) -> WholeView { WholeView(world: world, aspect: aspect, fovY: fovY, share: 0.82) }
+
+    /// Nil for what is not worth showing. But what was asked for is shown, even if a narrow window needs it to be far off, in the haze.
+    private func value(of region: Region, from eye: SIMD3<Double>, toward subject: SIMD3<Double>, wish: ViewScout.Wish, in plan: Plan) -> Double? {
+        scout.value(of: region, from: eye, toward: subject, wish: wish) ?? (plan.isOrdered ? 0.1 * world.radius / max(simd_distance(eye, subject), world.radius) : nil)
+    }
+
     // MARK: From where
 
     private func look(_ plan: inout Plan, _ random: inout RandomStream) {
@@ -136,7 +144,8 @@ struct Planner {
         if region.key.kind == .skin, let out = region.normal, simd_dot(direction, out) < 0 { direction -= 2 * simd_dot(direction, out) * out }
         var view = ViewScout.View(eye: .zero, subject: region.center, value: 0)
         if region.key.kind == .body {
-            (view.eye, view.subject) = scout.whole(from: direction, fovY: plan.fovY, share: candidate.size)
+            (view.eye, view.subject) = plan.isOrdered ? Self.wholeView(of: world, aspect: scout.aspect, fovY: plan.fovY).view(from: direction)
+                : scout.whole(from: direction, fovY: plan.fovY, share: candidate.size)
         } else {
             var distance = candidate.size * region.radius / tan(plan.fovY / 2) * (step % 3 == 2 ? 0.72 : 1)
             // From inside things are seen from as near as there is room.
@@ -144,7 +153,7 @@ struct Planner {
             view.eye = region.center + max(distance, 0.5) * direction
         }
         let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside, last: memory.visit(region.key)?.direction)
-        guard var value = scout.value(of: region, from: view.eye, toward: view.subject, wish: wish) else { return }
+        guard var value = value(of: region, from: view.eye, toward: view.subject, wish: wish, in: plan) else { return }
 
         // How it lies to where the camera is now.
         let center = world.center, from = simd_normalize(body.position - center + SIMD3(1e-9, 0, 0)), to = simd_normalize(view.eye - center + SIMD3(1e-9, 0, 0))
@@ -287,7 +296,7 @@ struct Planner {
             // Also half way.
             plan.trial = nil
             let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
-            guard let half = scout.value(of: region, from: trial.points[5], toward: (trial.goal + view.subject) / 2, wish: wish) else { return }
+            guard let half = value(of: region, from: trial.points[5], toward: (trial.goal + view.subject) / 2, wish: wish, in: plan) else { return }
             let worth = trial.value + 0.5 * half
             if worth > plan.stayValue { (plan.stay, plan.stayGaze, plan.stayValue) = (trial.points, trial.goal, worth) }
             return
@@ -306,8 +315,13 @@ struct Planner {
                 let sample = region.samples[Int(random.unit() * Double(region.samples.count)) % region.samples.count]
                 goal += 0.5 * modest * (sample - view.subject)
             }
+            let whole = plan.isOrdered ? Self.wholeView(of: world, aspect: scout.aspect, fovY: plan.fovY) : nil
             let points = (0...10).map { step -> SIMD3<Double> in
                 let t = Double(step) / 10
+                if let whole {
+                    let way = simd_quatd(angle: turn * t, axis: side).act(direction)
+                    return view.subject + whole.distance(from: view.subject, to: way) * way
+                }
                 return view.subject + t * (goal - view.subject) + simd_quatd(angle: turn * t, axis: side).act(direction) * distance * pow(nearer, t)
             }
             plan.index += 1
@@ -315,7 +329,7 @@ struct Planner {
             let route = Route(points)
             guard route.clearance(in: world.tree, enough: berth) >= berth else { return }
             let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
-            guard let value = scout.value(of: region, from: points[10], toward: goal, wish: wish), value + 0.55 + 0.25 * turn > plan.stayValue else { return }
+            guard let value = value(of: region, from: points[10], toward: goal, wish: wish, in: plan), value + 0.55 + 0.25 * turn > plan.stayValue else { return }
             plan.trial = .init(points: points, goal: goal, value: value + 0.25 * turn)
             return
         }
@@ -347,7 +361,7 @@ struct Planner {
         var place = SIMD2(random.range(0.08, 0.3) * (random.unit() < 0.5 ? 1 : -1), random.range(-0.12, 0.12))
         // So that not all of the picture hangs on one side of it, beside empty water.
         let mass = scout.picture(from: view.eye, toward: view.subject, fovY: plan.fovY).mass
-        place = 0.5 * place - Self.balance(of: mass)
+        place = plan.isOrdered ? .zero : 0.5 * place - Self.balance(of: mass)
         plan.shot = Shot(behaviour: plan.behaviour, key: region.key, limb: region.limb, what: Self.words(for: region), why: candidate.reason,
                          travel: plan.route, stay: Route(plan.stay), pace: pace * random.range(0.85, 1.15), stayTime: stayTime,
                          gazeFrom: gaze, gaze: view.subject, gazeEnd: plan.stayGaze, fovY: plan.fovY,
@@ -355,6 +369,7 @@ struct Planner {
                          lightFloor: isSheet ? random.range(-0.25, 0.1) : 0.15, anchor: region.center, bodyRadius: world.radius,
                          berth: 0.8 * plan.berth, stayBerth: 0.5 * min(ViewScout.berth(at: distance), plan.ends.y),
                          isRare: isGreatWeb || (region.event.map { RegionFinder.weight(of: $0) } ?? 0) > 0.85)
+        if plan.isOrdered { plan.shot?.isOrdered = true }
         if region.key.kind == .tip, let tip = world.tip(of: region.limb) {
             plan.shot?.tipOffset = region.center - tip
             plan.shot?.children = world.children(of: region.limb)

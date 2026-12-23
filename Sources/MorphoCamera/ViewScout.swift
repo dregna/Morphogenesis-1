@@ -196,6 +196,47 @@ struct ViewScout {
     }
 }
 
+/// For when the user asks for the whole body: all of it is in the picture, whatever its form and that of the window.
+struct WholeView {
+    let world: WorldView
+    /// Of a height of 1 at a distance of 1, half of what the body may fill to each side: less than all of it, for what grows meanwhile, and
+    /// for sheets, which reach past the limbs.
+    private let reach: SIMD2<Double>
+
+    init(world: WorldView, aspect: Double, fovY: Double, share: Double) {
+        self.world = world
+        reach = share * tan(fovY / 2) * SIMD2(aspect.isFinite && aspect > 0 ? min(max(aspect, 0.05), 20) : 16.0 / 9, 1)
+    }
+
+    private func sides(of direction: SIMD3<Double>) -> (right: SIMD3<Double>, up: SIMD3<Double>) {
+        let side = simd_cross(SIMD3(0, 1, 0), direction), right = simd_length(side) > 1e-6 ? simd_normalize(side) : SIMD3(1, 0, 0)
+        return (right, simd_cross(direction, right))
+    }
+
+    /// From the nearest place in this direction from which it all fits, looking straight back.
+    func view(from direction: SIMD3<Double>) -> (eye: SIMD3<Double>, subject: SIMD3<Double>) {
+        let (right, up) = sides(of: direction)
+        // How far to either side the lines of sight along the edges reach that just take in all points, where they pass the middle of the body.
+        var low = SIMD2(repeating: -Double.infinity), high = low
+        for point in world.hull {
+            let offset = point - world.center, place = SIMD2(simd_dot(offset, right), simd_dot(offset, up)), ahead = simd_dot(offset, direction) * reach
+            (low, high) = (simd_max(low, ahead - place), simd_max(high, ahead + place))
+        }
+        let middle = (high - low) / 2, subject = world.center + middle.x * right + middle.y * up
+        return (subject + distance(from: subject, to: direction) * direction, subject)
+    }
+
+    /// How far off the eye has to be in this direction if it looks at `subject`.
+    func distance(from subject: SIMD3<Double>, to direction: SIMD3<Double>) -> Double {
+        let (right, up) = sides(of: direction)
+        return world.hull.reduce(1.5) { most, point in
+            let offset = point - subject, ahead = simd_dot(offset, direction)
+            // Nor so near to what reaches out toward it that it would be pushed off.
+            return max(most, ahead + abs(simd_dot(offset, right)) / reach.x, ahead + abs(simd_dot(offset, up)) / reach.y, ahead + 0.1 * world.radius + 1)
+        }
+    }
+}
+
 extension Region {
     /// A web of which limbs leave open so much that it is seldom seen: 0.3 hundredths of the square across the body.
     var isGreatWeb: Bool { key.kind == .web && rarity > 0.55 }
@@ -211,6 +252,15 @@ extension WorldView {
     public func composition(of pose: CameraPose, aspect: Double) -> (filled: Double, blocked: Double, film: Double, clear: Double) {
         let picture = ViewScout(world: self, aspect: ViewScout.isSound(aspect: aspect) ? aspect : 1).picture(from: pose.position, toward: pose.position + pose.focusDistance * pose.forward, fovY: pose.fovY)
         return (picture.filled, picture.blocked, picture.film, picture.clear)
+    }
+
+    /// How far out in the picture the outermost point of the body lies: at its edge for 1, and beyond it for more.
+    public func reach(in pose: CameraPose, aspect: Double) -> Double {
+        let right = simd_cross(pose.forward, pose.up), half = tan(pose.fovY / 2)
+        return hull.reduce(0) { most, point in
+            let offset = point - pose.position, ahead = simd_dot(offset, pose.forward)
+            return ahead > 0 ? max(most, abs(simd_dot(offset, right)) / (aspect * half * ahead), abs(simd_dot(offset, pose.up)) / (half * ahead)) : .infinity
+        }
     }
 
     /// The shares of the picture's width and height across which the body reaches, by its outermost points.

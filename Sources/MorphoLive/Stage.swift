@@ -41,7 +41,7 @@ public final class Stage {
         set { clock.isPaused = newValue }
     }
     /// Width over height of the picture.
-    public var aspect = 16.0 / 9 { didSet { director.aspect = aspect } }
+    public var aspect = 16.0 / 9 { didSet { director.aspect = min(max(aspect, 0.2), 5) } }
 
     /// Updates that have not been reached yet.
     private var waiting: [SimulationRunner.Update]

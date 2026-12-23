@@ -40,15 +40,18 @@ final class PostChain {
 
     var bytes: Int { targets.map { ([$0.small, $0.soft] + $0.glow).reduce(0) { $0 + $1.allocatedSize } } ?? 0 }
 
+    func prepare(_ parts: Parts) throws {
+        guard screens[parts] == nil else { return }
+        let constants = MTLFunctionConstantValues()
+        var (hasLens, hasBloom) = (parts.hasLens, parts.hasBloom)
+        constants.setConstantValue(&hasLens, type: .bool, index: 3)
+        constants.setConstantValue(&hasBloom, type: .bool, index: 4)
+        screens[parts] = try Renderer.screenPipeline(device, library, library.makeFunction(name: "screenFragment", constantValues: constants),
+                                                     Renderer.outputFormat)
+    }
+
     func prepare(width: Int, height: Int, parts: Parts) throws {
-        if screens[parts] == nil {
-            let constants = MTLFunctionConstantValues()
-            var (hasLens, hasBloom) = (parts.hasLens, parts.hasBloom)
-            constants.setConstantValue(&hasLens, type: .bool, index: 3)
-            constants.setConstantValue(&hasBloom, type: .bool, index: 4)
-            screens[parts] = try Renderer.screenPipeline(device, library, library.makeFunction(name: "screenFragment", constantValues: constants),
-                                                         Renderer.outputFormat)
-        }
+        try prepare(parts)
         guard targets?.width != width || targets?.height != height else { return }
         targets = nil
         func texture(_ format: MTLPixelFormat, _ divisor: Int, _ label: String) throws -> MTLTexture {

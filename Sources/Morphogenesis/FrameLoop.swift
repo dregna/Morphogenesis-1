@@ -94,6 +94,8 @@ final class FrameLoop: @unchecked Sendable {
         layer.isOpaque = true
         layer.backgroundColor = CGColor(gray: 0, alpha: 1)
         let thread = Thread { [self] in
+            // What fails here fails again with the first picture, and is told then.
+            try? renderer.prepare(for: RenderProfile.Kind.allCases.map(RenderProfile.named))
             while autoreleasepool(invoking: { goOn() }) {}
             ended.signal()
         }

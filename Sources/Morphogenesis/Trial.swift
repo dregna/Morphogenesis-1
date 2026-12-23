@@ -342,7 +342,10 @@ final class Trial {
             say("       \(size.x) × \(size.y), \(gpuMemory >> 20) MB on the GPU")
             checkPicture("\(kind.rawValue).png")
         }
-        if let found = session.loop.measurements { say("       frames meanwhile: \(found.begun.summary.text); processor \(FrameLog.Summary(of: found.cpu).text)") }
+        if let found = session.loop.measurements {
+            say("       frames meanwhile: \(found.begun.summary.text); processor \(FrameLog.Summary(of: found.cpu).text)")
+            check("without a stop", found.begun.summary.worst < 200)
+        }
         session.loop.measurements = nil
         check("the memory comes back", Double(gpuMemory) < 1.25 * Double(before) + 64e6, "\(before >> 20) MB before, \(gpuMemory >> 20) after")
     }

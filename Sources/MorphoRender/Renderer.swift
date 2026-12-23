@@ -122,7 +122,13 @@ public final class Renderer {
 
     /// What a profile's surfaces are drawn with.
     private struct SurfaceParts: Hashable {
-        var hasShadows: Bool, hasOcclusion: Bool, shadowTaps: Int
+        let hasShadows: Bool, hasOcclusion: Bool, shadowTaps: Int
+
+        init(_ profile: RenderProfile) {
+            hasShadows = profile.shadowSize > 0 && profile.shadowTaps > 0
+            hasOcclusion = profile.occlusionTaps > 0
+            shadowTaps = hasShadows ? profile.shadowTaps : 0
+        }
     }
 
     private struct SurfacePipelines {
@@ -245,6 +251,15 @@ public final class Renderer {
         return made
     }
 
+    /// Makes ready what these profiles are drawn with. Where the system has not kept it from another time that takes about a second,
+    /// which would otherwise pass when a profile is chosen, in the middle of a picture.
+    public func prepare(for profiles: [RenderProfile]) throws {
+        for profile in profiles {
+            _ = try surfacePipeline(SurfaceParts(profile))
+            for hasLens in Set([false, profile.lensTaps > 0]) { try post.prepare(PostChain.Parts(hasLens: hasLens, hasBloom: profile.hasBloom)) }
+        }
+    }
+
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
@@ -318,8 +333,7 @@ public final class Renderer {
         let width = target.texture.width, height = target.texture.height, space = ViewSpace(pose, width: width, height: height)
         let tiles = Tile.covering(width: width, height: height, largest: largestTile)
         let targets = try self.targets(width: width, height: height, tiles: tiles)
-        let hasShadows = profile.shadowSize > 0 && profile.shadowTaps > 0, hasOcclusion = profile.occlusionTaps > 0
-        let surface = try surfacePipeline(SurfaceParts(hasShadows: hasShadows, hasOcclusion: hasOcclusion, shadowTaps: hasShadows ? profile.shadowTaps : 0))
+        let needs = SurfaceParts(profile), (hasShadows, hasOcclusion) = (needs.hasShadows, needs.hasOcclusion), surface = try surfacePipeline(needs)
         let parts = PostChain.Parts(hasLens: profile.lensTaps > 0 && pose.aperture > 0, hasBloom: profile.hasBloom)
         try post.prepare(width: width, height: height, parts: parts)
         if hasOcclusion { try occlusion.prepare(width: width, height: height) }

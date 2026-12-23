@@ -70,6 +70,9 @@ struct Shot: Codable, Equatable {
         return Self.sense(of: progress * travel.length, length: travel.length, from: exp(first.w), to: exp(last.w))
     }
 
+    /// How long it can move along a stay, so far from its subject, before all seems to stand still.
+    static func longestStay(on way: Route, at distance: Double) -> Double { max(way.length / max(distance, 1e-6) / 0.009, 10) }
+
     /// Between the looks, without corners.
     func look(at progress: Double) -> (way: SIMD3<Double>, distance: Double)? {
         guard looks.count > 1 else { return nil }
@@ -158,7 +161,7 @@ struct Plan: Codable, Equatable {
     /// Whether the looks fit together.
     private var isComposed: Bool {
         guard stage == .gaze, !glances.isEmpty else { return glances.count <= 32 }
-        return (2...9).contains(glances.count) && glances.allSatisfy { (1...8).contains($0.count) } && seen.count == index && index < 8
+        return (2...9).contains(glances.count) && glances.allSatisfy { (1...10).contains($0.count) } && seen.count == index && index < 10
             && (1...9).contains(before.count) && sums.count == glances[before.count - 1].count
             && (before.count == 9 || glances.count < 9 || nextSums.count < glances[before.count].count && before[before.count - 1].count == nextSums.count)
             && zip(before, glances).allSatisfy { steps, looks in steps.allSatisfy(looks.indices.contains) } && zip(before.dropLast(), glances.dropFirst()).allSatisfy { $0.count == $1.count }

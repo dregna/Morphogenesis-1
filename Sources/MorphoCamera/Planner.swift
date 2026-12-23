@@ -336,7 +336,7 @@ struct Planner {
         if isGreatWeb { stayTime *= 1.6 }
         // Where there is little room to move, it does not stay so long that all seems to stand still.
         // At a great web it moves all the same: nearer.
-        if !isGreatWeb { stayTime = min(stayTime, max(Route(plan.stay).length / distance / 0.009, 10)) }
+        if !isGreatWeb { stayTime = min(stayTime, Shot.longestStay(on: Route(plan.stay), at: distance)) }
         let pace: Double
         switch plan.behaviour {
         case .establish, .circumnavigate: pace = 0.06
@@ -414,6 +414,8 @@ struct Planner {
             // Back to what it leaves, too.
             (mixed, 0.25), (from, 0.45 * (1 - progress)), (subject, 0.15 + 0.6 * progress), (ahead, shot.behaviour == .traverse ? 0.5 : 0),
             (turned(ahead, toward: subject, by: 0.5), 0.1), (inward, 0), (turned(mixed, toward: inward, by: 0.4), 0.1), (turned(ahead, toward: inward, by: 0.5), 0.05),
+            // Or past what is right above or below.
+            (Self.flat(subject), 0.1 + 0.4 * progress), (Self.flat(inward), 0),
         ]
         let (way, liking) = ways[plan.index]
         let scale = min(distance, body.focusDistance * pow(distance / body.focusDistance, progress))
@@ -432,6 +434,12 @@ struct Planner {
         }
     }
 
+    /// The same direction, if need be nearer to the level.
+    private static func flat(_ way: SIMD3<Double>) -> SIMD3<Double> {
+        let y = min(max(way.y, -0.75), 0.75), across = max((way.x * way.x + way.z * way.z).squareRoot(), 1e-9), share = (1 - y * y).squareRoot() / across
+        return abs(way.y) > 0.75 ? simd_normalize(SIMD3(way.x * share, y, way.z * share + 1e-9)) : way
+    }
+
     /// The best row of looks that leads to one of them, each not far from the one before.
     private func connect(_ plan: inout Plan, _ shot: Shot) {
         let step = plan.before.count - 1, next = plan.glances[step + 1], glance = next[plan.nextSums.count]
@@ -444,6 +452,9 @@ struct Planner {
             // Nor by way of the vertical, nor of empty water.
             let middle = turned(old.way, toward: glance.way, by: 0.5)
             sum -= 8 * max(abs(middle.y) - 0.7, 0)
+            // Between steep looks to different sides it would have to come up to the level, and lose all from view meanwhile.
+            let across = abs(remainder(atan2(old.look.x, old.look.z) - atan2(glance.look.x, glance.look.z), 2 * .pi))
+            sum -= 3 * smooth((across - 0.5) / 1) * smooth((max(abs(old.look.y), abs(glance.look.y)) - 0.6) / 0.3)
             if turn > 0.35 { sum -= 2.2 * water(from: eye, along: middle, fovY: plan.fovY, within: 3.5 * exp((old.look.w + glance.look.w) / 2)) }
             if sum > best.0 { best = (sum, index) }
         }

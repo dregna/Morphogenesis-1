@@ -266,24 +266,31 @@ import simd
         #expect(worth(great) < 0.2 * fresh)
     }
 
-    /// A great web that stands small in the body is not only seen from afar: the stay goes nearer.
+    /// A great web that stands small in the body is not only seen from afar: the stay goes nearer. How much, depends on
+    /// from how far it was planned, so of many stays.
     @Test func itGoesNearerToAGreatWeb() throws {
         let ends = [(SIMD3(-10.0, -60, 0), SIMD3(-10.0, 60, 0)), (SIMD3(10.0, -60, 0), SIMD3(10.0, 60, 0))]
         let world = limbs(ends, webs: [(0, 1, [SIMD3(-9.7, -2.5, 0), SIMD3(-9.7, 2.5, 0), SIMD3(9.7, -2.5, 0), SIMD3(9.7, 2.5, 0)])])
-        let found = world.regions.first { $0.isGreatWeb }, great = try #require(found), director = Director(seed: 5)
-        var arrival: Double?, nearest = Double.infinity
-        for _ in 0..<(900 * 30) {
-            let pose = director.update(world: world, dt: 1.0 / 30)
-            guard director.target == great.key, director.isStaying else {
-                if arrival != nil { break }
-                continue
+        let found = world.regions.first { $0.isGreatWeb }, great = try #require(found)
+        var shares: [Double] = []
+        for seed in 1...24 as ClosedRange<UInt64> {
+            let director = Director(seed: seed)
+            var arrival: Double?, nearest = Double.infinity
+            for _ in 0..<(900 * 30) {
+                let pose = director.update(world: world, dt: 1.0 / 30)
+                guard director.target == great.key, director.isStaying else {
+                    if arrival != nil { break }
+                    continue
+                }
+                let distance = simd_distance(pose.position, great.center)
+                arrival = arrival ?? distance
+                nearest = min(nearest, distance)
             }
-            let distance = simd_distance(pose.position, great.center)
-            arrival = arrival ?? distance
-            nearest = min(nearest, distance)
+            if let arrival { shares.append(nearest / arrival) }
         }
-        let first = try #require(arrival)
-        #expect(nearest < 0.7 * first)
+        #expect(shares.count >= 22)
+        #expect(shares.reduce(0, +) / Double(shares.count) < 0.78, "\(shares)")
+        #expect(shares.filter { $0 < 0.7 }.count >= 8, "\(shares)")
     }
 
     /// The whole body is shown large, from wherever: past the edge if it is long, never small amid the water.
@@ -311,6 +318,50 @@ import simd
         }
         #expect(longest.blocked <= 12, "seconds")
         #expect(longest.murky <= 12, "seconds")
+    }
+
+    /// However it goes: it does not look long into empty water, nor into the haze.
+    @Test(arguments: [8, 11, 15, 19, 26, 27, 36, 45, 52, 57] as [UInt64]) func itNeverLooksLongIntoWater(seed: UInt64) async {
+        let worlds = await grown.value, director = Director(seed: seed), count = 600 * 30
+        var murky = 0, longest = 0, at = 0
+        for index in 0..<count {
+            let world = worlds[index * worlds.count / count], pose = director.update(world: world, dt: 1.0 / 30)
+            guard index % 15 == 0 else { continue }
+            murky = world.composition(of: pose, aspect: 16.0 / 9).clear < 0.08 ? murky + 1 : 0
+            if murky > longest { (longest, at) = (murky, index / 30) }
+        }
+        #expect(longest <= 20, "\(Double(longest) / 2) s until \(at) s")
+    }
+
+    /// Taken over at rest, it moves at once, though it has nothing in mind yet.
+    @Test func itDriftsWithoutAnAim() async {
+        let world = await grown.value[20], director = Director(seed: 12)
+        var pose = director.update(world: world, dt: 0), frames: [(pose: CameraPose, dt: Double)] = []
+        director.take(over: CameraBody(position: pose.position, forward: pose.forward, focusDistance: pose.focusDistance))
+        for _ in 0..<600 {
+            pose = director.update(world: world, dt: 1.0 / 30)
+            frames.append((pose, 1.0 / 30))
+        }
+        #expect(longestStandstill(frames) <= 2)
+        expectWithinLimits(Motion(frames))
+    }
+
+    /// A save that leads further away than it would ever go is not taken up; one that the hand has led far out is.
+    @Test func savesFromTooFarAwayAreNotTakenUp() async throws {
+        let world = await grown.value[20], director = Director(seed: 12)
+        for _ in 0..<900 { _ = director.update(world: world, dt: 1.0 / 30) }
+        func isTakenUp(_ change: (inout Director.State) -> Void) throws -> Bool {
+            var state = director.state
+            change(&state)
+            let copy = Director(seed: 1, restoring: try Self.encoded(state))
+            _ = copy.update(world: world, dt: 1.0 / 30)
+            return copy.time > 1
+        }
+        let away = SIMD3(0, 0, world.radius)
+        #expect(try isTakenUp { _ in })
+        #expect(try isTakenUp { $0.body?.position = world.center + 11 * away })
+        #expect(try !isTakenUp { $0.body?.position = world.center + 15 * away })
+        #expect(try !isTakenUp { $0.shot?.gaze = world.center + 8 * away })
     }
 
     /// A width over height that makes no sense changes nothing.

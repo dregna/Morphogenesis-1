@@ -70,7 +70,7 @@ struct JourneyStatistics {
     private(set) var leastClearance = Double.infinity, inside = 0
     private var seconds: [Behaviour: Double] = [:], shots: [Behaviour: Int] = [:]
     private var families: [BranchID: Double] = [:], lineages: [BranchID: Double] = [:], kinds: [RegionKey.Kind: Double] = [:]
-    private var scales: [Double] = [], fills: [Double] = [], blocks: [Double] = [], films: [Double] = [], angles: [Double] = []
+    private var scales: [Double] = [], fills: [Double] = [], blocks: [Double] = [], films: [Double] = [], angles: [Double] = [], levelAngles: [Double] = []
     private var empty = 0, full = 0, stays = 0, missed = 0, veiled = 0, longestVeil = 0
     private(set) var sequence: [Behaviour] = []
     /// By the second: the longest without visible movement, and all such seconds.
@@ -129,6 +129,8 @@ struct JourneyStatistics {
         blocks.append(picture.blocked)
         films.append(picture.film)
         angles.append(abs(asin(simd_dot(simd_cross(pose.forward, pose.up), SIMD3(0, 1, 0)))) * 180 / .pi)
+        // Looking steeply up or down there is no horizon to lean.
+        if abs(pose.forward.y) < 0.6 { levelAngles.append(angles.last!) }
         if director.isStaying, let target = director.target, target.kind != .body, let region = journey.world.region(target) {
             stays += 1
             // The end of a limb, or the middle of anything else.
@@ -183,6 +185,7 @@ struct JourneyStatistics {
             \(spread("whole views, share of the width:", widths))
             webs: \(String(format: "%.1f%% of the time, great ones %.1f%%", 100 * webSeconds / whole, 100 * greatSeconds / whole)); of \(greatWebs.count) great ones \(shownWebs.count) shown
             \(spread("lean of the horizon in degrees:", angles))
+            \(spread("the same where it looks less than 37 degrees up or down:", levelAngles))
             great limbs \(top(families))
             lineages \(top(lineages))
             """

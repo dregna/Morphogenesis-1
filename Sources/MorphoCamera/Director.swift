@@ -36,8 +36,10 @@ public final class Director {
         var filled = 0.5, dull = 0.0
         /// The same less what the haze takes, and the logarithm of how far what is in view is on the whole.
         var clear = 0.5, depth = 0.0
-        /// How much it turns back to the body, because there was only water in view.
-        var homing = 0.0
+        /// What it looks at instead of what was planned, because there was only water in view: a place once chosen, and kept.
+        var refuge: SIMD3<Double>?
+        /// The search for it: how many directions have been tried in this round, and the best place so far with its worth.
+        var tried = 0, found: SIMD3<Double>?, foundWorth = 0.0, foundIsPlanned = false
         /// How far it has come in thinking and not yet used, and how many points of its way it has looked after.
         var thought = 0.0, tended = 0
         /// How fast it goes on, as a share of the distance in focus, and the slow wandering of its gaze while that is little.
@@ -125,7 +127,7 @@ public final class Director {
         var version: Int
         var state: State
     }
-    static let stateVersion = 2
+    static let stateVersion = 3
 
     /// For `SaveFile.camera`.
     public func saved() -> Data {
@@ -329,8 +331,9 @@ public final class Director {
     /// Moves the goal along its way, and says what the body should do.
     private func lead(_ body: CameraBody, in world: WorldView, for dt: Double) -> CameraBody.Aim {
         guard var shot = state.shot else {
-            // Taken over from someone, with nothing in mind yet: it comes gently to rest.
-            return CameraBody.Aim(position: body.position + 1.2 * body.velocity, forward: body.forward, fovY: body.fovY, focus: body.focusDistance, berth: 0.3 * body.focusDistance)
+            // Taken over from someone, with nothing in mind yet: it slows down to a gentle drift.
+            let drift = 0.02 * body.focusDistance * body.right
+            return CameraBody.Aim(position: body.position + 1.2 * body.velocity, velocity: drift, forward: body.forward, fovY: body.fovY, focus: body.focusDistance, berth: 0.3 * body.focusDistance)
         }
         // Where the subject is now.
         let region = world.region(shot.key)
@@ -371,6 +374,10 @@ public final class Director {
         // It does not hurry off to where it is not looking yet, and it waits for the body.
         let lag = simd_distance(goal, body.position), slack = 0.12 * body.focusDistance + 0.05
         wanted *= max(0, 1 - lag / slack * 0.7)
+        // Nor faster than its gaze can follow, or it would look past everything.
+        if !shot.isStaying, state.refuge == nil, let ahead = shot.look(at: progress) {
+            wanted *= 1 - 0.95 * smooth((acos(min(max(simd_dot(ahead.way, body.forward), -1), 1)) - 0.2) / 0.4)
+        }
         state.goalSpeed += (wanted - state.goalSpeed) * (1 - exp(-dt / (wanted < state.goalSpeed ? 1.2 : 2.6)))
         shot.along = min(shot.along + state.goalSpeed * dt, way.length)
         shot.elapsed += dt
@@ -386,7 +393,7 @@ public final class Director {
 
         // What to look at.
         let drift = smooth(min(shot.elapsed / shot.stayTime, 1))
-        var look: SIMD3<Double>, focus: Double
+        var look: SIMD3<Double>, focus: Double, isArriving = true
         if shot.isStaying {
             let point = moved(shot.gaze + gazeShift + drift * (shot.gazeEnd - shot.gaze), of: shot, at: 1)
             (look, focus) = (simd_normalize(point - body.position), simd_distance(point, body.position))
@@ -394,18 +401,16 @@ public final class Director {
             // At last it looks to where the subject is now.
             let to = subject - body.position, distance = max(simd_length(to), 1e-6), last = smooth((shot.sense(at: progress) - 0.8) / 0.16)
             let composed = shot.look(at: progress) ?? (simd_normalize(shot.gazeFrom - body.position), simd_distance(shot.gazeFrom, body.position))
-            // Little but water in view: rather back to the body. Soon, and for a while.
-            let isLost = max(smooth((0.2 - state.filled) / 0.13), smooth((0.07 - state.clear) / 0.04)) * (1 - last)
-            state.homing += (isLost - state.homing) * (1 - exp(-dt / (isLost > state.homing ? 1 : 9)))
-            let way = turned(composed.way, toward: to / distance, by: last)
-            look = way
-            if state.homing * (1 - last) > 1e-3 {
-                // Past the nearest limb that is there, not one that is only foreseen, to the middle of the body.
-                let center = simd_normalize(world.center - body.position + 1e-6 * way), limb = world.tree.nearest(to: body.position, within: 60, padded: false)
-                look = turned(way, toward: limb.map { turned(-$0.away, toward: center, by: 0.4) } ?? center, by: 0.9 * state.homing * (1 - last))
-            }
+            look = turned(composed.way, toward: to / distance, by: last)
             focus = exp(log(composed.distance) * (1 - last) + log(distance) * last)
+            isArriving = last > 0.5
         }
+        // A stay with little to see is cut short, unless it is still on its way nearer to a great web.
+        let isNearing = shot.isStaying && region?.isGreatWeb == true && shot.wideness > shot.wanted + 0.05
+        if shot.isStaying, !isNearing, state.dull > 2 || state.refuge != nil { shot.stayTime = min(shot.stayTime, shot.elapsed + 4) }
+        seekRefuge(from: body, instead: look, at: shot.isStaying ? focus...focus : nil, isArriving: isArriving,
+                   unless: isNearing || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
+        if let refuge = state.refuge { (look, focus) = (simd_normalize(refuge - body.position), max(simd_distance(refuge, body.position), CameraBody.Limits.nearestFocus)) }
 
         // A small thing before the haze it looks at from nearer.
         if shot.isStaying, shot.key.kind == .tip || shot.key.kind == .limb, state.clear < 0.11 { shot.wanted = min(shot.wanted, 0.65) }
@@ -434,7 +439,7 @@ public final class Director {
         watchFront(from: body, before: focus, in: world, for: dt)
         // Also if tissue closes in on it, if what stands before it takes up much of the picture, or if all lies in the haze.
         let isCramped = near < 0.5 * CameraBody.hardBerth(focus: body.focusDistance)
-        let isDull = shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || state.clear < (shot.isStaying ? 0.07 : 0.04)
+        let isDull = shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04)
         state.dull = isDull ? state.dull + dt : max(state.dull - 2 * dt, 0)
         let nearness = smooth((state.front - 0.22) / 0.2)
         // If all that is in view lies in the haze behind what should be in focus, then rather that.
@@ -445,7 +450,11 @@ public final class Director {
         if !shot.isStaying, shot.along >= way.length * 0.9995 {
             (shot.isStaying, shot.along, shot.elapsed) = (true, 0, 0)
             if let region { state.memory.begin(region, from: body.position, at: state.time) }
-            if let region, region.isGreatWeb { shot.wanted = approach(to: region, on: shot, in: world) }
+            if let region, region.isGreatWeb {
+                (shot.wanted, state.dull) = (approach(to: region, on: shot, in: world), 0)
+                // If there is no way nearer, it stays no longer than its way along the web lets it move.
+                if shot.wanted > 0.95 { shot.stayTime = min(shot.stayTime, Shot.longestStay(on: shot.stay, at: subjectDistance)) }
+            }
         }
         state.shot = shot
         return CameraBody.Aim(position: goal, velocity: state.goalSpeed * place.tangent * growth + tied * state.anchorRate, forward: forward,
@@ -470,6 +479,48 @@ public final class Director {
             if isFree { return share }
         }
         return 1
+    }
+
+    /// While there is little but water in view, it looks around, one direction in each frame, and turns to where there is
+    /// something, rather near than far around, since it turns slowly. That place it keeps in view until what was planned
+    /// shows about as much, or, when it arrives, anything.
+    private func seekRefuge(from body: CameraBody, instead planned: SIMD3<Double>, at focus: ClosedRange<Double>?, isArriving: Bool, unless isNeedless: Bool, in world: WorldView) {
+        let scout = ViewScout(world: world, aspect: aspect), depths = 0.5...max(1.5 * world.radius, 1), off = acos(min(max(simd_dot(planned, body.forward), -1), 1))
+        func picture(_ way: SIMD3<Double>, _ depths: ClosedRange<Double>) -> ViewScout.Picture {
+            scout.picture(from: body.position, toward: body.position + way, fovY: body.fovY, columns: 6, rows: 4, depths: depths)
+        }
+        if !isNeedless, state.refuge == nil, state.tried == 0 {
+            // Now and then it sees whether there will be anything in a moment.
+            guard state.rays % 16 < 2, picture(turned(body.forward, toward: planned, by: min(0.2 / max(off, 1e-6), 1)), focus ?? depths).clear < 0.1 else { return }
+        }
+        guard !isNeedless else {
+            (state.refuge, state.found, state.tried, state.foundIsPlanned) = (nil, nil, 0, false)
+            return
+        }
+        let ring = [(0.5, 6), (1.0, 8), (1.7, 8), (2.4, 6)], index = state.tried
+        // First what was planned, then what it has, then all around.
+        var way: SIMD3<Double>? = planned, bonus = isArriving ? 1 : state.refuge == nil ? 0.15 : 0.35
+        if index == 1 {
+            (way, bonus) = (state.refuge.map { simd_normalize($0 - body.position) }, 0.25)
+        } else if index > 1 {
+            var place = index - 2, turn = 0
+            while place >= ring[turn].1 { (place, turn) = (place - ring[turn].1, turn + 1) }
+            let angle = 2 * .pi * (Double(place) + 0.5 * Double(turn)) / Double(ring[turn].1), out = cos(angle) * body.right + sin(angle) * body.up
+            (way, bonus) = (cos(ring[turn].0) * body.forward + sin(ring[turn].0) * out, 0)
+            if abs(way!.y) > 0.85 { way = nil }
+        }
+        if let way {
+            let picture = picture(way, index == 0 ? focus ?? depths : depths)
+            let clear = picture.clear - picture.blocked, worth = min(clear / 0.4, 1) - 0.5 * acos(min(max(simd_dot(way, body.forward), -1), 1)) + bonus
+            if clear > 0.12, let depth = picture.depth, state.found == nil || worth > state.foundWorth {
+                (state.found, state.foundWorth) = (body.position + max(exp(depth), 0.5) * way, worth)
+                state.foundIsPlanned = index == 0
+            }
+        }
+        state.tried += 1
+        guard state.tried == 30 else { return }
+        if state.foundIsPlanned || state.found != nil { state.refuge = state.foundIsPlanned ? nil : state.found }
+        (state.tried, state.found, state.foundIsPlanned) = (0, nil, false)
     }
 
     /// Casts two rays through the picture, each time others, and keeps the mean of what they met.
@@ -516,16 +567,19 @@ extension Director.State {
         let times = -1e12...1e12, shares = -1e-6...1.000001, spans = 0...1e6
         return (body?.isSound ?? true) && (shot?.isSound ?? true) && (plan?.isSound ?? true) && memory.isSound && grammar.isSound
             && (0...1e12).contains(time) && [seenAt, insideUntil, insideSince].allSatisfy(times.contains) && (0.05...4).contains(speed) && (0.5...1e5).contains(radius)
-            && [hidden, front, filled, clear, sway, homing].allSatisfy(shares.contains) && [dull, stuck, sinceMemory].allSatisfy(spans.contains) && (0...4).contains(thought)
+            && [hidden, front, filled, clear, sway].allSatisfy(shares.contains) && [dull, stuck, sinceMemory].allSatisfy(spans.contains) && (0...4).contains(thought)
             && (0...1e4).contains(goalSpeed) && abs(frontDepth) < 20 && abs(depth) < 20 && (0...4096).contains(rays) && (0...10).contains(tended) && (0...100).contains(pace) && (0...7).contains(swayAngle)
-            && simd_length(place) < 3 && simd_length(drift) < 5.01 && isPlace(anchor) && simd_length(anchorRate) < 1e4 && (seen.map(isPlace) ?? true)
+            && simd_length(place) < 3 && simd_length(drift) < 5.01 && isPlace(anchor) && simd_length(anchorRate) < 1e4 && [seen, refuge, found].allSatisfy { $0.map(isPlace) ?? true } && (0..<30).contains(tried) && abs(foundWorth) < 10
     }
 
     /// Whether it belongs to this organism, or to one like it: all that it goes by is near, and it does not stand in tissue.
     func suits(_ world: WorldView) -> Bool {
         guard let body else { return true }
-        let places = [body.position, anchor] + [shot, plan?.shot].compactMap { $0 }.flatMap { $0.travel.points + $0.stay.points + [$0.anchor, $0.gaze, $0.gazeEnd, $0.gazeFrom] }
-        return places.allSatisfy { simd_distance($0, world.center) < 40 * world.radius } && body.focusDistance < 60 * world.radius
+        // The hand of the user may have led it as far out as it goes. Of itself it would never go there.
+        let shots = [shot, plan?.shot].compactMap { $0 }, ways = [body.position] + shots.flatMap { $0.travel.points + [$0.gazeFrom] }
+        let goals = [anchor] + shots.flatMap { $0.stay.points + [$0.anchor, $0.gaze, $0.gazeEnd] }
+        func areWithin(_ places: [SIMD3<Double>], _ radii: Double) -> Bool { places.allSatisfy { simd_distance($0, world.center) < radii * world.radius } }
+        return areWithin(ways, 1.1 * ManualCamera.furthest) && areWithin(goals, 5) && body.focusDistance < 2 * ManualCamera.furthest * world.radius
             && world.distance(to: body.position, within: 1) ?? 1 > 0
     }
 }

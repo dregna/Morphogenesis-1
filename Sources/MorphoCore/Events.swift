@@ -1,11 +1,11 @@
 import simd
 
 /// A significant moment in the organism's life (SPEC §27).
-public struct BioEvent: Codable, Equatable {
+public struct BioEvent: Codable, Equatable, Sendable {
     /// The numbers are in every save, and the names in the IDs: never change one or give it to
     /// another kind. A new kind comes last, with a new `SaveFile.formatVersion` and a line in
     /// `count(inVersion:)`.
-    public enum Kind: Int, Codable, CaseIterable {
+    public enum Kind: Int, Codable, CaseIterable, Sendable {
         case branch = 0, mutation = 1, regeneration = 2, collapse = 3, lineage = 4, dormancy = 5, awakening = 6, fusion = 7
         case membrane = 8, death = 9, fan = 10
 
@@ -14,9 +14,9 @@ public struct BioEvent: Codable, Equatable {
     }
 
     /// What happened to a membrane or a fan.
-    public struct MembraneChange: Codable, Equatable {
+    public struct MembraneChange: Codable, Equatable, Sendable {
         /// The numbers are in every save: never change one.
-        public enum Change: Int, Codable, CaseIterable { case formed = 0, torn = 1, lost = 2 }
+        public enum Change: Int, Codable, CaseIterable, Sendable { case formed = 0, torn = 1, lost = 2 }
         /// `Membrane.id` or `Fan.id`.
         public let id: Int
         public let change: Change

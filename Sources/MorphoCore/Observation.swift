@@ -1,3 +1,5 @@
+import simd
+
 /// What only observers need: the form of a branch as it is drawn. Nothing here changes it.
 extension Branch {
     /// Arc length between neighbouring nodes.
@@ -21,4 +23,26 @@ extension Branch {
 
     /// The radius of the tissue at arc length `s`.
     public func tissueRadius(at s: Double) -> Double { surfaceRadius(at: s) }
+}
+
+extension Organism {
+    /// Nodes from one point of an `outline` to the next.
+    public static let outlineStride = Branch.tissueStride
+
+    /// A coarse course of a limb: every tenth node and at last the tip, with the radius of the tissue
+    /// there as the fourth number. It is what the organism itself feels its limbs by, so it is at hand
+    /// and costs little; the tissue between two points strays from the straight line by less than a
+    /// tenth of the limb's `scale`.
+    public func outline(of branch: Branch) -> [SIMD4<Float>] {
+        var points: [SIMD4<Float>] = []
+        points.reserveCapacity(branch.tissueHandles.count + 1)
+        let surface = branch.surface
+        for (index, handle) in branch.tissueHandles.enumerated() {
+            let radius = surface.radius(at: Double(index * Branch.tissueStride) * branch.nodeSpacing)
+            points.append(SIMD4(SIMD3<Float>(tissue.position(of: handle)), Float(radius)))
+        }
+        let tip = branch.sample(at: branch.length)
+        points.append(SIMD4(SIMD3<Float>(tip.position), Float(tip.radius)))
+        return points
+    }
 }

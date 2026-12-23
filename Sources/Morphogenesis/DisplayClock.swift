@@ -16,9 +16,10 @@ final class DisplayClock {
 
     deinit { stop() }
 
-    /// To be called whenever the window may be on another display, or that may have changed.
-    func follow(_ display: CGDirectDisplayID?) {
-        guard display != self.display || link.map({ !CVDisplayLinkIsRunning($0) }) ?? true else { return }
+    /// To be called whenever the window may be on another display, or that may have changed. With `anew` also a link that claims to be
+    /// running is made again: after the display has slept, some of them say so and are silent for ever.
+    func follow(_ display: CGDirectDisplayID?, anew: Bool = false) {
+        guard anew || display != self.display || link.map({ !CVDisplayLinkIsRunning($0) }) ?? true else { return }
         stop()
         self.display = display
         guard let display, CVDisplayLinkCreateWithCGDisplay(display, &link) == kCVReturnSuccess, let link else { return }

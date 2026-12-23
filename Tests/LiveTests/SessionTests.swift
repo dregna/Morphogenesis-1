@@ -1,0 +1,422 @@
+import Foundation
+import MorphoCamera
+import MorphoRender
+import Testing
+@testable import MorphoCore
+@testable import MorphoLive
+
+/// What becomes of a life at the start, when another takes its place, and at the end. Only ever in temporary folders.
+@Suite struct SessionTests {
+    /// Shows nothing, but keeps the order of things as the loop of the application does.
+    private final class Stagehand: Theatre {
+        let queue = DispatchQueue(label: "test.frames")
+        var stage: Stage?, log: [String] = [], quality = RenderProfile.Kind.interactive
+        func show(_ stage: Stage, byHand: Bool) { queue.async { self.stage = stage; self.log.append(byHand ? "by hand" : "show") } }
+        func darken(over seconds: Double, then: @escaping () -> Void) { queue.async { self.log.append("dark"); then() } }
+        func lighten() { queue.async { self.log.append("light") } }
+        func presentation(then: @escaping (Data?, Data?) -> Void) { queue.async { let saved = self.stage?.saved(profile: self.quality); then(saved?.camera, saved?.render) } }
+        func choose(_ quality: RenderProfile.Kind) { queue.async { self.quality = quality } }
+        func change(_ body: @escaping (Stage) -> Void) { queue.async { self.stage.map(body) } }
+    }
+
+    /// Answers as it was told to, one after another, and then keeps the question.
+    private final class User: Dialogue {
+        var heard: [String] = [], answers: [Int] = [], chosen: [URL?] = [], quits = 0, waiting: ((Int) -> Void)?
+        func speak(_ title: String, _ text: String, _ choices: [String], then: @escaping (Int) -> Void) {
+            heard.append(title + ": " + text)
+            guard choices.count > 1 else { return then(0) }
+            if answers.isEmpty { waiting = then } else { then(answers.removeFirst()) }
+        }
+        func chooseSave(_ prompt: String, then: @escaping (URL?) -> Void) { if !chosen.isEmpty { then(chosen.removeFirst()) } }
+        func quit() { quits += 1 }
+    }
+
+    /// The application, from its start on.
+    private final class App {
+        let queue = DispatchQueue(label: "test.session"), stagehand = Stagehand(), user = User(), session: Session
+
+        init(_ folder: URL, _ arguments: [String] = [], answers: [Int] = [], chosen: [URL?] = []) throws {
+            (user.answers, user.chosen) = (answers, chosen)
+            let keeper = LifeKeeper(store: SaveStore(directory: folder), settings: .beside(folder))
+            session = Session(options: try LaunchOptions(arguments: ["--seed", "2", "--begin", "genesis"] + arguments), keeper: keeper, theatre: stagehand, dialogue: user, queue: queue)
+            queue.sync { session.start() }
+        }
+
+        func now<T>(_ body: (App) -> T) -> T { queue.sync { body(self) } }
+
+        func wait(_ what: Comment, _ isDone: (App) -> Bool) {
+            for _ in 0..<3000 {
+                if now(isDone) { return }
+                usleep(5000)
+            }
+            Issue.record("never: \(what). Heard: \(now { $0.user.heard })")
+        }
+
+        func waitForLife() { wait("a life") { $0.session.runner != nil && !$0.session.isChanging } }
+        var life: UUID? { now { $0.session.runner?.life } }
+        var tick: Int? { now { $0.session.runner?.tick } }
+        var heard: String { now { $0.user.heard.joined(separator: "\n") } }
+
+        /// Whether it would have ended.
+        func end() -> Bool {
+            let done = DispatchSemaphore(value: 0)
+            var mayEnd = false
+            queue.async { self.session.end { mayEnd = $0; done.signal() } }
+            #expect(done.wait(timeout: .now() + 20) == .success, "it hangs")
+            return mayEnd
+        }
+
+        func autosave() {
+            let before = saves().map(\.url)
+            now { $0.session.pass(1000) }
+            wait("an autosave") { !$0.session.isSaving }
+            #expect(saves().contains { !before.contains($0.url) })
+        }
+
+        func saves(_ kinds: [SaveStore.Kind] = SaveStore.Kind.allCases) -> [SaveStore.Entry] { (try? session.keeper.store.entries(kinds)) ?? [] }
+        /// The oldest age that a life is saved at, in steps.
+        func furthest(_ life: UUID) -> Int? { saves().compactMap { try? $0.meta.get() }.filter { $0.life == life }.map(\.tick).max() }
+    }
+
+    private func withFolder(_ body: (URL) throws -> Void) throws {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("session " + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: place) }
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try body(place.appendingPathComponent("Lives", isDirectory: true))
+    }
+
+    private func file(_ folder: URL, _ name: String, seed: UInt64 = 1, ticks: Int, life: UUID = UUID()) throws -> URL {
+        let url = folder.deletingLastPathComponent().appendingPathComponent(name + ".morpho")
+        try SaveFile(organism: grown(seed: seed, ticks: ticks), life: life).encode().write(to: url)
+        return url
+    }
+
+    /// A folder in which a life was saved, and what was known of it when the application ended. With `later` steps.
+    private func leave(_ folder: URL, ticks: Int = 300) throws -> UUID {
+        let life = UUID(), app = try App(folder, ["--load", file(folder, "born", ticks: ticks, life: life).path])
+        app.waitForLife()
+        #expect(app.life == life && app.end())
+        // The copy by hand would hide what becomes of the others.
+        for entry in app.saves([.manual]) { try FileManager.default.removeItem(at: entry.url) }
+        #expect(app.furthest(life) == ticks)
+        return life
+    }
+
+    private func harm(_ url: URL) throws {
+        var data = try Data(contentsOf: url)
+        data[data.count - 9] ^= 1
+        try data.write(to: url)
+    }
+
+    // MARK: The start
+
+    @Test func theFirstLifeBeginsUnaskedAndGoesOnTheNextTime() throws {
+        try withFolder { folder in
+            let first = try App(folder)
+            first.waitForLife()
+            #expect(first.heard.isEmpty && first.now { $0.session.runner!.seed } == 2)
+            let life = first.life
+            #expect(first.end())
+            let next = try App(folder)
+            next.waitForLife()
+            #expect(next.life == life && next.heard.isEmpty)
+            #expect(next.end())
+        }
+    }
+
+    /// Killed: nobody ended the session, and the folder is as it was at that moment.
+    @Test func itGoesOnAfterItWasKilled() throws {
+        try withFolder { folder in
+            let first = try App(folder, ["--load", file(folder, "born", ticks: 300).path])
+            first.waitForLife()
+            first.autosave()
+            let copy = folder.deletingLastPathComponent().appendingPathComponent("Copy", isDirectory: true)
+            try FileManager.default.copyItem(at: folder, to: copy)
+            try Data(contentsOf: folder.deletingLastPathComponent().appendingPathComponent("Lives.settings.json")).write(to: folder.deletingLastPathComponent().appendingPathComponent("Copy.settings.json"))
+            #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("session.open").path))
+            let next = try App(copy)
+            next.waitForLife()
+            #expect(next.life == first.life && next.tick == 300 && next.heard.isEmpty)
+            #expect(next.end() && first.end())
+        }
+    }
+
+    @Test func aSecondCopyIsToldAndQuits() throws {
+        try withFolder { folder in
+            let first = try App(folder)
+            first.waitForLife()
+            let second = try App(folder)
+            second.wait("the end") { $0.user.quits == 1 }
+            #expect(second.heard.hasPrefix("Morphogenesis is open already") && second.life == nil)
+            #expect(second.end() && first.end())
+            // It has not taken the other's session with it.
+            let next = try App(folder)
+            next.waitForLife()
+            #expect(next.life == first.life && next.end())
+        }
+    }
+
+    @Test func damagedSavesAreToldOfOnce() throws {
+        try withFolder { folder in
+            let life = try leave(folder), app = try App(folder)
+            app.waitForLife()
+            app.autosave()
+            #expect(app.end())
+            let latest = app.saves([.autosave])[0].url
+            try harm(latest)
+            let next = try App(folder)
+            next.waitForLife()
+            #expect(next.life == life && next.heard.contains(latest.lastPathComponent) && next.now { $0.user.heard.count } == 1)
+            for _ in 0..<7 { next.autosave() }
+            #expect(FileManager.default.fileExists(atPath: latest.path), "they are left as they are, it said")
+            #expect(next.end())
+            let last = try App(folder)
+            last.waitForLife()
+            #expect(last.heard.isEmpty && last.end())
+        }
+    }
+
+    // MARK: Asked
+
+    @Test func quitChangesNothing() throws {
+        try withFolder { folder in
+            _ = try leave(folder)
+            try FileManager.default.removeItem(at: folder)
+            let app = try App(folder, answers: [1])
+            app.wait("the end") { $0.user.quits == 1 }
+            #expect(app.heard.contains("no saves of it any more") && app.life == nil && app.end() && app.saves().isEmpty)
+            // Asked again the next time.
+            let next = try App(folder, answers: [1])
+            next.wait("the end") { $0.user.quits == 1 }
+            #expect(next.end())
+        }
+    }
+
+    /// Nothing can be read, and the user begins anew: what is there outlasts the new life.
+    @Test func aNewLifeLeavesWhatCannotBeRead() throws {
+        try withFolder { folder in
+            let old = try leave(folder), looking = SaveStore(directory: folder), urls = try looking.entries().map(\.url)
+            for url in urls { try harm(url) }
+            let app = try App(folder, answers: [2])
+            app.waitForLife()
+            #expect(app.life != old && app.now { $0.user.heard.count } == 1)
+            for _ in 0..<7 { app.autosave() }
+            #expect(urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+            #expect(app.end())
+        }
+    }
+
+    /// The saves belong to another life than the one that was here last.
+    private func leaveOther(_ folder: URL) throws -> UUID {
+        let other = try leave(folder)
+        SettingsKeeper.beside(folder).change { $0.knownLife = .init(life: UUID(), seed: 77, tick: 1000) }
+        return other
+    }
+
+    @Test func aNewLifeSetsTheOtherApart() throws {
+        try withFolder { folder in
+            let other = try leaveOther(folder), app = try App(folder, answers: [2])
+            app.waitForLife()
+            #expect(app.life != other && app.heard.contains("seed 77"))
+            #expect(app.saves([.manual]).contains { (try? $0.meta.get())?.life == other })
+            #expect(app.end())
+        }
+    }
+
+    @Test func ifItCannotBeSetApartItIsNotLeft() throws {
+        try withFolder { folder in
+            let other = try leaveOther(folder), app = try App(folder)
+            app.wait("the question") { $0.user.waiting != nil }
+            app.session.keeper.store.watch = { if $0 == .halfWritten { throw SaveError.notWritten("a test") } }
+            app.now {
+                $0.user.answers = [1]
+                $0.user.waiting?(2)
+            }
+            app.wait("the end") { $0.user.quits == 1 }
+            #expect(app.life == nil && app.heard.contains("could not be set apart") && app.now { $0.user.heard.count } == 3, "asked again")
+            app.session.keeper.store.watch = nil
+            #expect(app.end() && app.furthest(other) == 300)
+        }
+    }
+
+    @Test func aSaveCanBeChosenAndWhoeverChoosesNoneIsAskedAgain() throws {
+        try withFolder { folder in
+            let other = try leaveOther(folder), bad = try file(folder, "bad", ticks: 10), good = try file(folder, "earlier", ticks: 100, life: other)
+            try harm(bad)
+            let app = try App(folder, answers: [0, 0, 0], chosen: [nil, bad, good])
+            app.waitForLife()
+            #expect(app.life == other && app.tick == 100)
+            #expect(app.now { $0.user.heard.filter { $0.hasPrefix("The life that was here cannot be found") }.count } == 3)
+            #expect(app.heard.contains("This life could not be loaded"))
+            for _ in 0..<7 { app.autosave() }
+            #expect(app.furthest(other) == 300, "it had come further than what was chosen")
+            #expect(app.end())
+        }
+    }
+
+    // MARK: --load over what is there
+
+    @Test func anotherLifeIsLoadedAndTheOneThatWasHereIsKept() throws {
+        try withFolder { folder in
+            let old = try leave(folder), new = UUID(), url = try file(folder, "new", seed: 3, ticks: 50, life: new)
+            for _ in 0..<3 {
+                let app = try App(folder, ["--load", url.path])
+                app.waitForLife()
+                #expect(app.life == new && app.heard.isEmpty)
+                for _ in 0..<7 { app.autosave() }
+                #expect(app.furthest(old) == 300 && app.end())
+                #expect(app.saves([.manual]).filter { (try? $0.meta.get())?.tick == 50 && (try? $0.meta.get())?.sequence == nil }.count == 1, "one copy")
+            }
+        }
+    }
+
+    @Test func anEarlierStateIsLoadedAndTheLatestIsKept() throws {
+        try withFolder { folder in
+            let life = try leave(folder), app = try App(folder, ["--load", file(folder, "earlier", ticks: 50, life: life).path])
+            app.waitForLife()
+            #expect(app.tick == 50 && app.saves([.manual]).contains { (try? $0.meta.get())?.tick == 300 })
+            for _ in 0..<7 { app.autosave() }
+            #expect(app.furthest(life) == 300 && app.end())
+        }
+    }
+
+    @Test func withLoadTheDoubtsAreToldToo() throws {
+        try withFolder { folder in
+            _ = try leave(folder)
+            let url = try file(folder, "new", seed: 3, ticks: 50), entries = try SaveStore(directory: folder).entries()
+            for entry in entries { try harm(entry.url) }
+            let app = try App(folder, ["--load", url.path])
+            app.waitForLife()
+            #expect(app.tick == 50 && app.heard.contains(entries[0].url.lastPathComponent), "all are damaged")
+            #expect(app.end())
+            try harm(app.saves([.autosave])[0].url)
+            let next = try App(folder, ["--load", url.path])
+            next.waitForLife()
+            #expect(next.heard.contains("cannot be loaded, and are left as they are") && next.end(), "some are")
+        }
+    }
+
+    @Test func whatCannotBeLoadedBeginsNothing() throws {
+        try withFolder { folder in
+            let life = try leave(folder), app = try App(folder, ["--load", folder.appendingPathComponent("nowhere.morpho").path])
+            app.wait("the end") { $0.user.quits == 1 }
+            #expect(app.life == nil && app.heard.contains("could not be loaded") && app.end() && app.furthest(life) == 300)
+        }
+    }
+
+    // MARK: Another life
+
+    @Test func aLifeIsSavedBeforeItIsLeft() throws {
+        try withFolder { folder in
+            let app = try App(folder), url = try file(folder, "new", seed: 3, ticks: 50)
+            app.waitForLife()
+            let first = app.life!
+            app.now { $0.session.go(to: url) }
+            app.wait("the other life") { $0.session.runner!.life != first }
+            #expect(app.saves([.manual]).contains { (try? $0.meta.get())?.life == first } && app.heard.isEmpty)
+            #expect(app.stagehand.queue.sync { app.stagehand.log.prefix(3) } == ["show", "dark", "show"])
+            #expect(app.end())
+        }
+    }
+
+    @Test func aLifeThatCannotBeSavedIsNotLeft() throws {
+        try withFolder { folder in
+            let app = try App(folder), url = try file(folder, "new", seed: 3, ticks: 50)
+            app.waitForLife()
+            let first = app.now { $0.session.runner! }
+            // The other is in the store already.
+            _ = try app.session.keeper.store.import(from: url, named: "new")
+            app.session.keeper.store.watch = { if $0 == .halfWritten { throw SaveError.notWritten("a test") } }
+            app.now { $0.session.go(to: url) }
+            app.wait("word of it") { !$0.user.heard.isEmpty && !$0.session.isChanging }
+            #expect(app.now { $0.session.runner === first } && app.heard.contains("could not be saved, so it was not left"))
+            #expect(app.stagehand.queue.sync { app.stagehand.log } == ["show", "dark", "light"])
+            app.session.keeper.store.watch = nil
+            #expect(app.end())
+        }
+    }
+
+    @Test func aDamagedLifeChangesNothing() throws {
+        try withFolder { folder in
+            let app = try App(folder), url = try file(folder, "bad", ticks: 50)
+            try harm(url)
+            app.waitForLife()
+            let first = app.now { $0.session.runner! }
+            app.now { $0.session.go(to: url) }
+            app.wait("word of it") { !$0.user.heard.isEmpty }
+            #expect(app.now { $0.session.runner === first && !$0.session.isChanging } && app.heard.contains("The present life goes on"))
+            #expect(app.stagehand.queue.sync { app.stagehand.log } == ["show"] && app.end())
+        }
+    }
+
+    /// What the user chooses while a life is on its way counts more than what was saved with it; otherwise that counts.
+    @Test(arguments: [false, true])
+    func whatWasChosenMeanwhileHolds(isChosen: Bool) throws {
+        try withFolder { folder in
+            let app = try App(folder)
+            app.waitForLife()
+            app.now { $0.session.choose(.development); $0.session.choose(.realTime); $0.session.pause(true) }
+            app.now { $0.session.save() }
+            app.wait("a save") { !$0.saves([.manual]).isEmpty }
+            let url = app.saves([.manual])[0].url, first = app.life!
+            var pauses = 0
+            app.now {
+                $0.session.choose(.interactive)
+                $0.session.choose(.cinematic)
+                $0.session.onPause = { pauses += 1 }
+                $0.session.go(to: url)
+                if isChosen {
+                    $0.session.choose(.exhibition)
+                    $0.session.choose(.cinematic)
+                }
+            }
+            app.wait("the same life again") { !$0.session.isChanging }
+            #expect(app.life == first && app.now { $0.session.quality } == (isChosen ? .exhibition : .development))
+            #expect(app.now { $0.session.timeMode } == (isChosen ? .cinematic : .realTime))
+            #expect(app.stagehand.queue.sync { app.stagehand.quality == (isChosen ? .exhibition : .development) && app.stagehand.stage!.timeMode == (isChosen ? .cinematic : .realTime) })
+            #expect(app.now { !$0.session.isPaused && pauses == 1 }, "whoever keeps the display awake has to know")
+            #expect(app.end())
+        }
+    }
+
+    // MARK: Saving and the end
+
+    @Test func aFailureIsToldOnceAndTriedAgain() throws {
+        try withFolder { folder in
+            let app = try App(folder)
+            app.waitForLife()
+            app.session.keeper.store.watch = { _ in throw SaveError.notWritten("a test") }
+            for _ in 0..<3 {
+                app.now { $0.session.pass(1000) }
+                app.session.keeper.close()
+                usleep(100_000)
+            }
+            #expect(app.now { $0.user.heard.count } == 1 && app.saves().isEmpty)
+            app.session.keeper.store.watch = nil
+            app.autosave()
+            #expect(app.end())
+        }
+    }
+
+    @Test func atTheEndTheUserMayStayOrGoAnyway() throws {
+        try withFolder { folder in
+            let app = try App(folder, answers: [0, 1])
+            app.waitForLife()
+            app.session.keeper.store.watch = { _ in throw SaveError.notWritten("a test") }
+            #expect(!app.end() && app.heard.contains("is lost"))
+            #expect(app.stagehand.queue.sync { app.stagehand.log } == ["show", "dark", "light"])
+            #expect(app.end())
+            #expect(app.saves().isEmpty)
+        }
+    }
+
+    /// Before there is any life there is nothing to save, and none comes afterwards.
+    @Test func itMayEndWhileALifeIsGrowing() throws {
+        try withFolder { folder in
+            let app = try App(folder, ["--begin", "continuum"])
+            #expect(app.end())
+            usleep(300_000)
+            #expect(app.life == nil && app.saves().isEmpty)
+        }
+    }
+}

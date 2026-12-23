@@ -16,6 +16,7 @@ final class ArtView: NSView {
     private var held: Set<UInt16> = []
     private var idle: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var waking: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,6 +35,8 @@ final class ArtView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observers.forEach(NotificationCenter.default.removeObserver)
+        waking.map(NSWorkspace.shared.notificationCenter.removeObserver)
+        waking = nil
         observers = []
         guard let window else { return clock.stop() }
         func observe(_ name: Notification.Name, of object: Any?, _ body: @escaping (ArtView) -> Void) {
@@ -43,6 +46,7 @@ final class ArtView: NSView {
         observe(NSWindow.didChangeOcclusionStateNotification, of: window) { $0.windowChanged() }
         observe(NSApplication.didChangeScreenParametersNotification, of: nil) { $0.windowChanged() }
         observe(NSWindow.didResignKeyNotification, of: window) { $0.letGoOfKeys() }
+        waking = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.windowChanged(anew: true) }
         windowChanged()
         restCursor(after: 2)
     }
@@ -58,7 +62,7 @@ final class ArtView: NSView {
     }
 
     /// Another size, another display, or out of sight or into it.
-    func windowChanged() {
+    func windowChanged(anew: Bool = false) {
         guard let window, let loop else { return }
         let size = convertToBacking(bounds).size, pixels = SIMD2(Int(size.width.rounded()), Int(size.height.rounded()))
         if pixels.x > 0, pixels.y > 0 {
@@ -69,13 +73,13 @@ final class ArtView: NSView {
             CATransaction.commit()
         }
         loop.windowChanged(isSeen: window.occlusionState.contains(.visible) && !window.isMiniaturized, size: pixels)
-        clock.follow(window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID)
+        clock.follow(window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID, anew: anew)
     }
 
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
-        if Self.flights[event.keyCode] != nil || event.keyCode == Self.shift {
+        if Self.flights[event.keyCode] != nil {
             held.insert(event.keyCode)
             fly()
         } else if event.keyCode == 53 {
@@ -95,7 +99,6 @@ final class ArtView: NSView {
         if !held.isEmpty { fly() }
     }
 
-    private static let shift: UInt16 = 56
     /// Arrows, Page Up and Page Down: to the right, up, ahead.
     private static let flights: [UInt16: SIMD3<Double>] = [123: SIMD3(-1, 0, 0), 124: SIMD3(1, 0, 0), 125: SIMD3(0, 0, -1), 126: SIMD3(0, 0, 1), 116: SIMD3(0, 1, 0), 121: SIMD3(0, -1, 0)]
 

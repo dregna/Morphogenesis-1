@@ -15,10 +15,10 @@ import Testing
     }
 
     /// An organism of this many steps, saved at this time.
-    private func save(ticks: Int, at time: Double = 0, note: String = "", seed: UInt64 = 1) -> FrozenSave {
+    private func save(ticks: Int, at time: Double = 0, note: String = "", seed: UInt64 = 1, life: UUID = Self.life) -> FrozenSave {
         let organism = Organism(seed: seed, config: .standard)
         organism.advance(ticks: ticks)
-        return SaveFile(organism: organism, life: Self.life)
+        return SaveFile(organism: organism, life: life)
             .frozen(savedAt: Date(timeIntervalSinceReferenceDate: time), note: note)
     }
 
@@ -139,6 +139,76 @@ import Testing
         }
     }
 
+    private enum Harm: CaseIterable { case newer, description, content, cut }
+
+    private func harm(_ url: URL, _ harm: Harm) throws {
+        var data = try Data(contentsOf: url)
+        switch harm {
+        case .newer: data[8] = 200
+        case .description: data[30] ^= 1
+        case .content: data[data.count - 9] ^= 0x10
+        case .cut: data = data.prefix(data.count / 2)
+        }
+        try data.write(to: url)
+    }
+
+    /// It may be a good life that only a later version of this program can read. And the ring turns all the same.
+    @Test(arguments: [SaveStore.Kind.autosave, .snapshot])
+    func whatCannotBeReadIsNeverThinnedOut(kind: SaveStore.Kind) throws {
+        var limits = SaveStore.Limits()
+        (limits.autosaves, limits.snapshots) = (3, 3)
+        try withStore(limits) { store in
+            func add(_ ticks: Int) throws -> URL { kind == .autosave ? try store.autosave(save(ticks: ticks)) : try store.snapshot(save(ticks: ticks)) }
+            var harmed: [URL] = []
+            for (index, how) in Harm.allCases.enumerated() {
+                harmed.append(try add(10 * index + 1))
+                try harm(harmed.last!, how)
+                _ = try add(10 * index + 2)
+            }
+            let before = try harmed.map { try Data(contentsOf: $0) }
+            for step in 0..<12 { _ = try add(100 + step) }
+            #expect(harmed.map { try? Data(contentsOf: $0) } == before)
+            let sound = try store.entries([kind]).filter { (try? SaveStore.load($0.url)) != nil }
+            // One whose description is good is only found out when it is its turn to go, and until then has a place in the ring. The first
+            // snapshot never has a turn.
+            #expect(sound.count == (kind == .autosave ? 3 : 2), "it neither grows nor stops")
+            #expect(try store.recover()?.file.organism.tick == 111)
+        }
+    }
+
+    /// Whoever goes back to an earlier state of a life, or to another life, does not lose how far this one had come.
+    @Test(arguments: [SaveStore.Kind.autosave, .snapshot])
+    func theFurthestStateOfALifeStaysUntilItIsReachedAgain(kind: SaveStore.Kind) throws {
+        var limits = SaveStore.Limits()
+        (limits.autosaves, limits.snapshots) = (3, 3)
+        try withStore(limits) { store in
+            func add(_ ticks: Int, _ life: UUID = Self.life) throws { _ = kind == .autosave ? try store.autosave(save(ticks: ticks, life: life)) : try store.snapshot(save(ticks: ticks, life: life)) }
+            func ticks(_ life: UUID = Self.life) throws -> [Int] { try store.entries([kind]).compactMap { try? $0.meta.get() }.filter { $0.life == life }.map(\.tick) }
+            try add(5, Self.other)
+            for tick in [80, 90] { try add(tick) }
+            for tick in 10..<20 { try add(tick) }
+            #expect(try ticks().contains(90) && ticks().contains(19) && ticks(Self.other) == [5])
+            #expect(try ticks().count <= 4, "the ring, and what it may not touch")
+            // From here on nothing is lost with it.
+            for tick in 91..<97 { try add(tick) }
+            #expect(try ticks().max() == 96 && ticks(Self.other) == [5])
+            #expect(try ticks().count <= 3)
+            if kind == .autosave { #expect(try ticks() == [96, 95, 94]) }
+        }
+    }
+
+    /// What is further, but cannot be loaded, is no reason to let the last that can be go.
+    @Test func aDamagedStateDoesNotStandInForAnEarlierOne() throws {
+        var limits = SaveStore.Limits()
+        limits.autosaves = 1
+        try withStore(limits) { store in
+            let good = try store.autosave(save(ticks: 50)), later = try store.save(save(ticks: 60), named: "later")
+            try damage(later)
+            for tick in 10..<14 { try store.autosave(save(ticks: tick)) }
+            #expect(try SaveStore.load(good).organism.tick == 50)
+        }
+    }
+
     @Test func recoveryTakesTheNewestThatIsSound() throws {
         try withStore { store in
             #expect(try store.recover() == nil)
@@ -245,7 +315,7 @@ import Testing
                 #expect(try store.recover()?.file.organism.tick == 10 + step)
             }
             // The ring still turns, and nothing of it is taken for a stranger's.
-            #expect(names(folder) == (4...6).map { "autosave-\(number + $0).morpho" })
+            #expect(names(folder) == [0, 4, 5, 6].map { "autosave-\(number + $0).morpho" }, "and what cannot be read stays")
             // The latest is damaged: the next does not get its name.
             try damage(folder.appendingPathComponent("autosave-\(number + 6).morpho"))
             var file = try Data(contentsOf: folder.appendingPathComponent("autosave-\(number + 6).morpho"))

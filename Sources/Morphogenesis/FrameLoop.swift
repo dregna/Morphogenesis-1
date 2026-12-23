@@ -148,7 +148,7 @@ final class FrameLoop: @unchecked Sendable {
     // MARK: On the thread that draws
 
     /// Shows a life, out of the dark.
-    func show(_ stage: Stage) {
+    private func show(_ stage: Stage) {
         if let old = self.stage {
             old.runner.stop()
             // It takes a while to take apart so many limbs.
@@ -160,18 +160,20 @@ final class FrameLoop: @unchecked Sendable {
         lastBeat = nil
         curtain = Curtain()
         curtain.open(over: 4, rehearsals: 6)
+        // Whoever waited for the dark, in order to save and end, would wait for ever.
+        let waiting = onDark
+        onDark = []
+        for then in waiting { then(self) }
     }
 
-    /// Goes dark, and then does `then`. The life stands still in the dark until `show` or `lighten`.
-    func darken(over seconds: Double, then: @escaping (FrameLoop) -> Void) {
+    /// Goes dark, and then does `then`. The life stands still in the dark until `show` or until it opens again.
+    private func goDark(over seconds: Double, then: @escaping (FrameLoop) -> Void) {
         guard stage != nil, !curtain.isDark else { return then(self) }
         curtain.close(over: seconds)
         onDark.append(then)
     }
 
-    func lighten() { curtain.open(over: 1.5) }
-
-    func choose(_ kind: RenderProfile.Kind) {
+    private func change(to kind: RenderProfile.Kind) {
         guard kind != profile.kind else { return }
         profile = .named(kind)
         resolution.reset()
@@ -232,7 +234,7 @@ final class FrameLoop: @unchecked Sendable {
             // Nobody sees it, but it lives. The scene is kept up, so that it is there at once when somebody looks again.
             let dt = lastBeat.map { now - $0 } ?? 0.1
             lastBeat = now
-            _ = advance(by: dt)
+            _ = advance(by: dt, isDrawing: failures == 0 || now >= nextTry)
             lock.withLock { shared.measurements?.shown.pause() }
         }
         return true
@@ -292,7 +294,8 @@ final class FrameLoop: @unchecked Sendable {
             failures = 0
         }
         for gpuTime in gpuTimes {
-            resolution.add(gpuTime: gpuTime, dt: elapsed / Double(gpuTimes.count))
+            // An exhibition has one size, whatever it costs.
+            if profile.kind != .exhibition { resolution.add(gpuTime: gpuTime, dt: elapsed / Double(gpuTimes.count)) }
             pacer.add(gpuTime: gpuTime, dt: elapsed / Double(gpuTimes.count), canYield: profile.kind != .exhibition && !resolution.isAtLowest)
         }
         guard inFlight < Self.mostInFlight else { return }
@@ -336,7 +339,7 @@ final class FrameLoop: @unchecked Sendable {
         if !captures.isEmpty { captured = moment }
         for capture in captures { encode(capture.size, picture, light, into: commands, capture.then) }
 
-        let step = resolution.step
+        let step = profile.kind == .exhibition ? 0 : resolution.step
         lock.withLock { shared.inFlight += 1 }
         commands.addCompletedHandler { [self] commands in
             let gpuTime = commands.gpuEndTime - commands.gpuStartTime, failure = commands.error?.localizedDescription
@@ -379,6 +382,31 @@ final class FrameLoop: @unchecked Sendable {
             }
         } catch {
             then(.failure(error))
+        }
+    }
+}
+
+/// What a session asks for, which comes from other threads.
+extension FrameLoop: Theatre {
+    func show(_ stage: Stage, byHand: Bool) {
+        perform {
+            $0.show(stage)
+            guard byHand else { return }
+            // The director makes the first picture.
+            _ = stage.advance(by: 1e-3)
+            stage.takeInHand()
+        }
+    }
+
+    func darken(over seconds: Double, then: @escaping () -> Void) { perform { $0.goDark(over: seconds) { _ in then() } } }
+    func lighten() { perform { $0.curtain.open(over: 1.5) } }
+    func choose(_ quality: RenderProfile.Kind) { perform { $0.change(to: quality) } }
+    func change(_ body: @escaping (Stage) -> Void) { perform { $0.stage.map(body) } }
+
+    func presentation(then: @escaping (Data?, Data?) -> Void) {
+        perform { loop in
+            let saved = loop.stage?.saved(profile: loop.profile.kind)
+            then(saved?.camera, saved?.render)
         }
     }
 }

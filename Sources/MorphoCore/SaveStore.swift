@@ -92,27 +92,23 @@ public final class SaveStore: @unchecked Sendable {
         return url
     }
 
-    /// Adds an autosave and then lets the oldest go, if there are more than `limits.autosaves`.
+    /// Adds an autosave and then lets the oldest go, if there are more than `limits.autosaves`; see `thin` for what never goes.
     @discardableResult
     public func autosave(_ save: FrozenSave) throws -> URL {
-        try add(save, to: .autosave) { names in names.dropLast(max(1, limits.autosaves)) }
+        try add(save, to: .autosave, limit: max(1, limits.autosaves)) { _ in 0 }
     }
 
     /// Adds a historical snapshot. If there are more than `limits.snapshots`, one of those goes
     /// that lie closest together, but never the first or the latest: taken at even intervals,
-    /// they stay spread over the whole life.
+    /// they stay spread over the whole life. See `thin` for what never goes.
     ///
     /// It is read again and compared with `save`, bit by bit, before it counts and before another goes.
     @discardableResult
     public func snapshot(_ save: FrozenSave) throws -> URL {
-        try add(save, to: .snapshot) { names in
-            var names = names, surplus: [String] = []
-            while names.count > max(2, limits.snapshots) {
-                let numbers = names.map { number(of: $0, .snapshot)! }
-                func gap(_ index: Int) -> Int { numbers[index + 1] - numbers[index - 1] }
-                surplus.append(names.remove(at: (1..<names.count - 1).min { gap($0) < gap($1) }!))
-            }
-            return surplus[...]
+        try add(save, to: .snapshot, limit: max(2, limits.snapshots)) { names in
+            let numbers = names.map { number(of: $0, .snapshot)! }
+            func gap(_ index: Int) -> Int { numbers[index + 1] - numbers[index - 1] }
+            return (1..<names.count - 1).min { gap($0) < gap($1) }!
         }
     }
 
@@ -126,8 +122,8 @@ public final class SaveStore: @unchecked Sendable {
         return container.encode()
     }
 
-    /// `surplus` picks from the names of a kind, in the order in which they were saved, those to delete.
-    private func add(_ save: FrozenSave, to kind: Kind, surplus: ([String]) -> ArraySlice<String>) throws -> URL {
+    /// `next` picks from the names of a kind, in the order in which they were saved, the one to go first if there are more than `limit`.
+    private func add(_ save: FrozenSave, to kind: Kind, limit: Int, next: ([String]) -> Int) throws -> URL {
         try exclusively {
             let folder = folder(kind), sequence = try nextSequence()
             let url = folder.appendingPathComponent(Self.name(kind, sequence))
@@ -144,8 +140,28 @@ public final class SaveStore: @unchecked Sendable {
             }
             try doubt.get()
             // Only now that the new one is safe.
-            for name in surplus(try numbered(kind)) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+            try thin(kind, to: limit, next: next)
             return url
+        }
+    }
+
+    /// The only place where a save is ever deleted that had once counted. Two kinds of files stay, and do not count towards `limit`, so
+    /// that the others go round as ever:
+    /// - what cannot be read. A later version of this program may be able to, or somebody who mends it;
+    /// - the furthest state of a life. It goes only once there is another save here that can be loaded, of the same life and as old.
+    private func thin(_ kind: Kind, to limit: Int, next: ([String]) -> Int) throws {
+        var metas: [URL: SaveFile.Meta] = [:]
+        for kind in Kind.allCases {
+            for file in try files(kind) { if case .success(let meta) = entry(file, kind).meta { metas[folder(kind).appendingPathComponent(file)] = meta } }
+        }
+        func isSound(_ url: URL) -> Bool { (try? Self.load(url)) != nil }
+        var names = try numbered(kind).filter { metas[folder(kind).appendingPathComponent($0)] != nil }
+        while names.count > limit {
+            let url = folder(kind).appendingPathComponent(names.remove(at: next(names))), meta = metas[url]!
+            // The furthest first: that is most often what was just saved, and one is enough.
+            let others = metas.filter { $0.key != url && $0.value.life == meta.life && $0.value.tick >= meta.tick }.sorted { $0.value.tick > $1.value.tick }
+            guard others.contains(where: { isSound($0.key) }), isSound(url) else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { metas[url] = nil }
         }
     }
 

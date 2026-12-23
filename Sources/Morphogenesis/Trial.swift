@@ -10,17 +10,19 @@ import simd
 /// a status that is not zero if anything was wrong.
 final class Trial {
     private let options: LaunchOptions
-    private let session: Session, view: ArtView
+    private let session: Session, loop: FrameLoop, view: ArtView
     private let command: (Command) -> Void
     private let output: URL
     private var lines: [String] = [], faults = 0
+    /// What could not be tried, though it was meant to be.
+    private var isIncomplete = false
     private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
     private var words: [String] = []
 
-    init(options: LaunchOptions, session: Session, view: ArtView, command: @escaping (Command) -> Void) {
-        (self.options, self.session, self.view, self.command) = (options, session, view, command)
+    init(options: LaunchOptions, session: Session, loop: FrameLoop, view: ArtView, command: @escaping (Command) -> Void) {
+        (self.options, self.session, self.loop, self.view, self.command) = (options, session, loop, view, command)
         output = options.output ?? session.keeper.store.directory.deletingLastPathComponent()
-        session.loop.perform { [options] in ($0.drawsUnseen, $0.unseenSize, $0.isDarkened) = (true, options.size, options.fault == .darkness) }
+        loop.perform { [options] in ($0.drawsUnseen, $0.unseenSize, $0.isDarkened) = (true, options.size, options.fault == .darkness) }
     }
 
     static func makeFolder() throws -> URL {
@@ -77,12 +79,16 @@ final class Trial {
 
     private func takeWords() -> [String] { lock.withLock { defer { words = [] }; return words } }
 
-    private struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool }
+    private struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool
+        /// How far out in the picture the body reaches, 1 at its edge, and whether the director has the whole of it in mind.
+        var reach: Double, isAtWhole: Bool
+    }
 
     private var sight: Sight? {
-        session.loop.ask { loop in
+        loop.ask { loop in
             guard let stage = loop.stage, let moment = loop.moment else { return nil }
-            return Sight(pose: moment.pose, time: moment.time, tick: stage.runner.tick, rate: stage.temporal.rate, isManual: stage.isManual)
+            return Sight(pose: moment.pose, time: moment.time, tick: stage.runner.tick, rate: stage.temporal.rate, isManual: stage.isManual,
+                         reach: stage.world.reach(in: moment.pose, aspect: stage.aspect), isAtWhole: stage.director.isShowingWhole)
         }
     }
 
@@ -110,7 +116,7 @@ final class Trial {
     private func capture(_ name: String, asWindow: Bool = true) -> CGImage? {
         let done = DispatchSemaphore(value: 0)
         var result: Result<CGImage, Error>?
-        session.loop.perform { $0.capture(asWindow: asWindow) { result = $0; done.signal() } }
+        loop.perform { $0.capture(asWindow: asWindow) { result = $0; done.signal() } }
         guard done.wait(timeout: .now() + 10) == .success, case .success(let image) = result else {
             check("picture \(name)", false, "none came: \(result.map { "\($0)" } ?? "in ten seconds")")
             return nil
@@ -143,7 +149,7 @@ final class Trial {
         return status == KERN_SUCCESS ? Int(info.phys_footprint) : 0
     }
 
-    private var gpuMemory: Int { session.loop.renderer.device.currentAllocatedSize }
+    private var gpuMemory: Int { loop.renderer.device.currentAllocatedSize }
 
     // MARK: Watching
 
@@ -154,13 +160,13 @@ final class Trial {
         }
         let (waited, parts) = main { (session.shown!.timeIntervalSince(session.begun), session.arrivalTimes) }
         say(String(format: "a life after %.2f s of darkness (%@)", waited, parts.map { String(format: "%@ %.2f", $0.what, $0.seconds) }.joined(separator: ", ")))
-        check("it comes out of the dark", wait(15) { session.loop.ask { $0.curtain.isOpen } })
-        if options.fault == .standstill { session.loop.ask { $0.stage?.runner.stop() } }
+        check("it comes out of the dark", wait(15) { loop.ask { $0.curtain.isOpen } })
+        if options.fault == .standstill { loop.ask { $0.stage?.runner.stop() } }
         return true
     }
 
     private func measured(for seconds: Double, _ meanwhile: (Int) -> Void = { _ in }) -> FrameLoop.Measurements {
-        session.loop.measurements = .init()
+        loop.measurements = .init()
         let every = options.every ?? .infinity, start = Date()
         var count = 0
         while Date().timeIntervalSince(start) < seconds {
@@ -170,8 +176,8 @@ final class Trial {
                 meanwhile(count)
             }
         }
-        defer { session.loop.measurements = nil }
-        return session.loop.measurements!
+        defer { loop.measurements = nil }
+        return loop.measurements!
     }
 
     private func report(_ found: FrameLoop.Measurements) {
@@ -180,7 +186,7 @@ final class Trial {
         say("GPU: \(FrameLog.Summary(of: found.gpu).text)")
         say("processor, for a frame: \(FrameLog.Summary(of: found.cpu).text)")
         let steps = Dictionary(grouping: found.steps) { $0 }.sorted { $0.key < $1.key }.map { String(format: "%.0f%% of the size %.0f%%", pow(0.95, Double($0.key)) * 100, 100 * Double($0.value.count) / Double(max(found.steps.count, 1))) }
-        let window = session.loop.ask { $0.windowSize }, saving = session.loop.ask { loop -> Double in
+        let window = loop.ask { $0.windowSize }, saving = loop.ask { loop -> Double in
             let start = Date()
             _ = loop.stage?.saved(profile: .interactive)
             return Date().timeIntervalSince(start)
@@ -207,13 +213,13 @@ final class Trial {
         sleep(8)
         _ = capture("last.png")
         _ = capture("last picture.png", asWindow: false)
-        if let seen = session.loop.ask({ $0.captured }) {
+        if let seen = loop.ask({ $0.captured }) {
             let eye = seen.pose.position, target = eye + seen.pose.focusDistance * seen.pose.forward
             say(String(format: "last picture: --pose %.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.4f --light %.5f,%.5f,%.5f, at %.2f s", eye.x, eye.y, eye.z, target.x, target.y, target.z, seen.pose.fovY * 180 / .pi,
                        seen.light.x, seen.light.y, seen.light.z, seen.time))
         }
         if let before, let after = sight { say(String(format: "the life went on by %.1f simulated seconds, to %.1f", after.time - before.time, after.time)) }
-        check("nothing went wrong", takeWords().isEmpty && session.loop.ask { $0.allFailures } == 0)
+        check("nothing went wrong", takeWords().isEmpty && loop.ask { $0.allFailures } == 0)
     }
 
     // MARK: Trying
@@ -234,7 +240,7 @@ final class Trial {
         checkPicture("last.png")
         let words = takeWords()
         check("nothing else was said", words.isEmpty, words.joined(separator: " / "))
-        check("no frame failed", session.loop.ask { $0.allFailures } == 0)
+        check("no frame failed", loop.ask { $0.allFailures } == 0)
     }
 
     private func testObserver() {
@@ -288,12 +294,22 @@ final class Trial {
         press("w")
         check("W shows the whole body", wait(20) { sight!.pose.focusDistance > 1.8 * reach }, String(format: "from %.0f to %.0f", reach, sight!.pose.focusDistance))
         sleep(8)
+        let whole = sight!.reach
+        check("all of it", whole < 1 && whole > 0.5, String(format: "it reaches %.2f of the way to the edge", whole))
         checkPicture("whole.png")
         press("a")
         let back = sight!
         sleep(0.2)
         let next = sight!
         check("A gives the camera back without a jump", !next.isManual && simd_distance(back.pose.position, next.pose.position) < 0.1 * back.pose.focusDistance)
+        press("w")
+        // It takes its time, and a way that is worth looking at.
+        let start = Date(), isThere = wait(150) { sight!.isAtWhole }, seconds = Date().timeIntervalSince(start)
+        // Its gaze comes to rest.
+        sleep(4)
+        let all = sight!
+        check("W shows all of it by itself, too", isThere && all.isAtWhole && all.reach < 0.95 && all.reach > 0.4, String(format: "after %.0f s, %.2f of the way to the edge", seconds, all.reach))
+        checkPicture("whole by itself.png")
     }
 
     /// Too much to do makes the picture somewhat less sharp, and nobody should see when.
@@ -302,17 +318,17 @@ final class Trial {
         press("m")
         press(" ")
         sleep(4)
-        func size() -> SIMD2<Int> { session.loop.ask { $0.pictureSize } }
+        func size() -> SIMD2<Int> { loop.ask { $0.pictureSize } }
         let full = size(), still = [capture("size 1.png"), capture("size 1 again.png")]
-        session.loop.measurements = .init()
-        session.loop.perform { $0.squeeze = 0.01 }
+        loop.measurements = .init()
+        loop.perform { $0.squeeze = 0.01 }
         let isSmaller = wait(5) { size() != full }, smaller = size()
-        session.loop.perform { $0.squeeze = 1 }
+        loop.perform { $0.squeeze = 1 }
         let after = capture("size 2.png")
         check("too much to do makes the picture smaller", isSmaller, "\(full.x) × \(full.y), then \(smaller.x) × \(smaller.y)")
         check("and it comes back", wait(12) { size() == full })
-        let found = session.loop.measurements!
-        session.loop.measurements = nil
+        let found = loop.measurements!
+        loop.measurements = nil
         say("       frames meanwhile: \(found.begun.summary.text); processor \(FrameLog.Summary(of: found.cpu).text)")
         if let first = still[0], let second = still[1], let after {
             let (noise, change) = (difference(first, second), difference(first, after))
@@ -333,20 +349,20 @@ final class Trial {
         press("2")
         sleep(1)
         let before = gpuMemory
-        session.loop.measurements = .init()
+        loop.measurements = .init()
         for (key, kind) in [("1", RenderProfile.Kind.development), ("3", .exhibition), ("2", .interactive)] {
             press(key)
-            check("key \(key) chooses \(kind.rawValue)", wait(3) { session.loop.ask { $0.profile.kind } == kind })
+            check("key \(key) chooses \(kind.rawValue)", wait(3) { loop.ask { $0.profile.kind } == kind })
             sleep(1.5)
-            let size = session.loop.ask { $0.pictureSize }
+            let size = loop.ask { $0.pictureSize }
             say("       \(size.x) × \(size.y), \(gpuMemory >> 20) MB on the GPU")
             checkPicture("\(kind.rawValue).png")
         }
-        if let found = session.loop.measurements {
+        if let found = loop.measurements {
             say("       frames meanwhile: \(found.begun.summary.text); processor \(FrameLog.Summary(of: found.cpu).text)")
             check("without a stop", found.begun.summary.worst < 200)
         }
-        session.loop.measurements = nil
+        loop.measurements = nil
         check("the memory comes back", Double(gpuMemory) < 1.25 * Double(before) + 64e6, "\(before >> 20) MB before, \(gpuMemory >> 20) after")
     }
 
@@ -385,7 +401,7 @@ final class Trial {
         main { session.go(to: saved.url) }
         check("the saved life takes the place of the present one", wait(30) { main { session.runner !== runner && !session.isChanging } })
         check("which was kept", saves().count == known.count + 2)
-        check("and is shown", wait(15) { session.loop.ask { $0.curtain.isOpen } })
+        check("and is shown", wait(15) { loop.ask { $0.curtain.isOpen } })
         let present = main { session.runner! }
         check("from where it was", present.life == file.life && present.tick >= file.organism.tick && present.tick < runner.tick + 400, "\(file.organism.tick) and on to \(present.tick)")
         checkPicture("loaded.png")
@@ -405,9 +421,9 @@ final class Trial {
 
         // Out and in again.
         let away = output.appendingPathComponent("exported.\(SaveStore.fileExtension)"), before = saves().count
-        var result: Result<LifeKeeper.Kept, SaveError>?
-        main { session.export(to: away) { result = $0 } }
-        check("a life can be exported", wait(15) { main { result != nil } } && (try? result?.get()) != nil && (try? SaveStore.load(away))?.life == present.life)
+        var isOut: Bool?
+        main { session.export(to: away) { isOut = $0 } }
+        check("a life can be exported", wait(15) { main { isOut != nil } } && isOut == true && (try? SaveStore.load(away))?.life == present.life)
         var copy: Result<URL, SaveError>?
         session.keeper.import(away) { found in DispatchQueue.main.async { copy = found } }
         check("and imported", wait(15) { main { copy != nil } } && saves().count == before + 1)
@@ -423,7 +439,10 @@ final class Trial {
     private func testFullScreen() {
         guard !options.isWindowed else { return say("       full screen: not tried in a window") }
         func isFull() -> Bool { main { view.window?.styleMask.contains(.fullScreen) == true } }
-        guard main({ view.window?.occlusionState.contains(.visible) == true }) else { return say("       full screen: not tried, as no window can be seen") }
+        guard main({ view.window?.occlusionState.contains(.visible) == true }) else {
+            isIncomplete = true
+            return say("MISSED full screen: no window can be seen")
+        }
         check("it fills the screen", wait(5, until: isFull))
         checkPicture("full.png")
         press("f")
@@ -456,10 +475,11 @@ final class Trial {
             }
             next.close()
         }
-        say(faults == 0 ? "All is well." : "\(faults) FAILED.")
+        say(faults > 0 ? "\(faults) FAILED." : isIncomplete ? "INCOMPLETE: what was tried is well, but not all could be." : "All is well.")
         try? (lines.joined(separator: "\n") + "\n").write(to: output.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
         print("report and pictures: \(output.path)")
-        session.loop.end()
-        exit(faults == 0 ? 0 : 1)
+        loop.end()
+        // 2 is for arguments that make no sense.
+        exit(faults > 0 ? 1 : isIncomplete ? 3 : 0)
     }
 }

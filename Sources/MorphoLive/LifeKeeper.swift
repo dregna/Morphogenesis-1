@@ -131,17 +131,29 @@ public final class LifeKeeper: @unchecked Sendable {
         queue.async { [self] in then(Self.result { isInside(url) ? url : try bringIn(url) }) }
     }
 
-    /// Before another life takes the place of the one that was here last: copies this save of it to those that are kept until the user
-    /// deletes them, as the automatic ones would soon give way to those of the other. Not if it is the same life as `other`, or is among them.
-    public func setApart(_ url: URL, other: UUID?, then: @escaping (Result<Void, SaveError>) -> Void) {
+    /// Before another life, or an earlier state of the same, takes the place of the one that was here last: copies this save of it to those that
+    /// are kept until the user deletes them. Not if it is among them already, or if what comes, `next`, is the same life and as far.
+    public func setApart(_ url: URL, next: (life: UUID, tick: Int)?, then: @escaping (Result<Void, SaveError>) -> Void) {
         queue.async { [self] in
             then(Self.result {
                 guard url.deletingLastPathComponent().lastPathComponent != SaveStore.Kind.manual.rawValue else { return }
                 let file = try SaveStore.load(url)
-                guard let meta = file.meta, file.life != other else { return }
+                guard let meta = file.meta else { return }
+                if let next, next.life == meta.life, next.tick >= meta.tick { return }
                 do { try store.import(from: url, named: freeName(Self.name(of: meta))) } catch let error where SaveStore.isThere(error) {}
             })
         }
+    }
+
+    /// The save by hand that was once made from just this file, if there is one, so that not every start with the same file adds another.
+    private func copy(of url: URL) throws -> URL? {
+        let file = try SaveStore.load(url)
+        guard let meta = file.meta else { return nil }
+        let frozen = file.frozen(savedAt: meta.savedAt, note: meta.note)
+        return try store.entries([.manual]).first { entry in
+            guard let known = try? entry.meta.get(), known.life == meta.life, known.tick == meta.tick, known.savedAt == meta.savedAt else { return false }
+            return (try? SaveStore.verify(entry.url, against: frozen)) != nil
+        }?.url
     }
 
     private func isInside(_ url: URL) -> Bool {
@@ -150,6 +162,7 @@ public final class LifeKeeper: @unchecked Sendable {
     }
 
     private func bringIn(_ url: URL) throws -> URL {
+        if let known = try copy(of: url) { return known }
         // A name that is fit for the store.
         var name = String(url.deletingPathExtension().lastPathComponent.map { "/:\0".contains($0) || $0.isNewline ? "-" : $0 }.drop { $0 == "." })
         while name.utf8.count > 180 { name.removeLast() }

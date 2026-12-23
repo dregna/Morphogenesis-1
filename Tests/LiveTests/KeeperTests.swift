@@ -121,17 +121,50 @@ import Testing
         }
     }
 
-    /// Files from elsewhere are copied, and the copy is what is loaded.
+    /// All saves are from a newer version, say: asked, "Begin a New Life", and it goes on for a while.
+    @Test func whatCannotBeReadOutlastsANewLife() throws {
+        try withKeeper { first, place in
+            _ = try open(first)
+            let url = try keep(runner(ticks: 300), .autosave, in: first).url
+            var data = try Data(contentsOf: url)
+            data[data.count - 9] ^= 1
+            try data.write(to: url)
+            first.close()
+            let keeper = keeper(place)
+            guard case .ask(.unreadable) = try open(keeper) else { return #expect(Bool(false)) }
+            let new = runner(ticks: 100, seed: 2)
+            for _ in 0..<7 { try keep(new, .autosave, in: keeper) }
+            #expect(try Data(contentsOf: url) == data)
+            keeper.close()
+        }
+    }
+
+    /// Back to an earlier state of the same life: the latest is not lost, by whatever way it came to that.
+    @Test func theLatestStateOutlastsAnEarlierOneOfTheSameLife() throws {
+        try withKeeper { keeper, _ in
+            _ = try open(keeper)
+            let life = UUID()
+            try keep(runner(ticks: 900, life: life), .autosave, in: keeper)
+            let earlier = runner(ticks: 100, life: life)
+            for _ in 0..<7 { try keep(earlier, .autosave, in: keeper) }
+            #expect(try keeper.store.entries().compactMap { try? $0.meta.get().tick }.contains(900))
+            keeper.close()
+        }
+    }
+
     /// Five autosaves of another life, and nothing would be left of the one before.
     @Test func aLifeThatIsLeftIsSetApart() throws {
         try withKeeper { keeper, _ in
             _ = try open(keeper)
             let old = runner(ticks: 300)
             let url = try keep(old, .autosave, in: keeper).url
-            func setApart(_ url: URL, _ other: UUID?) throws { try wait { keeper.setApart(url, other: other, then: $0) }.get() }
-            try setApart(url, old.life)
+            func setApart(_ url: URL, _ next: (UUID, Int)?) throws { try wait { keeper.setApart(url, next: next, then: $0) }.get() }
+            try setApart(url, (old.life, 300))
             #expect(try keeper.store.entries([.manual]).isEmpty, "the same life goes on")
-            try setApart(url, UUID())
+            try setApart(url, (old.life, 299))
+            #expect(try keeper.store.entries([.manual]).count == 1, "but not from where it was")
+            try setApart(url, (UUID(), 1000))
+            #expect(try keeper.store.entries([.manual]).count == 2)
             let next = runner(ticks: 100, seed: 2)
             for _ in 0..<7 { try keep(next, .autosave, in: keeper) }
             #expect(!FileManager.default.fileExists(atPath: url.path))
@@ -139,11 +172,12 @@ import Testing
             let file = try SaveStore.load(kept)
             #expect(file.life == old.life && file.organism.stateDigest() == old.digestNow().digest)
             try setApart(kept, nil)
-            #expect(try keeper.store.entries([.manual]).count == 1)
+            #expect(try keeper.store.entries([.manual]).count == 2)
             keeper.close()
         }
     }
 
+    /// Files from elsewhere are copied, and the copy is what is loaded.
     @Test func livesTravel() throws {
         try withKeeper { keeper, place in
             _ = try open(keeper)
@@ -154,6 +188,9 @@ import Testing
             #expect(throws: SaveError.alreadyExists("Ein Leben.morpho")) { try again.get() }
             let file: SaveFile = try wait { keeper.load(out, then: $0) }.get()
             #expect(file.life == runner.life && file.organism.tick == 200)
+            #expect(try keeper.store.entries([.manual]).map(\.name) == ["Ein Leben"])
+            // Nor is another copy made of the same file from elsewhere, at every start with it.
+            _ = try wait { keeper.load(out, then: $0) }.get()
             #expect(try keeper.store.entries([.manual]).map(\.name) == ["Ein Leben"])
             // One that is in there already is not copied again.
             let inside = try keeper.store.entries([.manual])[0].url

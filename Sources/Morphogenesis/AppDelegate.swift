@@ -4,11 +4,11 @@ import MorphoCore
 import MorphoLive
 import MorphoRender
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, Dialogue {
     private let options: LaunchOptions
     private var window: NSWindow?
     private let view = ArtView(frame: .zero)
-    private var session: Session?, trial: Trial?
+    private var session: Session?, loop: FrameLoop?, trial: Trial?
     /// Keeps the system from putting the life to sleep, and the display while it is an exhibition.
     private var life: NSObjectProtocol?, display: NSObjectProtocol?
     private var signals: [DispatchSourceSignal] = []
@@ -24,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let loop = try FrameLoop(device: device, layer: view.picture) { [weak self] trouble in
                 DispatchQueue.main.async { self?.speak("The picture cannot be drawn", "\(trouble). The life goes on, and drawing is tried again.", ["OK"]) { _ in } }
             }
-            let session = Session(options: options, keeper: LifeKeeper(store: SaveStore(directory: folder), settings: settings), loop: loop) { [weak self] in self?.speak($0, $1, $2, $3) }
+            self.loop = loop
+            let session = Session(options: options, keeper: LifeKeeper(store: SaveStore(directory: folder), settings: settings), theatre: loop, dialogue: self)
+            session.onPause = { [weak self] in self?.keepDisplayAwake() }
             view.loop = loop
             view.onCommand = { [weak self] in self?.perform($0) }
             self.session = session
@@ -41,8 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             source.resume()
             signals.append(source)
         }
-        if options.isTrial, let session {
-            trial = Trial(options: options, session: session, view: view) { [weak self] in self?.perform($0) }
+        if options.isTrial, let session, let loop {
+            trial = Trial(options: options, session: session, loop: loop, view: view) { [weak self] in self?.perform($0) }
             trial?.begin()
         }
         session?.start()
@@ -117,9 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func perform(_ command: Command) {
-        guard window?.attachedSheet == nil, let session else { return }
-        if command == .fullScreen { window?.toggleFullScreen(nil) } else { session.perform(command) }
-        if command == .pause { keepDisplayAwake() }
+        guard window?.attachedSheet == nil, let session, let loop else { return }
+        if command == .fullScreen { window?.toggleFullScreen(nil) } else { session.perform(command, loop: loop, panels: Panels(store: session.keeper.store)) }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -133,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // MARK: Words
 
     /// A trial cannot answer. It takes down what was said, which counts as a failure unless it was to be expected, and takes the first answer.
-    private func speak(_ title: String, _ text: String, _ answers: [String], _ then: @escaping (Int) -> Void) {
+    func speak(_ title: String, _ text: String, _ answers: [String], then: @escaping (Int) -> Void) {
         if options.isTrial {
             FileHandle.standardError.write(Data("Morphogenesis: \(title): \(text)\n".utf8))
             if let trial { return trial.heard(title, text) { then(0) } }
@@ -145,6 +146,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let done = { (response: NSApplication.ModalResponse) in then(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue) }
         if let window, window.isVisible, window.attachedSheet == nil { alert.beginSheetModal(for: window, completionHandler: done) } else { done(alert.runModal()) }
     }
+
+    func chooseSave(_ prompt: String, then: @escaping (URL?) -> Void) {
+        // Nobody is there to choose.
+        guard !options.isTrial, let session else { return quit() }
+        Panels(store: session.keeper.store).chooseFile(prompt, then: then)
+    }
+
+    func quit() { Self.quit() }
 
     // MARK: The end
 
@@ -172,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             isEnding = mayEnd
             // It still has something to look at, and ends by itself.
             if mayEnd, let trial { return trial.hasEnded() }
-            if mayEnd { session.loop.end() }
+            if mayEnd { loop?.end() }
             application.reply(toApplicationShouldTerminate: mayEnd)
         }
         return .terminateLater

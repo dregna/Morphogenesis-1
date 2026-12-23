@@ -43,6 +43,24 @@ import Testing
         return try generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 60_000), actualTime: nil)
     }
 
+    /// The brightness of a frame as it is in the film, row by row, without a way through other colors.
+    private func brightness(_ url: URL, frame: Int) throws -> [Int] {
+        let asset = AVURLAsset(url: url), loaded = DispatchSemaphore(value: 0), reader = try AVAssetReader(asset: asset)
+        var tracks: [AVAssetTrack] = [], found: [Int] = []
+        asset.loadTracks(withMediaType: .video) { some, _ in tracks = some ?? []; loaded.signal() }
+        loaded.wait()
+        let samples = AVAssetReaderTrackOutput(track: try #require(tracks.first), outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        reader.add(samples)
+        reader.startReading()
+        for _ in 0..<frame { _ = samples.copyNextSampleBuffer() }
+        let buffer = try #require(samples.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer))
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let start = try #require(CVPixelBufferGetBaseAddressOfPlane(buffer, 0)).assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        for y in 0..<CVPixelBufferGetHeight(buffer) { for x in 0..<CVPixelBufferGetWidth(buffer) { found.append(Int(start[y * row + x])) } }
+        return found
+    }
+
     @Test(arguments: FilmFile.Codec.allCases) func aFilmShowsWhatWasPutIn(codec: FilmFile.Codec) throws {
         try withFolder { folder in
             let size = SIMD2(640, 360)
@@ -63,6 +81,42 @@ import Testing
                     #expect(off <= 6, "\(color) became \(found)")
                 }
             }
+        }
+    }
+
+    /// The grain that keeps the dark from falling into bands is the first thing that a coder saves on.
+    @Test func theDarkKeepsItsGrain() throws {
+        try withFolder { folder in
+            let size = SIMD2(1280, 720), film = try FilmFile(in: folder, named: "Dark", size: size)
+            func dark(_ x: Int, _ y: Int) -> Double { 14 + 9 * Double(x) / Double(size.x) + 4 * Double(y) / Double(size.y) }
+            var random = SystemRandomNumberGenerator()
+            for index in 0..<30 {
+                var data = Data(count: 4 * size.x * size.y)
+                data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Void in
+                    for y in 0..<size.y { for x in 0..<size.x {
+                        let noise = random.next(), grain = 0.9 * (Double(noise & 0xffff) - Double(noise >> 16 & 0xffff)) / 65536
+                        // Something for the coder to spend on, as a body is.
+                        let body = x > size.x * 2 / 3 ? 60 * abs(sin(Double(x * y % 977) + Double(index) * 0.1)) : 0
+                        for channel in 0..<3 { bytes[4 * (y * size.x + x) + channel] = UInt8((dark(x, y) + grain + body).rounded()) }
+                        bytes[4 * (y * size.x + x) + 3] = 255
+                    } }
+                }
+                try film.add(PictureFile.image(pixels: data, width: size.x, height: size.y), at: Double(index) / 30)
+            }
+            let shown = try brightness(#require(film.finish(at: 1)), frame: 20)
+            // Averages of small squares follow the slope, if there is grain. In bands they go in steps. The slope itself may be a little another
+            // after the way through the colors of a film, so the best line through them is what counts.
+            var points: [(meant: Double, found: Double)] = []
+            for y in stride(from: 100, to: 600, by: 12) { for x in stride(from: 100, to: 700, by: 12) {
+                var sum = 0
+                for j in 0..<12 { for i in 0..<12 { sum += shown[(y + j) * size.x + x + i] } }
+                points.append((dark(x + 6, y + 6), Double(sum) / 144))
+            } }
+            let n = Double(points.count), meant = points.reduce(0) { $0 + $1.meant } / n, found = points.reduce(0) { $0 + $1.found } / n
+            let slope = points.reduce(0) { $0 + ($1.meant - meant) * ($1.found - found) } / points.reduce(0) { $0 + ($1.meant - meant) * ($1.meant - meant) }
+            let bands = points.reduce(0) { $0 + abs($1.found - found - slope * ($1.meant - meant)) } / n
+            // With four bits for every pixel, 0.147 are left, which is what the few steps of a film cannot show. With 0.2 bits there are 0.23.
+            #expect(bands < 0.19, "\(bands)")
         }
     }
 

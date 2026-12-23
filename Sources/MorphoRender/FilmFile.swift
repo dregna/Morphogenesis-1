@@ -15,8 +15,8 @@ public final class FilmFile {
     public enum Codec: String, CaseIterable, Sendable {
         case hevc, h264
         var type: AVVideoCodecType { self == .hevc ? .hevc : .h264 }
-        /// Bits for a pixel of a frame.
-        var bits: Double { self == .hevc ? 0.2 : 0.35 }
+        /// Bits for a pixel of a frame. With much fewer the grain goes, and what is dark falls into bands. A recording has less time to write.
+        func bits(isLive: Bool) -> Double { (self == .hevc ? 1.2 : 1.8) * (isLive ? 0.5 : 1) }
         public var name: String { self == .hevc ? "HEVC" : "H.264" }
     }
 
@@ -67,7 +67,7 @@ public final class FilmFile {
         hidden = folder.appendingPathComponent(Self.sign + UUID().uuidString.prefix(8) + "." + name + ".mov")
         writer = try AVAssetWriter(outputURL: hidden, fileType: .mov)
         writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
-        input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.settings(codec, size))
+        input = AVAssetWriterInput(mediaType: .video, outputSettings: Self.settings(codec, size, isLive: isLive))
         input.expectsMediaDataInRealTime = isLive
         input.mediaTimeScale = Self.scale
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -85,9 +85,9 @@ public final class FilmFile {
 
     deinit { if writer.status == .writing { writer.cancelWriting(); try? FileManager.default.removeItem(at: hidden) } }
 
-    private static func settings(_ codec: Codec, _ size: SIMD2<Int>) -> [String: Any] {
+    private static func settings(_ codec: Codec, _ size: SIMD2<Int>, isLive: Bool) -> [String: Any] {
         [AVVideoCodecKey: codec.type, AVVideoWidthKey: size.x, AVVideoHeightKey: size.y,
-         AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: min(Double(size.x * size.y) * 30 * codec.bits, 120e6)],
+         AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: min(Double(size.x * size.y) * 30 * codec.bits(isLive: isLive), 400e6)],
          AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                      AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
     }

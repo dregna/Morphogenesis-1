@@ -242,7 +242,7 @@ extension Trial {
         if let seen, let (small, large) = small(seen).flatMap({ a in small(image).map { (a, $0) } }) {
             // Of another size it is another picture, only of the same. With the panel in it, it would not be.
             let likeness = likeness(small, large), spoiled = window.flatMap(self.small).map { self.likeness($0, large) } ?? 1
-            check("of what is seen, without the panel", likeness > 0.95 && spoiled < 0.9, String(format: "likeness %.3f, and %.3f if the panel were in it", likeness, spoiled))
+            check("of what is seen, without the panel", likeness > 0.95 && 1 - likeness < 0.4 * (1 - spoiled), String(format: "likeness %.3f, and %.3f if the panel were in it", likeness, spoiled))
         }
         check("and the view goes on", wait(3) { [first = sight!.pose] in loop.ask { $0.moment != nil } && first.fovY > 0 } && loop.ask { $0.pictureSize.x } < length)
         pressAtPicture("h")
@@ -338,7 +338,7 @@ extension Trial {
 
         // What comes next, ended after a while.
         let runner = main { session.runner! }
-        main { session.adjust { $0.film.seconds = 10; $0.film.height = 1080 } }
+        main { session.adjust { $0.film.seconds = 10 } }
         main { command(.makeFilm) }
         check("a film of what comes next begins", wait(20) { main { studio.isMaking } })
         _ = wait(5) { loop.ask { $0.guest != nil } }
@@ -361,6 +361,25 @@ extension Trial {
                       String(format: "%.1f s for it, %.0f ms a frame, %@, %d MB on the GPU at most seen, %d MB of the process", outcome.took, outcome.took * 1e3 / max(outcome.seconds * rate, 1), outcome.codec.name, most >> 20, FrameLoop.footprint >> 20))
         } else { check("of what comes next", false) }
         check("and the life goes on", wait(5) { runner.tick > tick } && loop.ask { $0.guest == nil })
+    }
+
+    /// Films for a second and a half. What comes then has to end it.
+    func beginRecording() -> Bool {
+        main { command(.record) }
+        defer { sleep(1.5) }
+        return wait(10) { main { studio.isRecording } }
+    }
+
+    func beginFilm() -> Bool {
+        main { command(.makeFilm) }
+        defer { sleep(1.5) }
+        return wait(20) { loop.ask { $0.guest != nil } }
+    }
+
+    func checkEndedFilm(_ what: String) {
+        guard main({ studio.isIdle }), let url = main({ studio.latestFilm }), let length = FilmFile.length(of: url) else { return check(what, false, main { studio.news }) }
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: main { studio.films }.path).filter { $0.hasPrefix(".") }) ?? []
+        check(what, length > 0.3 && look(into: url).frames > 5 && left.isEmpty, String(format: "%@, %.2f s can be played", url.lastPathComponent, length))
     }
 
     // MARK: Another life

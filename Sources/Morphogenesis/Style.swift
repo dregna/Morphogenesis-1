@@ -41,7 +41,7 @@ final class Words: NSView, Piece {
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) { text.draw(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading]) }
     func height(for width: CGFloat) -> CGFloat { text.length == 0 ? 0 : Style.height(of: text, width: width) }
-    var clipped: [String] { Style.height(of: text, width: bounds.width) > bounds.height + 1 ? [text.string] : [] }
+    var clipped: [String] { text.length > 0 && Style.height(of: text, width: bounds.width) > bounds.height + 1 ? [text.string] : [] }
 
     override func isAccessibilityElement() -> Bool { text.length > 0 }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }

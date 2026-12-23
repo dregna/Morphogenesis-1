@@ -73,6 +73,7 @@ final class ControlPanel: NSView {
         sections = [
             Section("Life", [
                 Row([key(.pause), key(.save), key(.load)]),
+                Row([key(.bringIn), key(.export)]),
                 dial(SpeedDial.life, in: \.speeds),
                 Row([key(.cinematic, "Cinematic", help: "Time passes by what is to be seen"), key(.realTime, help: "Time passes as on the clock")]),
             ]),

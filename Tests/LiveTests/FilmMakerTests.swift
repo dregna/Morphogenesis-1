@@ -101,4 +101,35 @@ private let gpu = MTLCreateSystemDefaultDevice()
             #expect(abs((url.flatMap(FilmFile.length) ?? 0) - (59.0 / 30 + 1.0 / 60)) < 0.02)
         }
     }
+
+    /// It says so once, and what there was until then can be played.
+    @Test(.enabled(if: gpu != nil)) func aRecordingOnAFullDiskEndsWell() throws {
+        try withFolder { folder in
+            let renderer = try Renderer(device: gpu!), presenter = try renderer.presenter()
+            var room: Int64 = 100 << 30
+            let told = DispatchSemaphore(value: 0), lock = NSLock()
+            var problems: [String] = []
+            let live = LiveFilm(try FilmFile(in: folder, named: "Live", size: SIMD2(320, 180), isLive: true, device: gpu!, freeSpace: { _ in room })) { problem in
+                lock.withLock { problems.append(problem) }
+                told.signal()
+            }
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.outputFormat, width: 320, height: 180, mipmapped: false)
+            descriptor.usage = [.shaderRead, .renderTarget]
+            let picture = try #require(gpu!.makeTexture(descriptor: descriptor))
+            for index in 0..<90 {
+                if index == 45 { room = 0 }
+                guard let commands = renderer.queue.makeCommandBuffer() else { continue }
+                live.draw(picture, with: presenter, shade: 1, at: 5 + Double(index) / 30, into: commands)
+                commands.commit()
+                usleep(25_000)
+            }
+            #expect(told.wait(timeout: .now() + 5) == .success)
+            let done = DispatchSemaphore(value: 0)
+            var url: URL?
+            live.finish { url = $0; done.signal() }
+            done.wait()
+            #expect(lock.withLock { problems.count } == 1 && problems.first?.contains("disk") == true)
+            #expect((url.flatMap(FilmFile.length) ?? 0) > 1.4 && live.state.frames >= 40)
+        }
+    }
 }

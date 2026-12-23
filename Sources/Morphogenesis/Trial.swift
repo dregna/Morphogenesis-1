@@ -407,11 +407,13 @@ final class Trial {
             check("the organism is what its seed and its age say", twin.stateDigest() == file.organism.stateDigest(), "seed \(twin.config.seed), \(twin.tick) steps")
         }
 
-        // Another place in the same life, and back.
+        // Another place in the same life, and back, while it is being filmed.
+        let recording = beginRecording()
         main { session.go(to: saved.url) }
         check("the saved life takes the place of the present one", wait(30) { main { session.runner !== runner && !session.isChanging } })
         check("which was kept", saves().count == known.count + 2)
         check("and is shown", wait(15) { loop.ask { $0.curtain.isOpen } })
+        if recording { checkEndedFilm("a recording ends before the life changes") }
         let present = main { session.runner! }
         check("from where it was", present.life == file.life && present.tick >= file.organism.tick && present.tick < runner.tick + 400, "\(file.organism.tick) and on to \(present.tick)")
         checkPicture("loaded.png")
@@ -466,10 +468,11 @@ final class Trial {
     // MARK: The end
 
     private func end() {
-        let runner = main { session.runner }, tick = runner?.tick ?? 0
+        let isFilming = options.autotest != nil && options.fault == nil && beginFilm(), runner = main { session.runner }, tick = runner?.tick ?? 0
         lock.withLock { isAtItsEnd = true }
         main { AppDelegate.quit() }
         check("it ends", ended.wait(timeout: .now() + 30) == .success)
+        if isFilming { checkEndedFilm("a film that is being made ends before that") }
         if let runner {
             // As at the next start.
             let next = LifeKeeper(store: SaveStore(directory: session.keeper.store.directory), settings: session.keeper.settings), opened = DispatchSemaphore(value: 0)

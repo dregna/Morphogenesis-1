@@ -1,0 +1,297 @@
+import Metal
+import Testing
+import simd
+@testable import MorphoCore
+@testable import MorphoRender
+
+/// Lets the GPU work out sheets and strands just as for a picture, and reads them back.
+private final class SheetReader {
+    /// `spot` is across and out, and in z the index of the sheet. Tells where the tissue is at rest, and how far above the skin.
+    static let kernel = """
+
+        kernel void readRest(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                             const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                             const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                             const device float4 *spots [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device float4 *result [[buffer(9)]]) {
+            Limbs limbs = { records, shapes, girths, origins, frame };
+            float4 spot = spots[id];
+            RestPoint p = restAt(limbs, sheetAt(sheets[uint(spot.z)], frame), spot.x, spot.y);
+            result[id] = float4(p.place, p.skin);
+        }
+        """
+
+    let renderer: Renderer
+    private let rest: MTLComputePipelineState, pipelines: SheetPipelines
+
+    init(device: MTLDevice) throws {
+        renderer = try Renderer(device: device)
+        let library = try ShaderLibrary.make(device: device, appending: Self.kernel)
+        rest = try device.makeComputePipelineState(function: library.makeFunction(name: "readRest")!)
+        pipelines = try SheetPipelines(device: device, library: library)
+    }
+
+    /// Seen from the middle of the world, long after all changes are over.
+    var frame: FrameUniforms {
+        var frame = FrameUniforms()
+        frame.forward = SIMD4(0, 0, -1, 0)
+        frame.right = SIMD4(1, 0, 0, 0)
+        frame.up = SIMD4(0, 1, 0, 0)
+        frame.focusDistance = 1
+        frame.timeStep = 0.1
+        frame.tick = Int32(tick + 1000)
+        return frame
+    }
+    var tick = 0
+
+    func take(_ organism: Organism) throws {
+        tick = organism.tick
+        try renderer.apply(SceneBuilder().delta(from: organism))
+    }
+
+    private func work<Result>(_ count: Int, _ type: Result.Type, _ encode: (MTLComputeCommandEncoder, MTLBuffer) -> Void) throws -> [Result] {
+        let commands = renderer.queue.makeCommandBuffer()!, stride = MemoryLayout<Result>.stride
+        renderer.store.staging.flush(into: commands)
+        let output = renderer.device.makeBuffer(length: max(count, 1) * stride, options: .storageModeShared)!
+        let encoder = commands.makeComputeCommandEncoder()!
+        var frame = frame
+        encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
+        for (index, buffer) in renderer.limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
+        encoder.setBuffer(renderer.sheetStore.records.buffer, offset: 0, index: 7)
+        encoder.setBuffer(output, offset: 0, index: 9)
+        encode(encoder, output)
+        encoder.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        if let error = commands.error { throw error }
+        return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: Result.self, capacity: count), count: count))
+    }
+
+    func places(_ spots: [SIMD4<Float>]) throws -> [SIMD4<Float>] {
+        let input = renderer.device.makeBuffer(bytes: spots, length: spots.count * 16)!
+        return try work(spots.count, SIMD4<Float>.self) { encoder, _ in
+            encoder.setBuffer(input, offset: 0, index: 5)
+            encoder.setComputePipelineState(rest)
+            encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        }
+    }
+
+    /// For each item the places on its axis.
+    func strands(_ items: [StrandItem], points: Int = 32) throws -> [ArraySlice<StrandPoint>] {
+        let store = renderer.sheetStore, device = renderer.device
+        let all = store.sheets.map { SheetItem(sheet: UInt32($0.index), share: 1) }
+        let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
+        let input = device.makeBuffer(bytes: items, length: items.count * MemoryLayout<StrandItem>.stride)!
+        let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!
+        let flows = [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: 0, own: 0, reach: 1, fade: 1), count: renderer.store.indexCount)
+        let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        let found = try work(items.count * (points + 1), StrandPoint.self) { encoder, _ in
+            var grid = StrandGrid(points: UInt32(points), sides: 4), look = LookUniforms(LookConfig())
+            encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
+            encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
+            encoder.setBuffer(flowBuffer, offset: 0, index: 11)
+            encoder.setBuffer(posts, offset: 0, index: 12)
+            let group = MTLSize(width: 32, height: 1, depth: 1)
+            encoder.setBuffer(sheets, offset: 0, index: 5)
+            encoder.setComputePipelineState(pipelines.posts)
+            encoder.dispatchThreads(MTLSize(width: all.count, height: 1, depth: 1), threadsPerThreadgroup: group)
+            encoder.setBuffer(input, offset: 0, index: 5)
+            encoder.setComputePipelineState(pipelines.strands)
+            encoder.dispatchThreads(MTLSize(width: items.count, height: 1, depth: 1), threadsPerThreadgroup: group)
+        }
+        return items.indices.map { found[($0 * (points + 1))..<(($0 + 1) * (points + 1))] }
+    }
+}
+
+private extension PackedVector {
+    var vector: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) }
+}
+
+extension RenderTests {
+    /// The tissue of a fan lies where the organism says, and begins within its limb. That of a web lies between its two, and begins in both.
+    @Test(.enabled(if: hasGPU, noGPU)) func sheetsLieWhereTheyGrow() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 500)
+        try reader.take(organism)
+        var spots: [SIMD4<Float>] = [], wanted: [(place: SIMD3<Double>, size: Double)] = [], isRoot: [Bool] = []
+        var webSpots: [SIMD4<Float>] = [], chords: [(SIMD3<Double>, SIMD3<Double>)] = []
+        #expect(organism.fans.count > 20 && organism.membranes.count > 20)
+        #expect(reader.renderer.sheetStore.sheets.count == organism.fans.count + organism.membranes.count)
+        for sheet in reader.renderer.sheetStore.sheets {
+            let index = Float(sheet.index)
+            if sheet.key.isFan {
+                let fan = try #require(organism.fan(id: sheet.key.id)), limb = organism.branch(id: fan.branch)!
+                for u in stride(from: 0.0, through: 1, by: 0.125) {
+                    for v in [0, 0.3, 0.7, 1] {
+                        spots.append(SIMD4(Float(u), Float(v * fan.reach(at: u)), index, 0))
+                        wanted.append((fan.point(along: u, out: v, on: limb), max(fan.gauge, fan.reach)))
+                        isRoot.append(v == 0)
+                    }
+                }
+            } else {
+                let web = try #require(organism.membrane(id: sheet.key.id))
+                for part in [0, 0.5, 1] {
+                    let places = web.places(at: part)
+                    for across: Float in [0, 0.4, 1] {
+                        webSpots.append(SIMD4(across, Float(part * web.rangeA.length), index, 0))
+                        chords.append((organism.branch(id: web.branchA)!.sample(at: places.a).position, organism.branch(id: web.branchB)!.sample(at: places.b).position))
+                    }
+                }
+            }
+        }
+        for (index, found) in try reader.places(spots).enumerated() {
+            let off = simd_distance(SIMD3<Double>(SIMD3(found.x, found.y, found.z)), wanted[index].place)
+            #expect(off < 0.003 * wanted[index].size + 2e-4, "\(off) off at \(spots[index]), of \(wanted[index].size)")
+            if isRoot[index] { #expect(found.w < 0) }
+        }
+        for (index, found) in try reader.places(webSpots).enumerated() {
+            let (from, to) = chords[index], place = SIMD3<Double>(SIMD3(found.x, found.y, found.z)), chord = to - from
+            // In a fork both begin at the same place, and the web with them.
+            guard simd_length(chord) > 1e-6 else {
+                #expect(simd_distance(place, from) < 2e-4 && found.w < 0)
+                continue
+            }
+            let part = simd_dot(place - from, chord) / simd_length_squared(chord), off = simd_distance(place, from + part * chord)
+            #expect(off < 0.002 * simd_length(chord) + 2e-4 && part > 0 && part < 1, "\(off) off, \(part) between, \(found), chord \(simd_length(chord)) at \(webSpots[index])")
+            if webSpots[index].x != 0.4 { #expect(found.w < 0) }
+        }
+    }
+
+    /// While a fan grows, what is there stays where it is, and so do the holes in it, which are cut by place.
+    @Test(.enabled(if: hasGPU, noGPU)) func tissueStaysWhereItWasLaid() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 220)
+        let builder = SceneBuilder()
+        try reader.renderer.apply(builder.delta(from: organism))
+        reader.tick = organism.tick
+        func look() throws -> [SheetKey: (anchor: SIMD4<Float>, places: [SIMD4<Float>])] {
+            let fans = reader.renderer.sheetStore.sheets.filter(\.key.isFan)
+            let spots = fans.flatMap { fan in [Float(0.1), 0.37, 0.5, 0.92].flatMap { u in [Float(0.2), 1, 2].map { SIMD4(u, $0 * fan.record.gauge, Float(fan.index), 0) } } }
+            let places = try reader.places(spots)
+            return Dictionary(uniqueKeysWithValues: fans.enumerated().map { ($1.key, ($1.record.anchor, Array(places[(12 * $0)..<(12 * $0 + 12)]))) })
+        }
+        var before = try look(), first = Dictionary(uniqueKeysWithValues: organism.fans.map { ($0.id, $0.reach) }), grownFans = Set<SheetKey>()
+        for _ in 0..<12 {
+            organism.advance(ticks: 100)
+            try reader.renderer.apply(builder.delta(from: organism))
+            reader.tick = organism.tick
+            let after = try look()
+            for (key, old) in before {
+                guard let new = after[key], let fan = organism.fan(id: key.id) else { continue }
+                if fan.reach > 1.2 * first[key.id]! { grownFans.insert(key) }
+                #expect(old.anchor == new.anchor)
+                for (a, b) in zip(old.places, new.places) { #expect(simd_distance(SIMD3(a.x, a.y, a.z), SIMD3(b.x, b.y, b.z)) < 1e-4 + 1e-3 * Float(fan.gauge)) }
+            }
+            for fan in organism.fans where first[fan.id] == nil { first[fan.id] = fan.reach }
+            before = after
+        }
+        #expect(grownFans.count > 3, "\(grownFans.count) have grown")
+    }
+
+    /// No strand floats: ribs, their roots and arcs begin on a limb, forks on a rib, threads at the margin, and hairs at a tip.
+    @Test(.enabled(if: hasGPU, noGPU)) func everyStrandBelongsToSomething() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 500)
+        try reader.take(organism)
+        let store = reader.renderer.sheetStore, limbs = reader.renderer.store.limbs
+        func read(_ sheets: [MembraneStore.Sheet], _ kind: UInt32, _ count: Int) throws -> [ArraySlice<StrandPoint>] {
+            try reader.strands(sheets.flatMap { sheet in (0..<count).map { StrandItem(owner: UInt32(sheet.index), kind: kind, index: UInt32($0), share: 1) } })
+        }
+        /// From the skin of a limb of the sheet; less than 0 inside.
+        func height(_ point: StrandPoint, _ sheet: MembraneStore.Sheet) -> Double {
+            let ids = sheet.key.isFan ? [organism.fan(id: sheet.key.id)!.branch] : [organism.membrane(id: sheet.key.id)!.branchA, organism.membrane(id: sheet.key.id)!.branchB]
+            return ids.map { id in
+                let limb = organism.branch(id: id)!
+                return (0...400).map { step in
+                    let s = limb.length * Double(step) / 400
+                    return simd_distance(limb.sample(at: s).position, point.place.vector) - limb.tissueRadius(at: s)
+                }.min()!
+            }.min()!
+        }
+        let fans = Array(store.sheets.filter { $0.key.isFan && $0.record.now.vitality > 0.3 }.prefix(30)), webs = Array(store.sheets.filter { !$0.key.isFan }.prefix(30))
+        let ribs = try read(fans, StrandItem.rib, 13), roots = try read(fans, StrandItem.root, 39), forks = try read(fans, StrandItem.fork, 12)
+        let rims = try read(fans, StrandItem.rim, 12), threads = try read(fans, StrandItem.thread, 13), arcs = try read(webs, StrandItem.arc, 1)
+        func gap(_ point: StrandPoint, _ lines: ArraySlice<ArraySlice<StrandPoint>>) -> Double {
+            lines.flatMap { line in
+                zip(line, line.dropFirst()).map { a, b in
+                    let way = b.place.vector - a.place.vector, t = min(max(simd_dot(point.place.vector - a.place.vector, way) / max(simd_length_squared(way), 1e-20), 0), 1)
+                    return simd_distance(point.place.vector, a.place.vector + t * way)
+                }
+            }.min()!
+        }
+        for (index, fan) in fans.enumerated() {
+            let size = Double(fan.record.now.size)
+            for rib in ribs[(13 * index)..<(13 * index + 13)] + roots[(39 * index)..<(39 * index + 39)] { #expect(height(rib.first!, fan) < 0.06 * size + 0.02) }
+            for fork in forks[(12 * index)..<(12 * index + 12)] where fork.contains(where: { $0.radius > 0 }) {
+                #expect(gap(fork[fork.startIndex + 1], ribs[(13 * index)..<(13 * index + 13)]) < 0.1 * size)
+            }
+            for thread in threads[(13 * index)..<(13 * index + 13)] where thread.contains(where: { $0.radius > 0 }) {
+                #expect(gap(thread.first!, rims[(12 * index)..<(12 * index + 12)]) < 0.1 * size)
+            }
+        }
+        for (web, arc) in zip(webs, arcs) where arc.contains(where: { $0.radius > 0 }) {
+            let size = Double(web.record.now.size)
+            for end in [arc.first!, arc.last!] { #expect(height(end, web) < 0.1 * size) }
+        }
+        let growing = Array(limbs.filter { $0.record.life.growing > 0 }.prefix(40))
+        let hairs = try reader.strands(growing.flatMap { limb in [0, 40, 95].map { StrandItem(owner: UInt32(limb.index), kind: StrandItem.hair, index: $0, share: 1) } })
+        for (index, hair) in hairs.enumerated() {
+            let limb = organism.branch(id: growing[index / 3].id)!
+            #expect(simd_distance(hair.first!.place.vector, limb.sample(at: limb.length).position) < 0.5 * limb.scale + limb.radius)
+        }
+    }
+
+    /// Nothing is drawn of a sheet without life, nor of anything that is switched off, and memory does not grow for it.
+    @Test(.enabled(if: hasGPU, noGPU)) func lifelessSheetsAreNotDrawn() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 300)
+        try reader.take(organism)
+        var frame = reader.frame
+        frame.focalPixels = 1000
+        let everywhere = Frustum(eye: SIMD3(0, 0, 200), right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), forward: SIMD3(0, 0, -1), low: SIMD2(-9, -9), high: SIMD2(9, 9))
+        var sheets = reader.renderer.sheetStore.sheets, choice = SheetChoice()
+        func choose() {
+            choice.choose(from: sheets, limbs: [], frustum: everywhere, frame: frame, look: LookUniforms(LookConfig()), detail: 7, lamp: everywhere, hasFilaments: true)
+        }
+        choose()
+        #expect(choice.sheets.contains { !$0.isEmpty } && choice.strands.contains { !$0.isEmpty })
+        for index in sheets.indices { (sheets[index].record.before.vitality, sheets[index].record.now.vitality) = (0, 0) }
+        choose()
+        #expect(choice.sheets.allSatisfy(\.isEmpty) && choice.strands.allSatisfy(\.isEmpty) && choice.hairs.allSatisfy(\.isEmpty) && choice.buds.isEmpty)
+    }
+
+    /// What many small changes lead to is what a new start would show, while sheets are born, grow, tear and vanish.
+    @Test(.enabled(if: hasGPU, noGPU)) func changesOfSheetsAddUp() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 150), builder = SceneBuilder()
+        try renderer.apply(builder.delta(from: organism))
+        var steps = [1, 7, 40, 3, 90], removed = 0, born = 0
+        while organism.time < 500 {
+            organism.advance(ticks: steps[0])
+            steps.append(steps.removeFirst())
+            let known = Set(renderer.sheetStore.sheets.map(\.key)), delta = builder.delta(from: organism)
+            removed += delta.removedSheets.count
+            for update in delta.sheets where !known.contains(update.key) {
+                born += 1
+                // It comes out of nothing.
+                #expect(update.record.before.vitality == 0 && update.record.reaches.v6.x == 0)
+                #expect(update.record.kind >= SheetRecord.side || update.record.lengthBefore == 0)
+            }
+            try renderer.apply(delta)
+        }
+        #expect(born > 50 && removed > 5, "\(born) born, \(removed) gone")
+        let fresh = try Renderer(device: renderer.device)
+        try fresh.apply(SceneBuilder().delta(from: organism))
+        let a = renderer.sheetStore.sheets, b = fresh.sheetStore.sheets
+        #expect(a.map(\.key) == b.map(\.key))
+        #expect(renderer.sheetStore.usedIndices < b.count + removed)
+        func limbs(_ renderer: Renderer, _ record: SheetRecord) -> [BranchID?] {
+            [record.limbA, record.limbB].map { index in renderer.store.limbs.first { $0.index == Int(index) }?.id }
+        }
+        for (one, other) in zip(a, b) {
+            let (x, y) = (one.record, other.record)
+            #expect(limbs(renderer, x) == limbs(fresh, y))
+            #expect(x.courses == y.courses && x.anchor == y.anchor && x.seed == y.seed && x.kind == y.kind && x.gauge == y.gauge && x.length == y.length)
+            #expect((0..<13).allSatisfy { x.reaches[$0].y == y.reaches[$0].y })
+            for member in [\SheetState.tension, \.perforation, \.ruffle, \.vitality, \.tear] { #expect(abs(x.now[keyPath: member] - y.now[keyPath: member]) <= 0.1) }
+        }
+        // And how limbs run out into fans.
+        for (one, other) in zip(renderer.store.limbs, fresh.store.limbs) {
+            #expect(one.id == other.id && abs(one.record.life.ending - other.record.life.ending) <= 0.05)
+        }
+    }
+}

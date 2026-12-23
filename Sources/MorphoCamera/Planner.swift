@@ -246,6 +246,15 @@ struct Planner {
         let option = plan.options[0], view = option.view, candidate = plan.candidates[option.candidate]
         guard let region = world.region(candidate.key) else { return fail(&plan) }
         let offset = view.eye - view.subject, distance = max(simd_length(offset), 1e-9), direction = offset / distance
+        if let trial = plan.trial {
+            // Also half way.
+            plan.trial = nil
+            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
+            guard let half = scout.value(of: region, from: trial.points[5], toward: (trial.goal + view.subject) / 2, wish: wish) else { return }
+            let worth = trial.value + 0.5 * half
+            if worth > plan.stayValue { (plan.stay, plan.stayGaze, plan.stayValue) = (trial.points, trial.goal, worth) }
+            return
+        }
         if plan.index < Self.stays {
             let isBody = region.key.kind == .body
             // Less and less, in case there is no room.
@@ -269,10 +278,8 @@ struct Planner {
             let route = Route(points)
             guard route.clearance(in: world.tree, enough: berth) >= berth else { return }
             let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
-            guard let value = scout.value(of: region, from: points[10], toward: goal, wish: wish),
-                  let half = scout.value(of: region, from: points[5], toward: (goal + view.subject) / 2, wish: wish) else { return }
-            let worth = value + 0.5 * half + 0.25 * turn
-            if worth > plan.stayValue { (plan.stay, plan.stayGaze, plan.stayValue) = (points, goal, worth) }
+            guard let value = scout.value(of: region, from: points[10], toward: goal, wish: wish), value + 0.55 + 0.25 * turn > plan.stayValue else { return }
+            plan.trial = .init(points: points, goal: goal, value: value + 0.25 * turn)
             return
         }
         guard !plan.stay.isEmpty else { return nextOption(&plan) }
@@ -316,71 +323,88 @@ struct Planner {
             plan.shot?.tipOffset = region.center - tip
             plan.shot?.children = world.children(of: region.limb)
         }
-        (plan.stage, plan.index, plan.glances) = (.gaze, 1, [])
+        (plan.stage, plan.index, plan.glances) = (.gaze, 0, [])
     }
 
     // MARK: Where to look on the way
 
     private static let glances = 9
 
-    /// Looks around at one place after another along the way, and at last chooses among what was seen there.
+    /// Looks one way after another at one place after another along the way, and at last chooses among what was seen there.
     private func compose(_ plan: inout Plan) {
-        guard var shot = plan.shot else { return fail(&plan) }
+        guard let shot = plan.shot else { return fail(&plan) }
         let last = Self.glances - 1
-        if plan.index < last {
-            let progress = Double(plan.index) / Double(last), route = shot.travel, eye = route.place(at: progress * route.length).point
-            let toSubject = shot.gaze - eye, distance = max(simd_length(toSubject), 1e-6), subject = toSubject / distance
-            let from = simd_normalize(shot.gazeFrom - eye), ahead = simd_normalize(route.place(at: min(progress + 0.25, 1) * route.length).point - eye + 1e-6 * subject)
-            let inward = simd_normalize(world.center - eye + 1e-6 * subject)
-            let isPassing = shot.behaviour == .traverse
-            let mixed = turned(from, toward: subject, by: smooth(progress / 0.62))
-            let ways: [(SIMD3<Double>, Double)] = [
-                // Back to what it leaves, too.
-                (mixed, 0.25), (from, 0.45 * (1 - progress)), (subject, 0.15 + 0.6 * progress), (ahead, isPassing ? 0.5 : 0), (turned(ahead, toward: subject, by: 0.5), 0.1),
-                (inward, 0), (turned(mixed, toward: inward, by: 0.4), 0.1), (turned(ahead, toward: inward, by: 0.5), 0.05),
-            ]
-            let scale = min(distance, body.focusDistance * pow(distance / body.focusDistance, progress))
-            plan.glances.append(ways.map { way, liking in
-                let picture = scout.picture(from: eye, toward: eye + max(distance, 0.3 * scale) * way, fovY: plan.fovY, columns: 10, rows: 6)
-                func below(_ x: Double, _ low: Double, _ high: Double) -> Double { min(max((x - low) / (high - low), 0), 1) }
-                // Neither empty water nor a wall.
-                var worth = liking + 1.0 * below(picture.filled, 0, 0.08) + 1.2 * below(picture.filled, 0.04, 0.25) - 0.9 * below(picture.filled, 0.75, 1)
-                worth += 0.35 * picture.layers + 0.3 * min(picture.light / 0.5, 1) - 0.8 * below(picture.blocked, 0.15, 0.5) - 2.5 * below(abs(way.y), 0.55, 0.85)
-                worth -= 0.9 * max(abs(picture.mass.x) - 0.15, 0)
-                let depth = simd_dot(way, subject) > 0.97 ? log(distance) : picture.depth ?? log(scale)
-                return Plan.Glance(look: SIMD4(way, min(max(depth, log(scale) - 1.2), log(scale) + 1.6)), worth: worth)
-            })
-            plan.index += 1
+        if plan.glances.isEmpty {
+            let end = shot.gaze - shot.travel.place(at: shot.travel.length).point
+            plan.glances = [[.init(look: SIMD4(body.forward, log(body.focusDistance)), worth: 0)],
+                            [.init(look: SIMD4(simd_normalize(end + SIMD3(1e-9, 0, 0)), log(max(simd_length(end), 1e-3))), worth: 0)]]
+            (plan.index, plan.sums, plan.nextSums, plan.before) = (0, [0], [], [[]])
             return
         }
-        // The best row of looks, each not far from the one before.
-        let first = Plan.Glance(look: SIMD4(body.forward, log(body.focusDistance)), worth: 0), end = shot.gaze - shot.travel.place(at: shot.travel.length).point
-        let final = Plan.Glance(look: SIMD4(simd_normalize(end), log(max(simd_length(end), 1e-3))), worth: 0)
-        let steps = [[first]] + plan.glances + [[final]]
-        var sums = [0.0], before: [[Int]] = []
-        for (step, (row, next)) in zip(steps, steps.dropFirst()).enumerated() {
-            let eye = shot.travel.place(at: (Double(step) + 0.5) / Double(last) * shot.travel.length).point
-            var best: [(Double, Int)] = []
-            for glance in next {
-                let choices = row.enumerated().map { index, old -> (Double, Int) in
-                    let turn = acos(min(max(simd_dot(old.way, glance.way), -1), 1)), change = glance.look.w - old.look.w
-                    // Nor by way of the vertical.
-                    let steep = max(abs(turned(old.way, toward: glance.way, by: 0.5).y) - 0.7, 0)
-                    return (sums[index] - 1.4 * turn * turn - 0.12 * change * change - 8 * steep - (turn > 0.5 ? 1.6 * water(from: eye, along: turned(old.way, toward: glance.way, by: 0.5), fovY: plan.fovY) : 0), index)
-                }
-                let top = choices.max { ($0.0, $1.1) < ($1.0, $0.1) }!
-                best.append((top.0 + glance.worth, top.1))
+        if plan.glances.count <= last {
+            glance(&plan, shot, at: plan.glances.count - 1)
+        } else if plan.before.count <= last {
+            connect(&plan, shot)
+        } else {
+            var index = plan.before[last - 1][0], looks = [plan.glances[last][0].look]
+            for step in (0..<last).reversed() {
+                looks.append(plan.glances[step][index].look)
+                if step > 0 { index = plan.before[step - 1][index] }
             }
-            sums = best.map(\.0)
-            before.append(best.map(\.1))
+            plan.shot?.looks = looks.reversed()
+            plan.stage = .ready
         }
-        var index = 0, looks = [final.look]
-        for step in before.indices.reversed() {
-            index = before[step][index]
-            looks.append(steps[step][index].look)
+    }
+
+    /// One look from a place on the way. The last of `glances` is always the end of the way.
+    private func glance(_ plan: inout Plan, _ shot: Shot, at station: Int) {
+        let progress = Double(station) / Double(Self.glances - 1), route = shot.travel, eye = route.place(at: progress * route.length).point
+        let toSubject = shot.gaze - eye, distance = max(simd_length(toSubject), 1e-6), subject = toSubject / distance
+        let from = simd_normalize(shot.gazeFrom - eye), ahead = simd_normalize(route.place(at: min(progress + 0.25, 1) * route.length).point - eye + 1e-6 * subject)
+        let inward = simd_normalize(world.center - eye + 1e-6 * subject)
+        let mixed = turned(from, toward: subject, by: smooth(progress / 0.62))
+        let ways: [(way: SIMD3<Double>, liking: Double)] = [
+            // Back to what it leaves, too.
+            (mixed, 0.25), (from, 0.45 * (1 - progress)), (subject, 0.15 + 0.6 * progress), (ahead, shot.behaviour == .traverse ? 0.5 : 0),
+            (turned(ahead, toward: subject, by: 0.5), 0.1), (inward, 0), (turned(mixed, toward: inward, by: 0.4), 0.1), (turned(ahead, toward: inward, by: 0.5), 0.05),
+        ]
+        let (way, liking) = ways[plan.index]
+        let scale = min(distance, body.focusDistance * pow(distance / body.focusDistance, progress))
+        let picture = scout.picture(from: eye, toward: eye + max(distance, 0.3 * scale) * way, fovY: plan.fovY, columns: 10, rows: 6)
+        func above(_ x: Double, _ low: Double, _ high: Double) -> Double { min(max((x - low) / (high - low), 0), 1) }
+        // Neither empty water nor a wall.
+        var worth = liking + above(picture.filled, 0, 0.08) + 1.2 * above(picture.filled, 0.04, 0.25) - 0.9 * above(picture.filled, 0.75, 1)
+        worth += 0.35 * picture.layers + 0.3 * min(picture.light / 0.5, 1) - 0.8 * above(picture.blocked, 0.15, 0.5) - 2.5 * above(abs(way.y), 0.55, 0.85)
+        worth -= 0.9 * max(abs(picture.mass.x) - 0.15, 0)
+        let depth = simd_dot(way, subject) > 0.97 ? log(distance) : picture.depth ?? log(scale)
+        plan.seen.append(.init(look: SIMD4(way, min(max(depth, log(scale) - 1.2), log(scale) + 1.6)), worth: worth))
+        plan.index += 1
+        if plan.index == ways.count {
+            plan.glances.insert(plan.seen, at: plan.glances.count - 1)
+            (plan.seen, plan.index) = ([], 0)
         }
-        shot.looks = looks.reversed()
-        (plan.shot, plan.stage) = (shot, .ready)
+    }
+
+    /// The best row of looks that leads to one of them, each not far from the one before.
+    private func connect(_ plan: inout Plan, _ shot: Shot) {
+        let step = plan.before.count - 1, next = plan.glances[step + 1], glance = next[plan.nextSums.count]
+        let eye = shot.travel.place(at: (Double(step) + 0.5) / Double(Self.glances - 1) * shot.travel.length).point
+        var best = (-Double.infinity, 0)
+        for (index, old) in plan.glances[step].enumerated() {
+            let turn = acos(min(max(simd_dot(old.way, glance.way), -1), 1)), change = glance.look.w - old.look.w
+            var sum = plan.sums[index] - 1.4 * turn * turn - 0.12 * change * change
+            guard sum > best.0 else { continue }
+            // Nor by way of the vertical, nor of empty water.
+            let middle = turned(old.way, toward: glance.way, by: 0.5)
+            sum -= 8 * max(abs(middle.y) - 0.7, 0)
+            if turn > 0.5 { sum -= 1.6 * water(from: eye, along: middle, fovY: plan.fovY) }
+            if sum > best.0 { best = (sum, index) }
+        }
+        plan.nextSums.append(best.0 + glance.worth)
+        plan.before[step].append(best.1)
+        guard plan.nextSums.count == next.count else { return }
+        (plan.sums, plan.nextSums) = (plan.nextSums, [])
+        plan.before.append([])
     }
 
     /// Whether there is nothing to see that way: the share of a few rays that meet nothing, above a half.

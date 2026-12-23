@@ -139,7 +139,7 @@ struct JourneyCommand {
         let (costs, counts) = (journey.costs, journey.counts)
         print(statistics.text)
         print(String(format: "costs: step %.2f ms per simulated tick, look %.1f ms and world %.1f ms each of %d, director %.3f ms per frame, %.2f ms at most",
-                     costs.steps * 1e3 / max(organism.time / organism.config.timeStep, 1), costs.looks * 1e3 / Double(max(counts.looks, 1)),
+                     costs.steps * 1e3 / Double(max(counts.ticks, 1)), costs.looks * 1e3 / Double(max(counts.looks, 1)),
                      costs.worlds * 1e3 / Double(max(counts.looks, 1)), counts.looks, costs.updates * 1e3 / Double(max(counts.updates, 1)), costs.slowestUpdate * 1e3))
         if !gpu.isEmpty {
             let sorted = gpu.sorted()

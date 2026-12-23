@@ -97,12 +97,29 @@ struct Plan: Codable, Equatable {
     var stay: [SIMD3<Double>] = [], stayGaze = SIMD3<Double>.zero, stayValue = -1.0
     var shot: Shot?
     /// For each step along the way the looks that come into question: direction, logarithm of the distance, and worth.
-    var glances: [[Glance]] = []
+    var glances: [[Glance]] = [], seen: [Glance] = []
+    /// While these are connected: the best sum up to each look of one step, of the next, and from which look it came.
+    var sums: [Double] = [], nextSums: [Double] = [], before: [[Int]] = []
+    /// A stay that is being judged.
+    var trial: Trial?
+
+    struct Trial: Codable, Equatable {
+        var points: [SIMD3<Double>], goal: SIMD3<Double>, value: Double
+    }
     /// Behaviours for which nothing was found.
     var failed: [Behaviour] = []
 
+    /// Whether the looks fit together.
+    private var isComposed: Bool {
+        guard stage == .gaze, !glances.isEmpty else { return glances.count <= 32 }
+        return (2...9).contains(glances.count) && glances.allSatisfy { (1...8).contains($0.count) } && seen.count == index && index < 8
+            && (1...9).contains(before.count) && sums.count == glances[before.count - 1].count
+            && (before.count == 9 || glances.count < 9 || nextSums.count < glances[before.count].count && before[before.count - 1].count == nextSums.count)
+            && zip(before, glances).allSatisfy { steps, looks in steps.allSatisfy(looks.indices.contains) } && zip(before.dropLast(), glances.dropFirst()).allSatisfy { $0.count == $1.count }
+    }
+
     var isSound: Bool {
         route.isSound && shot?.isSound ?? true && options.allSatisfy { candidates.indices.contains($0.candidate) } && fovY > 0.05 && fovY < 2.5
-            && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && glances.count <= 32 && index >= 0
+            && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && isComposed && trial?.points.count ?? 11 == 11 && index >= 0
     }
 }

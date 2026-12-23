@@ -218,7 +218,7 @@ public final class Director {
     }
 
     /// Seconds before the end of a stay at which it begins to think about the next movement.
-    private static let forethought = 9.0
+    private static let forethought = 11.0
 
     private func isEnding(_ shot: Shot) -> Bool {
         if shot.isLost || state.stuck > 8 || state.dull > 6 { return true }

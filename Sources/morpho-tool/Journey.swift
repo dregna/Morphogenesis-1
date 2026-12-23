@@ -19,7 +19,7 @@ final class Journey {
     private(set) var elapsed = 0.0
     /// What each part has cost so far, in seconds.
     private(set) var costs = (steps: 0.0, looks: 0.0, worlds: 0.0, updates: 0.0, slowestUpdate: 0.0)
-    private(set) var counts = (looks: 0, updates: 0)
+    private(set) var counts = (looks: 0, updates: 0, ticks: 0)
     private let observer = WorldObserver()
     private var pending = 0.0, sinceLook = 0.0
 
@@ -44,6 +44,7 @@ final class Journey {
         pending += dt * speed * time.advance(for: director.observation(of: world), mode: mode, dt: dt)
         let ticks = Int(pending / organism.config.timeStep)
         pending -= Double(ticks) * organism.config.timeStep
+        counts.ticks += ticks
         timed(\.steps) { organism.advance(ticks: ticks) }
         // A new look now and then.
         sinceLook += dt

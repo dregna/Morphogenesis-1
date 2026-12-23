@@ -108,12 +108,12 @@ import simd
         for index in 0..<9000 {
             let world = worlds[index / 150]
             // While it thinks, at every one of its steps; otherwise now and then.
-            if director.state.plan != nil && director.state.plan?.stage != .ready && copies.count < 60 || index % 1500 == 0 {
+            if director.state.plan != nil && director.state.plan?.stage != .ready && copies.count < 220 || index % 1500 == 0 {
                 copies.append((Director(seed: 99, restoring: director.saved()), index))
             }
             _ = director.update(world: world, dt: 1.0 / 30)
         }
-        #expect(copies.count > 20)
+        #expect(copies.count > 200)
         for (copy, from) in copies {
             #expect(copy.time > 0 || from == 0)
             for index in from..<min(from + 400, 9000) { _ = copy.update(world: worlds[index / 150], dt: 1.0 / 30) }

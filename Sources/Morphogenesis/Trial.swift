@@ -16,6 +16,7 @@ final class Trial {
     private var lines: [String] = [], faults = 0
     /// What could not be tried, though it was meant to be.
     private var isIncomplete = false
+    private var isAtItsEnd = false
     private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
     private var words: [String] = []
 
@@ -48,8 +49,17 @@ final class Trial {
         then()
     }
 
-    /// The life is saved, and the application would be gone.
-    func hasEnded() { ended.signal() }
+    /// The life is saved, and the application would be gone. If somebody else has ended it, the trial does not go on without it.
+    func hasEnded() {
+        guard !lock.withLock({ isAtItsEnd }) else {
+            ended.signal()
+            return
+        }
+        print("BROKEN OFF: it was told to quit.")
+        fflush(stdout)
+        loop.end()
+        exit(3)
+    }
 
     // MARK: Tools
 
@@ -457,6 +467,7 @@ final class Trial {
 
     private func end() {
         let runner = main { session.runner }, tick = runner?.tick ?? 0
+        lock.withLock { isAtItsEnd = true }
         main { AppDelegate.quit() }
         check("it ends", ended.wait(timeout: .now() + 30) == .success)
         if let runner {

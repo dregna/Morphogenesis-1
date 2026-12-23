@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// What keys and menus ask of the life that goes on.
 extension Session {
-    func perform(_ command: Command, loop: FrameLoop, panels: Panels) {
+    func perform(_ command: Command, loop: FrameLoop, panels: Panels, studio: Studio, bench: Bench) {
         switch command {
         case .pause: pause(!isPaused)
         case .autonomous: lead(byHand: false)
@@ -24,18 +24,31 @@ extension Session {
         case .realTime: choose(.realTime)
         case .catchUp: keeper.settings.change { $0.catchesUp.toggle() }
         case .autosave1, .autosave3, .autosave10, .autosave30: keeper.settings.change { $0.autosaveInterval = command.autosaveInterval! }
+        case .newLife: beginAnother(seed: bench.panel?.wantedSeed, keeper.settings.value.beginning)
+        case .controls: bench.toggleAll()
+        case .research: bench.toggleResearch()
+        case .capture: studio.photograph()
+        case .record: studio.toggleRecording()
+        case .makeFilm: studio.toggleMaking()
+        case .showFiles: studio.showFiles()
         case .fullScreen: break
         }
     }
 
     /// Whether a menu item has a tick, and whether it can be chosen now.
-    func state(of command: Command) -> (isOn: Bool, isEnabled: Bool) {
+    func state(of command: Command, studio: Studio, bench: Bench? = nil) -> (isOn: Bool, isEnabled: Bool) {
         let settings = keeper.settings.value, isThere = runner != nil && !isChanging
         switch command {
         case .pause: return (isPaused, runner != nil)
         case .autonomous: return (!isManual, isThere)
         case .manual: return (isManual, isThere)
-        case .wholeBody, .save, .load, .export, .bringIn: return (false, isThere)
+        case .wholeBody, .save, .load, .export, .bringIn, .newLife: return (false, isThere)
+        case .controls: return (bench?.instruments.showsPanel ?? false, true)
+        case .research: return (bench?.instruments.showsResearch ?? false, true)
+        case .capture: return (false, runner != nil && (studio.isIdle && !studio.isBusy || studio.isRecording))
+        case .record: return (studio.isRecording, isThere && (studio.isIdle || studio.isRecording))
+        case .makeFilm: return (studio.isMaking, isThere && (studio.isIdle || studio.isMaking))
+        case .showFiles: return (false, true)
         case .development, .interactive, .exhibition: return (quality == command.quality, true)
         case .cinematic: return (timeMode == .cinematic, true)
         case .realTime: return (timeMode == .realTime, true)

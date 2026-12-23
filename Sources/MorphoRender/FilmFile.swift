@@ -39,7 +39,12 @@ public final class FilmFile {
 
     public let codec: Codec, size: SIMD2<Int>
     /// Frames that were written, and those of a recording that came too fast for that.
-    public private(set) var count = 0, missed = 0
+    public private(set) var count = 0
+    /// Those that were left out. One thread may draw into a film while another adds what is drawn.
+    public var missed: Int { counting.withLock { left } }
+    private var left = 0
+    private let counting = NSLock()
+    private func miss() { counting.withLock { left += 1 } }
     /// Seconds of film so far.
     public private(set) var length = 0.0
 
@@ -109,7 +114,7 @@ public final class FilmFile {
     public func frame() throws -> Frame? {
         guard writer.status == .writing else { throw problem }
         if isLive, !input.isReadyForMoreMediaData {
-            missed += 1
+            miss()
             return nil
         }
         var buffer: CVPixelBuffer?
@@ -117,7 +122,7 @@ public final class FilmFile {
         let limit = [kCVPixelBufferPoolAllocationThresholdKey as String: 12] as CFDictionary
         guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limit, &buffer) == kCVReturnSuccess, let buffer else {
             guard isLive else { throw Problem.brokenOff("no memory for its frames") }
-            missed += 1
+            miss()
             return nil
         }
         // What is drawn is sRGB, and becomes what films have.
@@ -137,7 +142,7 @@ public final class FilmFile {
         while !input.isReadyForMoreMediaData {
             guard writer.status == .writing else { throw problem }
             if isLive {
-                missed += 1
+                miss()
                 return
             }
             usleep(1000)

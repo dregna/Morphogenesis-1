@@ -6,7 +6,9 @@ import MorphoRender
 /// All that can be asked of the application, by a key or from the menu bar. The menus are made from this, and so is what the keys do.
 enum Command: Int, CaseIterable {
     case pause, autonomous, manual, wholeBody, fullScreen
-    case save, load, bringIn, export
+    case save, load, bringIn, export, newLife
+    case controls, research
+    case capture, record, makeFilm, showFiles
     case development, interactive, exhibition
     case cinematic, realTime, catchUp
     case autosave1, autosave3, autosave10, autosave30
@@ -22,6 +24,13 @@ enum Command: Int, CaseIterable {
         case .load: return "Load…"
         case .bringIn: return "Import…"
         case .export: return "Export…"
+        case .newLife: return "New Life…"
+        case .controls: return "Controls"
+        case .research: return "Research"
+        case .capture: return "Capture Picture"
+        case .record: return "Record What Is Seen"
+        case .makeFilm: return "Film What Comes Next"
+        case .showFiles: return "Show Pictures and Films"
         case .development: return "Development Quality"
         case .interactive: return "Interactive Quality"
         case .exhibition: return "Exhibition Quality"
@@ -45,6 +54,9 @@ enum Command: Int, CaseIterable {
         case .fullScreen: return "f"
         case .save: return "s"
         case .load: return "l"
+        case .controls: return "h"
+        case .research: return "r"
+        case .capture: return "p"
         case .development: return "1"
         case .interactive: return "2"
         case .exhibition: return "3"
@@ -71,6 +83,9 @@ enum Command: Int, CaseIterable {
         }
     }
 
+    /// One of several of which one always holds.
+    var isChoice: Bool { quality != nil || autosaveInterval != nil || [.autonomous, .manual, .cinematic, .realTime].contains(self) }
+
     init?(key event: NSEvent) {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, let key = event.charactersIgnoringModifiers?.lowercased(),
               let found = Self.allCases.first(where: { $0.key == key }) else { return nil }
@@ -80,11 +95,15 @@ enum Command: Int, CaseIterable {
 
 /// The menu bar, which a full screen keeps out of sight.
 enum MainMenu {
-    /// Keys without Command work only while the picture has the keyboard: AppKit would take them from whoever types a name in a panel.
-    static func setKeys(_ areOn: Bool, in menu: NSMenu, action: Selector) {
+    /// Which keys without Command work: AppKit would take them from whoever types a name, and SPACE from a button that has the keyboard.
+    enum Keys { case all, allButSpace, none }
+
+    static func setKeys(_ keys: Keys, in menu: NSMenu, action: Selector) {
         for item in menu.items {
-            if let submenu = item.submenu { setKeys(areOn, in: submenu, action: action) }
-            if item.action == action { item.keyEquivalent = areOn ? Command(rawValue: item.tag)?.key ?? "" : "" }
+            if let submenu = item.submenu { setKeys(keys, in: submenu, action: action) }
+            guard item.action == action else { continue }
+            let key = Command(rawValue: item.tag)?.key ?? "", wanted = keys == .none || keys == .allButSpace && key == " " ? "" : key
+            if item.keyEquivalent != wanted { item.keyEquivalent = wanted }
         }
     }
 
@@ -109,12 +128,19 @@ enum MainMenu {
             NSMenuItem(title: "Hide Morphogenesis", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"), others, line(),
             NSMenuItem(title: "Quit Morphogenesis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"),
         ]))
+        // For the seed. They go to whatever has the keyboard.
+        bar.addItem(menu("Edit", [
+            NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"), NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+            NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"), NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
+        ]))
         bar.addItem(menu("Life", [
-            item(.save), item(.load), line(), item(.bringIn), item(.export), line(),
+            item(.newLife), line(), item(.save), item(.load), line(), item(.bringIn), item(.export), line(),
             menu("Save by Itself", [.autosave1, .autosave3, .autosave10, .autosave30].map(item)), item(.catchUp),
         ]))
         bar.addItem(menu("Time", [item(.pause), line(), item(.cinematic), item(.realTime)]))
+        bar.addItem(menu("Pictures", [item(.capture), line(), item(.record), item(.makeFilm), line(), item(.showFiles)]))
         bar.addItem(menu("View", [
+            item(.controls), item(.research), line(),
             item(.autonomous), item(.manual), item(.wholeBody), line(), item(.development), item(.interactive), item(.exhibition), line(), item(.fullScreen),
         ]))
         return bar

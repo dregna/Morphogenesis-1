@@ -110,7 +110,7 @@ public struct LifeDial: Dial {
     }
 
     /// The bounds are where a life still keeps within its budgets for hours. Below the usual thresholds, or with a smaller scale, limbs bear children
-    /// before want can stop them, and there is no end to it: 250 000 of them by an age of 400 s.
+    /// before want can stop them, and there is no end to it: 250 000 of them by an age of 400 s. With twice the mutation some lineages get there by themselves within hours.
     public static let all: [LifeDial] = [
         LifeDial(thresholds: 5...7),
         LifeDial("unit", "Fibonacci Scale", 1...1.6, \.fibonacciUnit, "The length that a Fibonacci number stands for"),
@@ -118,7 +118,7 @@ public struct LifeDial: Dial {
         LifeDial("curvature", "Spiral Curvature", 0.6...1.5, \.spiralCurvature, "How tightly limbs wind"),
         LifeDial("torsion", "Torsion", 0...0.36, \.torsion, "How far spirals leave their plane"),
         LifeDial("thickness", "Thickness", 0.6...1.6, \.structuralThickness, "How stout limbs are"),
-        LifeDial("mutation", "Mutation", 0...2, \.mutationIntensity, "How much children differ from their parents"),
+        LifeDial("mutation", "Mutation", 0...1.5, \.mutationIntensity, "How much children differ from their parents"),
         LifeDial("growth", "Growth Velocity", 0.1...0.24, \.growthVelocity, "How fast tips grow"),
         LifeDial("membranes", "Density of Webs", 0...2, \.membraneDensity, "How readily webs form between limbs"),
     ]

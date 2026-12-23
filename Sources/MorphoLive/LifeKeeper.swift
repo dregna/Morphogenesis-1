@@ -108,9 +108,12 @@ public final class LifeKeeper: @unchecked Sendable {
         }
     }
 
-    static func name(of meta: SaveFile.Meta) -> String {
-        let seconds = Int(meta.age)
-        return "Seed \(meta.seed) at " + (seconds >= 3600 ? "\(seconds / 3600) h " : "") + "\(seconds / 60 % 60) min \(seconds % 60) s"
+    static func name(of meta: SaveFile.Meta) -> String { name(seed: meta.seed, age: meta.age) }
+
+    /// What saves, pictures and films of a life are called.
+    public static func name(seed: UInt64, age: Double) -> String {
+        let seconds = Int(age)
+        return "Seed \(seed) at " + (seconds >= 3600 ? "\(seconds / 3600) h " : "") + "\(seconds / 60 % 60) min \(seconds % 60) s"
     }
 
     private func freeName(_ wanted: String) throws -> String {

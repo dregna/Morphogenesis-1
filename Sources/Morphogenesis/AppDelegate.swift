@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let options: LaunchOptions
     private var window: NSWindow?
     private let view = ArtView(frame: .zero)
+    private lazy var bench = Bench(picture: view)
+    private var studio: Studio?, focus: NSKeyValueObservation?
     private var session: Session?, loop: FrameLoop?, trial: Trial?
     /// Keeps the system from putting the life to sleep, and the display while it is an exhibition.
     private var life: NSObjectProtocol?, display: NSObjectProtocol?
@@ -30,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             view.loop = loop
             view.onCommand = { [weak self] in self?.perform($0) }
             self.session = session
+            let studio = Studio(session: session, loop: loop, own: options.folder == nil && !options.isTrial ? nil : folder) { [weak self] title, text in self?.speak(title, text, ["OK"]) { _ in } }
+            self.studio = studio
+            bench.equip(session: session, loop: loop, studio: studio) { [weak self] in self?.perform($0) }
+            view.isCovered = { [weak self] in self?.bench.isCovered($0) ?? false }
         } catch {
             return fail(error)
         }
@@ -43,11 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             source.resume()
             signals.append(source)
         }
-        if options.isTrial, let session, let loop {
-            trial = Trial(options: options, session: session, loop: loop, view: view) { [weak self] in self?.perform($0) }
+        if options.isTrial, let session, let loop, let studio {
+            trial = Trial(options: options, session: session, loop: loop, view: view, bench: bench, studio: studio) { [weak self] in self?.perform($0) }
             trial?.begin()
         }
         session?.start()
+        if options.mode == .research { bench.toggleResearch() }
     }
 
     /// Before there is anything to go on with.
@@ -67,7 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.collectionBehavior = [.fullScreenPrimary]
         window.contentMinSize = NSSize(width: 320, height: 180)
         window.isReleasedWhenClosed = false
-        window.contentView = view
+        window.contentView = bench
+        window.autorecalculatesKeyViewLoop = true
         window.delegate = self
         window.center()
         self.window = window
@@ -79,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NSApp.activate(ignoringOtherApps: true)
         }
         window.makeFirstResponder(view)
+        window.initialFirstResponder = view
+        focus = window.observe(\.firstResponder) { [weak self] _, _ in self?.setKeys() }
         view.windowChanged()
         if !options.isWindowed { window.toggleFullScreen(nil) }
     }
@@ -94,8 +104,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         keepDisplayAwake()
     }
 
-    func windowDidBecomeKey(_ notification: Notification) { NSApp.mainMenu.map { MainMenu.setKeys(true, in: $0, action: #selector(choose(_:))) } }
-    func windowDidResignKey(_ notification: Notification) { NSApp.mainMenu.map { MainMenu.setKeys(false, in: $0, action: #selector(choose(_:))) } }
+    private var isKey = false
+    func windowDidBecomeKey(_ notification: Notification) { isKey = true; setKeys() }
+    func windowDidResignKey(_ notification: Notification) { isKey = false; setKeys() }
+
+    /// All keys belong to the picture, except for what the instrument that has the keyboard needs itself.
+    private func setKeys() {
+        guard let menu = NSApp.mainMenu else { return }
+        let responder = window?.firstResponder, keys: MainMenu.Keys = !isKey || responder is NSText ? .none : responder is ArtView || responder is NSWindow ? .all : .allButSpace
+        MainMenu.setKeys(keys, in: menu, action: #selector(choose(_:)))
+    }
 
     func windowDidChangeOcclusionState(_ notification: Notification) { keepDisplayAwake() }
 
@@ -119,14 +137,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func perform(_ command: Command) {
-        guard window?.attachedSheet == nil, let session, let loop else { return }
-        if command == .fullScreen { window?.toggleFullScreen(nil) } else { session.perform(command, loop: loop, panels: Panels(store: session.keeper.store)) }
+        guard window?.attachedSheet == nil, let session, let loop, let studio else { return }
+        if command == .fullScreen { window?.toggleFullScreen(nil) } else { session.perform(command, loop: loop, panels: Panels(store: session.keeper.store), studio: studio, bench: bench) }
+        bench.panel?.refresh()
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard item.action == #selector(choose(_:)), let command = Command(rawValue: item.tag) else { return true }
-        guard let session, window?.attachedSheet == nil else { return false }
-        let state = session.state(of: command)
+        guard let session, let studio, window?.attachedSheet == nil else { return false }
+        let state = session.state(of: command, studio: studio, bench: bench)
         item.state = state.isOn || command == .fullScreen && window?.styleMask.contains(.fullScreen) == true ? .on : .off
         return state.isEnabled
     }
@@ -137,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func speak(_ title: String, _ text: String, _ answers: [String], then: @escaping (Int) -> Void) {
         if options.isTrial {
             FileHandle.standardError.write(Data("Morphogenesis: \(title): \(text)\n".utf8))
-            if let trial { return trial.heard(title, text) { then(0) } }
+            if let trial { return trial.heard(title, text, then) }
             return then(0)
         }
         let alert = NSAlert()

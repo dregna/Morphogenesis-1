@@ -10,6 +10,8 @@ import QuartzCore
 final class ArtView: NSView {
     let picture = CAMetalLayer()
     var loop: FrameLoop?
+    /// Whether something else is to be seen at this place of the window.
+    var isCovered: (NSPoint) -> Bool = { _ in false }
     var onCommand: (Command) -> Void = { _ in }
 
     private lazy var clock = DisplayClock { [weak self] in self?.loop?.beat($0) }
@@ -120,6 +122,14 @@ final class ArtView: NSView {
     /// Radians for a drag by so many points: the height of the view is half a turn.
     private func turn(_ points: CGFloat) -> Double { Double(points) / Double(max(bounds.height, 1)) * .pi }
 
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+
+    /// The keyboard has gone to an instrument.
+    override func resignFirstResponder() -> Bool {
+        letGoOfKeys()
+        return true
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let right = turn(event.deltaX), down = turn(event.deltaY)
         if event.modifierFlags.contains(.option) { look(right, down) } else { steer { $0.orbit(right: -right, up: down) } }
@@ -160,7 +170,7 @@ final class ArtView: NSView {
         idle = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             guard let self, let window = self.window, window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive else { return }
             let place = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            if self.bounds.contains(place) { NSCursor.setHiddenUntilMouseMoves(true) }
+            if self.bounds.contains(place), !self.isCovered(window.mouseLocationOutsideOfEventStream) { NSCursor.setHiddenUntilMouseMoves(true) }
         }
     }
 }

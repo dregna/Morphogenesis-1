@@ -26,6 +26,7 @@ public final class FilmMaker: @unchecked Sendable {
         public var done = 0, total = 0
         /// Real seconds for a frame, on average so far. Nil before the first.
         public var perFrame: Double?
+        public init() {}
         public var remaining: Double? { perFrame.map { $0 * Double(total - done) } }
     }
 
@@ -78,7 +79,8 @@ public final class FilmMaker: @unchecked Sendable {
 
     private func work(_ onFrame: (Progress, MTLTexture) -> Void) -> Outcome {
         let begun = Date(), dt = 1 / Double(plan.framesPerSecond)
-        var progress = Progress(done: 0, total: plan.frames), problem: String?
+        var progress = Progress(), problem: String?
+        progress.total = plan.frames
         do {
             while progress.done < progress.total, !lock.withLock({ isStopped }) {
                 try autoreleasepool {
@@ -131,7 +133,7 @@ public final class FilmMaker: @unchecked Sendable {
 public final class LiveFilm: @unchecked Sendable {
     private let film: FilmFile
     private let lock = NSLock(), queue = DispatchQueue(label: "morphogenesis.recording", qos: .userInitiated), inFlight = DispatchGroup()
-    private var first: Double?, last = 0.0, problem: String?, isOver = false
+    private var first: Double?, last = 0.0, problem: String?, isOver = false, frames = 0, missed = 0
     private let onProblem: (String) -> Void
     /// For trials: a fault to be found.
     public var losesFrames = false
@@ -142,44 +144,51 @@ public final class LiveFilm: @unchecked Sendable {
 
     public var size: SIMD2<Int> { film.size }
     public var codec: FilmFile.Codec { film.codec }
-    public var state: (seconds: Double, frames: Int, missed: Int) { lock.withLock { (last - (first ?? last), film.count, film.missed) } }
+    public var state: (seconds: Double, frames: Int, missed: Int) { lock.withLock { (last - (first ?? last), frames, missed) } }
 
     /// Draws the picture into the film as well, as it is to be on display at `time`, with the rest of `commands`.
     public func draw(_ picture: MTLTexture, with presenter: Presenter, shade: Double, at time: Double, into commands: MTLCommandBuffer) {
-        let frame = lock.withLock { () -> FilmFile.Frame? in
-            guard !isOver, problem == nil else { return nil }
+        // The coder may take its time, but never with the lock: whoever draws the picture must not wait for it.
+        let isWanted = lock.withLock { () -> Bool in
+            guard !isOver, problem == nil else { return false }
             if first == nil { first = time }
             last = max(last, time)
             turn += 1
-            if losesFrames, turn % 2 == 0 { return nil }
-            do { return try film.frame() } catch {
-                fail(error)
-                return nil
-            }
+            return !losesFrames || turn % 2 == 1
         }
+        guard isWanted else { return }
+        let frame: FilmFile.Frame?
+        do { frame = try film.frame() } catch { return fail(error) }
+        lock.withLock { missed = film.missed }
         guard let frame, let target = frame.texture else { return }
         presenter.encode(picture, to: target, shade: shade, keepsShape: true, into: commands)
         inFlight.enter()
         commands.addCompletedHandler { [self] commands in
             let isWhole = commands.error == nil
             queue.async { [self] in
-                lock.withLock {
-                    guard isWhole, problem == nil else { return }
-                    do { try film.add(frame, at: time - (first ?? time)) } catch { fail(error) }
-                }
-                inFlight.leave()
+                defer { inFlight.leave() }
+                let (start, isWell) = lock.withLock { (first ?? time, problem == nil) }
+                guard isWhole, isWell else { return }
+                do { try film.add(frame, at: time - start) } catch { return fail(error) }
+                lock.withLock { frames = film.count }
             }
         }
     }
 
     private func fail(_ error: Error) {
-        problem = "\(error)"
-        queue.async { [onProblem] in onProblem("\(error)") }
+        let isFirst = lock.withLock { () -> Bool in
+            defer { problem = problem ?? "\(error)" }
+            return problem == nil
+        }
+        if isFirst { queue.async { [onProblem] in onProblem("\(error)") } }
     }
 
     /// Ends it. `then` is given where it is, or nil if nothing of it can be played, on some queue.
     public func finish(then: @escaping (URL?) -> Void) {
         lock.withLock { isOver = true }
-        inFlight.notify(queue: queue) { [self] in then(film.finish(at: last - (first ?? last) + 1.0 / 60)) }
+        inFlight.notify(queue: queue) { [self] in
+            let length = lock.withLock { last - (first ?? last) + 1.0 / 60 }
+            then(film.finish(at: length))
+        }
     }
 }

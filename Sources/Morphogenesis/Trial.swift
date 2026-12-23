@@ -9,19 +9,21 @@ import simd
 /// whether it did what it should, `--measure` only watches and takes the time. Both write a report and pictures, and end with
 /// a status that is not zero if anything was wrong.
 final class Trial {
-    private let options: LaunchOptions
-    private let session: Session, loop: FrameLoop, view: ArtView
-    private let command: (Command) -> Void
-    private let output: URL
+    let options: LaunchOptions
+    let session: Session, loop: FrameLoop, view: ArtView, bench: Bench, studio: Studio
+    let command: (Command) -> Void
+    let output: URL
     private var lines: [String] = [], faults = 0
     /// What could not be tried, though it was meant to be.
-    private var isIncomplete = false
+    var isIncomplete = false
     private var isAtItsEnd = false
-    private let lock = NSLock(), ended = DispatchSemaphore(value: 0)
-    private var words: [String] = []
+    let lock = NSLock(), ended = DispatchSemaphore(value: 0)
+    var words: [String] = []
+    /// What it will answer when it is asked something. The first answer if there is nothing here.
+    var answers: [Int] = []
 
-    init(options: LaunchOptions, session: Session, loop: FrameLoop, view: ArtView, command: @escaping (Command) -> Void) {
-        (self.options, self.session, self.loop, self.view, self.command) = (options, session, loop, view, command)
+    init(options: LaunchOptions, session: Session, loop: FrameLoop, view: ArtView, bench: Bench, studio: Studio, command: @escaping (Command) -> Void) {
+        (self.options, self.session, self.loop, self.view, self.bench, self.studio, self.command) = (options, session, loop, view, bench, studio, command)
         output = options.output ?? session.keeper.store.directory.deletingLastPathComponent()
         loop.perform { [options] in ($0.drawsUnseen, $0.unseenSize, $0.isDarkened) = (true, options.size, options.fault == .darkness) }
     }
@@ -44,9 +46,11 @@ final class Trial {
     }
 
     /// What the user would have been told.
-    func heard(_ title: String, _ text: String, _ then: @escaping () -> Void) {
-        lock.withLock { words.append("\(title): \(text)") }
-        then()
+    func heard(_ title: String, _ text: String, _ then: @escaping (Int) -> Void) {
+        then(lock.withLock {
+            words.append("\(title): \(text)")
+            return answers.isEmpty ? 0 : answers.removeFirst()
+        })
     }
 
     /// The life is saved, and the application would be gone. If somebody else has ended it, the trial does not go on without it.
@@ -63,20 +67,20 @@ final class Trial {
 
     // MARK: Tools
 
-    private func say(_ line: String) {
+    func say(_ line: String) {
         print(line)
         fflush(stdout)
         lines.append(line)
     }
 
-    private func check(_ what: String, _ isRight: Bool, _ details: String = "") {
+    func check(_ what: String, _ isRight: Bool, _ details: String = "") {
         if !isRight { faults += 1 }
         say("\(isRight ? "ok    " : "FAILED") \(what)\(details.isEmpty ? "" : ": \(details)")")
     }
 
-    private func main<T>(_ body: () -> T) -> T { DispatchQueue.main.sync(execute: body) }
+    func main<T>(_ body: () -> T) -> T { DispatchQueue.main.sync(execute: body) }
 
-    private func wait(_ seconds: Double, until isDone: () -> Bool) -> Bool {
+    func wait(_ seconds: Double, until isDone: () -> Bool) -> Bool {
         let end = Date() + seconds
         while !isDone() {
             guard Date() < end else { return false }
@@ -85,16 +89,16 @@ final class Trial {
         return true
     }
 
-    private func sleep(_ seconds: Double) { usleep(UInt32(seconds * 1e6)) }
+    func sleep(_ seconds: Double) { usleep(UInt32(seconds * 1e6)) }
 
-    private func takeWords() -> [String] { lock.withLock { defer { words = [] }; return words } }
+    func takeWords() -> [String] { lock.withLock { defer { words = [] }; return words } }
 
-    private struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool
+    struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool
         /// How far out in the picture the body reaches, 1 at its edge, and whether the director has the whole of it in mind.
         var reach: Double, isAtWhole: Bool
     }
 
-    private var sight: Sight? {
+    var sight: Sight? {
         loop.ask { loop in
             guard let stage = loop.stage, let moment = loop.moment else { return nil }
             return Sight(pose: moment.pose, time: moment.time, tick: stage.runner.tick, rate: stage.temporal.rate, isManual: stage.isManual,
@@ -102,7 +106,7 @@ final class Trial {
         }
     }
 
-    private func press(_ characters: String, code: UInt16 = 0, isDown: Bool = true) {
+    func press(_ characters: String, code: UInt16 = 0, isDown: Bool = true) {
         main {
             guard let window = view.window, let event = NSEvent.keyEvent(with: isDown ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                                         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { return }
@@ -123,7 +127,7 @@ final class Trial {
         main { if let event = NSEvent(cgEvent: event) { view.scrollWheel(with: event) } }
     }
 
-    private func capture(_ name: String, asWindow: Bool = true) -> CGImage? {
+    func capture(_ name: String, asWindow: Bool = true) -> CGImage? {
         let done = DispatchSemaphore(value: 0)
         var result: Result<CGImage, Error>?
         loop.perform { $0.capture(asWindow: asWindow) { result = $0; done.signal() } }
@@ -136,7 +140,7 @@ final class Trial {
     }
 
     /// The share of the picture that is not darkness, and how much the brightness varies, from a small copy.
-    private func light(in image: CGImage) -> (lit: Double, spread: Double) {
+    func light(in image: CGImage) -> (lit: Double, spread: Double) {
         let width = 320, height = 180
         var gray = [UInt8](repeating: 0, count: width * height)
         guard let context = CGContext(data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return (0, 0) }
@@ -145,13 +149,13 @@ final class Trial {
         return (Double(values.filter { $0 > 50 }.count) / Double(values.count), (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot())
     }
 
-    private func checkPicture(_ name: String) {
+    func checkPicture(_ name: String) {
         guard let image = capture(name) else { return }
         let (lit, spread) = light(in: image)
         check("picture \(name)", lit > 0.02 && spread > 8, String(format: "%d × %d, %.0f%% lit, spread %.0f", image.width, image.height, lit * 100, spread))
     }
 
-    private var gpuMemory: Int { loop.renderer.device.currentAllocatedSize }
+    var gpuMemory: Int { loop.renderer.device.currentAllocatedSize }
 
     // MARK: Watching
 
@@ -167,7 +171,7 @@ final class Trial {
         return true
     }
 
-    private func measured(for seconds: Double, _ meanwhile: (Int) -> Void = { _ in }) -> FrameLoop.Measurements {
+    func measured(for seconds: Double, _ meanwhile: (Int) -> Void = { _ in }) -> FrameLoop.Measurements {
         loop.measurements = .init()
         let every = options.every ?? .infinity, start = Date()
         var count = 0
@@ -235,7 +239,11 @@ final class Trial {
         testSize()
         testQuality()
         testTime()
+        testInstruments(wasBornHere: wasBornHere)
+        testPicture()
+        testFilms()
         testSaving(wasBornHere: wasBornHere)
+        testNewLife()
         testFullScreen()
         let rest = (options.autotest ?? 0) - Date().timeIntervalSince(start)
         if rest > 0 { report(measured(for: rest)) }
@@ -340,7 +348,7 @@ final class Trial {
         press("a")
     }
 
-    private func difference(_ first: CGImage, _ second: CGImage) -> Double {
+    func difference(_ first: CGImage, _ second: CGImage) -> Double {
         guard let a = first.dataProvider?.data as Data?, let b = second.dataProvider?.data as Data?, a.count == b.count, !a.isEmpty else { return .infinity }
         var sum = 0
         a.withUnsafeBytes { a in b.withUnsafeBytes { b in for i in 0..<a.count { sum += abs(Int(a[i]) - Int(b[i])) } } }
@@ -394,7 +402,7 @@ final class Trial {
         }
         check("S saves", file.life == runner.life && file.camera != nil && file.render != nil, saved.name)
         if wasBornHere {
-            let twin = Organism(seed: file.organism.config.seed, config: .standard)
+            let twin = Organism(seed: file.organism.config.seed, config: file.organism.config)
             twin.advance(ticks: file.organism.tick)
             check("the organism is what its seed and its age say", twin.stateDigest() == file.organism.stateDigest(), "seed \(twin.config.seed), \(twin.tick) steps")
         }

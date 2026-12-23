@@ -69,7 +69,7 @@ public struct RenderStats: Equatable {
 /// Draws the organism as `SceneDelta`s describe it. It never sees the living one.
 ///
 /// Use it from one thread at a time. If a frame fails or is dropped the updates that went with it
-/// are lost. `revision` is nil from then on, and the caller has to begin with a new `SceneBuilder`.
+/// are lost. `revision` is nil from then on, and the caller has to let its `SceneBuilder` start over.
 public final class Renderer {
     public static let outputFormat = MTLPixelFormat.bgra8Unorm_srgb
     static let colorFormat = MTLPixelFormat.rgba16Float

@@ -3,7 +3,7 @@
 // tube around it. Every one of them begins on a limb or a sheet, and its length and light follow theirs.
 
 constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7, strandRoot = 9;
-constant int mostPoints = 48;
+constant int mostPoints = 64, mostKnots = 24;
 
 struct StrandItem {
     uint owner, kind, index;
@@ -11,7 +11,9 @@ struct StrandItem {
 };
 
 struct StrandGrid {
-    uint points, sides;
+    /// Intervals along a strand and around it, and at how many places the way of one on a sheet is worked out.
+    /// Between these it runs in an even curve.
+    uint points, sides, knots;
 };
 
 struct StrandPoint {
@@ -31,6 +33,11 @@ struct StrandSpot {
     /// 1 where it is still a strand of the limb, and 0 out in the sheet.
     float root = 0;
 };
+
+/// A smooth curve through b and c, at `t` between them.
+template <typename T> T curved(T a, T b, T c, T d, float t) {
+    return b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+}
 
 /// Where a rib lies in its sheet at a distance from the limb. It comes out of the limb slantwise, sways on its
 /// way, and ends at its place on the margin. Neighbours sway alike, so they never cross.
@@ -55,7 +62,8 @@ RibWay ribWay(Limbs limbs, Limb limb, Sheet sheet, uint k, constant LookUniforms
     float u = float(k) / (ribCount - 1);
     RibWay way;
     way.end = edgeAt(limbs, sheet, u, look);
-    way.base = fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, ribAcross(sheet, u, 0, way.end)));
+    // Where it leaves the limb does not depend on how far it has come, or it would creep while it grows.
+    way.base = fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, ribAcross(sheet, u, 0, 1e9f)));
     float4 course = sheet.record.courses[k];
     way.leave = way.base.whole / max(sin(course.x) * cos(course.y), 0.35f);
     return way;
@@ -66,7 +74,7 @@ float ribRun(Sheet sheet, RibWay way) {
     return sheet.record.kind == sheetEnd ? 0.7f * max(way.base.arc - sheet.record.startA, 0.0f) + 3.5f * way.base.whole + 0.8f * sheet.state.size : 2.2f * way.base.whole + 0.3f * sheet.state.size;
 }
 
-/// `aside` is the angle about the limb at which it comes, relative to the sheet, and `lift` how high above the skin it lies.
+/// The radius it gives is a share of the full one. `aside` is the angle about the limb at which it comes, relative to the sheet, and `lift` how high above the skin it lies.
 StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float d, float aside, float lift) {
     float lean = sheet.record.courses[k].x;
     float arc = max(way.base.arc + way.leave * max(cos(lean), 0.0f) - 0.92f * (way.leave - d), 0.0f);
@@ -77,6 +85,14 @@ StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float 
     SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, float(k) / (ribCount - 1), d, way.end), clamp(d, 0.0f, way.end), way.end);
     StrandSpot spot;
     spot.place = mix(onSkin, point.place, w);
+    // From one side of the limb to the other it goes around, not through.
+    float3 off = spot.place - there.place;
+    off -= dot(off, there.along) * there.along;
+    float high = length(off), wanted = there.radius + lift;
+    if (high < wanted) spot.place += (wanted - high) * (1 - w * w * w * w) * (high > 1e-3f * wanted ? off / high : there.outside);
+    // Where the limb itself comes out of another it is no strand of its skin yet.
+    float begins = mix(limb.record.rootBefore.end, limb.record.root.end, progress(limbs.frame, limb.record.rootTick, limb.record.rootTicks)) * limb.record.spacing;
+    spot.radius = mix(smoothstep(begins, begins + 1.2f * there.whole, arc), 1.0f, w);
     spot.root = 1 - smoothstep(0.0f, 2.5f, d / way.leave);
     spot.share = 1;
     return spot;
@@ -102,7 +118,7 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
         SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, to, d, end), d, end);
         spot.place = mix(spot.place, point.place, y);
         float v = saturate(d / max(end, 1e-6f));
-        spot.radius = girth * mix(0.55f, 0.2f, saturate((d - begin) / max(end - begin, 1e-6f))) * grown;
+        spot.radius *= girth * mix(0.55f, 0.2f, saturate((d - begin) / max(end - begin, 1e-6f))) * grown;
         spot.heat = rimHeat(sheet, look) * pow(v, 6.0f) * 0.35f + 0.6f * sheetHeat(limbs, sheet, point.rest, d, flows, look);
         return spot;
     }
@@ -118,7 +134,7 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
     float radius = isRoot ? mix(strand, 0.5f * full, smoothstep(0.0f, 1.0f, d / way.leave)) : mix(strand, full, smoothstep(-0.8f * way.leave, 1.5f * way.leave, d));
     radius = min(radius, 0.3f * way.end) * rise;
     StrandSpot spot = ribAt(limbs, limb, sheet, way, k, d, aside, radius * mix(-1.1f, 0.25f, rise));
-    spot.radius = radius;
+    spot.radius *= radius;
     spot.heat = rimHeat(sheet, look) * pow(v, 6.0f) * 0.5f + sheetHeat(limbs, sheet, fanRest(limbs, limb, sheet, float(k) / last, max(d, 0.0f)), max(d, 0.0f), flows, look);
     return spot;
 }
@@ -282,18 +298,30 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             float end = 0;
             if (isRib) way = ribWay(limbs, limb, sheet, ribOf(sheet, item.index, item.kind), look);
             if (item.kind == strandFork) end = edgeAt(limbs, sheet, (float(item.index) + 0.5f) / (ribCount - 1), look);
-            for (int i = 0; i <= count; i++) {
-                // The first and the last make round ends.
-                float t = saturate(float(i - 1) / float(count - 2));
+            float4 knots[mostKnots];
+            float2 lights[mostKnots];
+            int last = min(int(grid.knots), mostKnots) - 1;
+            for (int i = 0; i <= last; i++) {
+                float t = float(i) / last;
                 StrandSpot spot;
                 if (isRib) spot = ribSpot(limbs, limb, sheet, way, end, item.index, item.kind, t, flows, look);
                 else if (item.kind == strandArc) spot = arcSpot(limbs, sheet, item.index, t, flows, look);
                 else spot = rimSpot(limbs, sheet, item.index, t, look);
-                places[i] = spot.place;
-                radii[i] = spot.radius * grown;
-                heats[i] = spot.heat;
-                cools[i] = -spot.root;
+                knots[i] = float4(spot.place, spot.radius * grown);
+                lights[i] = float2(spot.heat, -spot.root);
             }
+            for (int i = 1; i < count; i++) {
+                // The first and the last place make round ends.
+                float s = float(i - 1) / float(count - 2) * last;
+                int k = min(int(s), last - 1);
+                float4 a = k > 0 ? knots[k - 1] : 2 * knots[0] - knots[1], d = k + 2 <= last ? knots[k + 2] : 2 * knots[last] - knots[last - 1];
+                float4 spot = curved(a, knots[k], knots[k + 1], d, s - k);
+                places[i] = spot.xyz;
+                radii[i] = max(mix(knots[k].w, knots[k + 1].w, s - k), 0.0f);
+                float2 shine = mix(lights[k], lights[k + 1], s - k);
+                (heats[i] = shine.x, cools[i] = shine.y);
+            }
+            (heats[0] = heats[1], heats[count] = heats[count - 1], cools[0] = cools[1], cools[count] = cools[count - 1]);
             places[0] = places[1] - 0.7f * radii[1] * unit(places[2] - places[1], 0);
             places[count] = places[count - 1] + 0.7f * radii[count - 1] * unit(places[count - 1] - places[count - 2], 0);
             radii[0] = radii[count] = 0;

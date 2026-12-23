@@ -24,16 +24,23 @@ public final class SceneBuilder {
 
     public init() {}
 
+    /// The next delta replaces everything. To be called when the renderer has lost its scene: webs and fans then go
+    /// on from where they were seen last, which a new builder could not know.
+    public func startOver() { hasToStartOver = true }
+    private var hasToStartOver = false
+
     public func delta(from organism: Organism) -> SceneDelta {
-        let isDue = organism.tick - wholeTick >= renewal
-        let retired = organism === self.organism && !isDue ? organism.retiredBranches(since: revision) : nil
+        let isDue = organism.tick - wholeTick >= renewal || hasToStartOver, isKnown = organism === self.organism
+        let retired = isKnown && !isDue ? organism.retiredBranches(since: revision) : nil
         let isWhole = retired == nil
         if isWhole {
-            (forms, sheets, endings) = ([:], [:], [:])
+            (forms, endings) = ([:], [:])
+            if !isKnown || organism.tick < tick { sheets = [:] }
+            hasToStartOver = false
             wholeTick = organism.tick
         }
         self.organism = organism
-        let base = isWhole ? nil : revision, previousTick = isWhole ? nil : tick
+        let base = isWhole ? nil : revision, previousTick = isWhole ? nil : tick, sheetTick = isWhole && sheets.isEmpty ? nil : tick
         let revisionBefore = revision
         let changed = isWhole ? organism.branches : organism.changedBranches(since: revision).map { organism.branch(id: $0)! }
         revision = organism.revision
@@ -67,7 +74,7 @@ public final class SceneBuilder {
         }
         let rerooted = zip(rooting, results).filter { $0.take($1, tick: tick, previousTick: previousTick) }.map(\.0.id)
 
-        let (changedSheets, removedSheets, reended) = updateSheets(of: organism, since: revisionBefore, isWhole: isWhole, previousTick: previousTick)
+        let (changedSheets, removedSheets, reended) = updateSheets(of: organism, since: revisionBefore, isWhole: isWhole, previousTick: sheetTick)
         let known = Dictionary(uniqueKeysWithValues: updated.map { ($0.id, $0) })
         let updates = Set(known.keys).union(rerooted).union(reended).sorted().map { id in
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
@@ -91,8 +98,8 @@ public final class SceneBuilder {
     private func updateSheets(of organism: Organism, since revision: Int, isWhole: Bool, previousTick: Int?) -> ([SheetUpdate], [SheetKey], Set<BranchID>) {
         // The organism tells of small changes later, and not of the last one before a sheet is gone.
         func wants(_ key: SheetKey) -> Bool {
-            guard let form = sheets[key] else { return true }
-            return form.vitality < Self.failing || form.isDue(at: tick)
+            guard !isWhole, let form = sheets[key] else { return true }
+            return form.vitality < Self.failing
         }
         let changedWebs = Set(isWhole ? [] : organism.changedMembranes(since: revision)), changedFans = Set(isWhole ? [] : organism.changedFans(since: revision))
         let webs = organism.membranes.filter { changedWebs.contains($0.id) || wants(SheetKey(isFan: false, id: $0.id)) }
@@ -120,7 +127,7 @@ public final class SceneBuilder {
             if abs(share - before) > 0.01 || (share != before && (share == 0 || share == 1)) { reended.insert(id) } else if endings[id] != nil { now[id]?.share = before }
         }
         endings = now
-        return (updates, removed, reended)
+        return (updates, isWhole ? [] : removed, reended)
     }
 
     /// Sheets of less vitality are looked at every time.

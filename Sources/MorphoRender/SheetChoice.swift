@@ -4,7 +4,8 @@ import simd
 /// of shadows shows.
 struct SheetChoice {
     static let grids = [SheetGrid(columns: 24, rows: 8), SheetGrid(columns: 48, rows: 14), SheetGrid(columns: 96, rows: 26), SheetGrid(columns: 192, rows: 48)]
-    static let strandGrids = [StrandGrid(points: 8, sides: 4), StrandGrid(points: 16, sides: 5), StrandGrid(points: 32, sides: 7), StrandGrid(points: 48, sides: 10)]
+    static let strandGrids = [StrandGrid(points: 8, sides: 4, knots: 7), StrandGrid(points: 16, sides: 5, knots: 10),
+                              StrandGrid(points: 32, sides: 7, knots: 16), StrandGrid(points: 64, sides: 10, knots: 24)]
     /// Hairs of a spray, and buds of a cluster, at most.
     static let hairs = 96, buds = 9
 

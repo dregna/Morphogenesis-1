@@ -88,7 +88,7 @@ private final class SheetReader {
             var frame = frame
             frame.beatPart = beatPart
             encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-            var grid = StrandGrid(points: UInt32(points), sides: 4), look = LookUniforms(LookConfig())
+            var grid = StrandGrid(points: UInt32(points), sides: 4, knots: 24), look = LookUniforms(LookConfig())
             encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
             encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
             encoder.setBuffer(flowBuffer, offset: 0, index: 11)
@@ -210,6 +210,26 @@ extension RenderTests {
         let fans = Array(store.sheets.filter { $0.key.isFan && $0.record.now.vitality > 0.3 }.prefix(30)), webs = Array(store.sheets.filter { !$0.key.isFan }.prefix(30))
         let ribs = try read(fans, StrandItem.rib, 13), roots = try read(fans, StrandItem.root, 39), forks = try read(fans, StrandItem.fork, 12)
         let rims = try read(fans, StrandItem.rim, 12), threads = try read(fans, StrandItem.thread, 13), arcs = try read(webs, StrandItem.arc, 1)
+        // On the skin they run as strands of it, not under it nor above, and give out before the limb widens into the one that bears it.
+        var onSkin = 0
+        for (index, fan) in fans.enumerated() {
+            let limb = organism.branch(id: organism.fan(id: fan.key.id)!.branch)!, record = reader.renderer.store.limb(limb.id)!.record, collar = Double(record.root.end * record.spacing)
+            for strand in ribs[(13 * index)..<(13 * index + 13)] + roots[(39 * index)..<(39 * index + 39)] {
+                let stoutest = Double(strand.map(\.radius).max()!)
+                for point in strand where Double(point.radius) > 0.15 * stoutest && point.cool <= -1 {
+                    // Where the limb is curled up it may lie against another stretch of it as well.
+                    let (off, radius) = (0...400).map { step -> (Double, Double) in
+                        let s = collar + max(limb.length - collar, 0) * Double(step) / 400, radius = limb.tissueRadius(at: s)
+                        return (abs(simd_distance(limb.sample(at: s).position, point.place.vector) - radius), radius)
+                    }.min { $0.0 < $1.0 }!
+                    onSkin += 1
+                    // The end of a limb is drawn thinner where it runs out into a fan.
+                    let slack = fan.record.kind == SheetRecord.end ? 0.6 : 0.06
+                    #expect(off < 1.5 * Double(point.radius) + slack * radius, "\(off) off the skin beyond the collar, stout \(point.radius), the limb \(radius)")
+                }
+            }
+        }
+        #expect(onSkin > 1000)
         func gap(_ point: StrandPoint, _ lines: ArraySlice<ArraySlice<StrandPoint>>) -> Double {
             lines.flatMap { line in
                 zip(line, line.dropFirst()).map { a, b in
@@ -281,6 +301,7 @@ extension RenderTests {
         try fresh.apply(SceneBuilder().delta(from: organism))
         let a = renderer.sheetStore.sheets, b = fresh.sheetStore.sheets
         #expect(a.map(\.key) == b.map(\.key))
+        #expect(b.contains { $0.record.now.growing > 0.9 } && b.contains { $0.record.now.growing < 0.1 })
         #expect(renderer.sheetStore.usedIndices < b.count + removed)
         func limbs(_ renderer: Renderer, _ record: SheetRecord) -> [BranchID?] {
             [record.limbA, record.limbB].map { index in renderer.store.limbs.first { $0.index == Int(index) }?.id }
@@ -290,7 +311,11 @@ extension RenderTests {
             #expect(limbs(renderer, x) == limbs(fresh, y))
             #expect(x.courses == y.courses && x.anchor == y.anchor && x.seed == y.seed && x.kind == y.kind && x.gauge == y.gauge && x.length == y.length)
             #expect((0..<13).allSatisfy { x.reaches[$0].y == y.reaches[$0].y })
-            for member in [\SheetState.tension, \.perforation, \.ruffle, \.vitality, \.tear] { #expect(abs(x.now[keyPath: member] - y.now[keyPath: member]) <= 0.1) }
+            // The organism reports smaller changes than these later.
+            for member in [\SheetState.tension, \.perforation, \.ruffle, \.vitality, \.tear] { #expect(abs(x.now[keyPath: member] - y.now[keyPath: member]) <= 0.051) }
+            #expect(abs(x.now.size - y.now.size) <= 0.031 * y.now.size && abs(x.now.thickness - y.now.thickness) <= max(0.031 * y.now.thickness, 0.0011 * y.now.size))
+            // How it glows as it grows follows from what it is, not from what has been seen of it.
+            #expect(x.now.growing == y.now.growing && abs(x.bornTick - y.bornTick) <= Int32(organism.config.economyInterval))
         }
         // And how limbs run out into fans.
         for (one, other) in zip(renderer.store.limbs, fresh.store.limbs) {
@@ -316,6 +341,36 @@ extension RenderTests {
             }
         }
         #expect(most > 0.005, "\(most) of their size")
+    }
+
+    /// When a builder starts over, the margins of sheets are where they were, on their way or not.
+    @Test(.enabled(if: hasGPU, noGPU)) func sheetsGoOnWhenABuilderStartsOver() throws {
+        let organism = grown(seed: 1, to: 200), one = SceneBuilder(), other = SceneBuilder(), device = try #require(MTLCreateSystemDefaultDevice())
+        let renderers = try (0..<2).map { _ in try Renderer(device: device) }
+        for _ in 0..<60 {
+            for (renderer, builder) in zip(renderers, [one, other]) { try renderer.apply(builder.delta(from: organism)) }
+            organism.advance(ticks: 3)
+        }
+        other.startOver()
+        let deltas = [one, other].map { $0.delta(from: organism) }
+        #expect(deltas[0].base != nil && deltas[1].base == nil && deltas[1].removedSheets.isEmpty)
+        for (renderer, delta) in zip(renderers, deltas) { try renderer.apply(delta) }
+        var frame = FrameUniforms(), moving = 0
+        for later in [0, 200] {
+            frame.tick = Int32(organism.tick + later)
+            for (a, b) in zip(renderers[0].sheetStore.sheets, renderers[1].sheetStore.sheets) {
+                #expect(a.key == b.key)
+                func reach(_ record: SheetRecord, _ k: Int) -> Float { record.reaches[k].x + (record.reaches[k].y - record.reaches[k].x) * frame.progress(since: record.growthTick, over: record.growthTicks) }
+                func length(_ record: SheetRecord) -> Float { record.lengthBefore + (record.length - record.lengthBefore) * frame.progress(since: record.growthTick, over: record.growthTicks) }
+                // How long the rest of the way takes may differ.
+                for k in [0, 6, 12] {
+                    #expect(abs(reach(a.record, k) - reach(b.record, k)) < 0.05 * a.record.gauge)
+                    if later == 0, abs(reach(a.record, k) - a.record.reaches[k].y) > 0.05 * a.record.gauge { moving += 1 }
+                }
+                #expect(abs(length(a.record) - length(b.record)) < 0.05 * a.record.gauge)
+            }
+        }
+        #expect(moving > 5, "\(moving) on their way")
     }
 
     /// If a frame is lost with what was to be uploaded, a whole scene brings all sheets back as they should be.

@@ -80,7 +80,7 @@ struct GPUTypesTests {
             Layout(SheetItem.self, [("sheet", \.sheet), ("share", \.share)]),
             Layout(SheetGrid.self, [("columns", \.columns), ("rows", \.rows)]),
             Layout(StrandItem.self, [("owner", \.owner), ("kind", \.kind), ("index", \.index), ("share", \.share)]),
-            Layout(StrandGrid.self, [("points", \.points), ("sides", \.sides)]),
+            Layout(StrandGrid.self, [("points", \.points), ("sides", \.sides), ("knots", \.knots)]),
             Layout(StrandPoint.self, [
                 ("place", \.place), ("radius", \.radius), ("forth", \.forth), ("along", \.along), ("side", \.side), ("heat", \.heat), ("share", \.share), ("tone", \.tone), ("cool", \.cool), ("light", \.light),
             ]),

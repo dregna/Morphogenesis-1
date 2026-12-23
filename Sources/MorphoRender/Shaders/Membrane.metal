@@ -69,7 +69,9 @@ Sheet sheetAt(const device SheetRecord &record, constant FrameUniforms &frame, c
     s.tear = mix(a.tear, b.tear, t);
     s.thickness = mix(a.thickness, b.thickness, t);
     s.size = mix(a.size, b.size, t);
-    s.growing = mix(a.growing, b.growing, t);
+    // Most webs have come to rest after a minute, and most fans after one and a half.
+    float age = max(ticksSince(frame, record.bornTick), 0.0f) * frame.timeStep / (record.kind >= sheetSide ? 95.0f : 65.0f);
+    s.growing = mix(a.growing, b.growing, t) / (1 + age * age);
     float grown = progress(frame, record.growthTick, record.growthTicks);
     return { record, posts, s, grown, mix(record.lengthBefore, record.length, grown), smoothstep(0.0f, 0.5f, s.vitality), record.kind >= sheetSide };
 }
@@ -448,7 +450,7 @@ vertex SheetFragment sheetVertex(uint index [[vertex_id]], uint instance [[insta
     return out;
 }
 
-/// How brightly the margin glows: while it grows, and faintly as long as it lives.
+/// How brightly the margin glows: most while it grows, and less as long as it lives.
 float rimHeat(Sheet sheet, constant LookUniforms &look) {
     float sound = saturate(1.2f * sheet.state.vitality) * (1 - 0.7f * sheet.state.tear);
     return look.glow * look.rimGlow * sound * mix(0.4f, 1.0f, sheet.state.growing);

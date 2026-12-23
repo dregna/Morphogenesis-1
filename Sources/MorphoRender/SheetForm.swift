@@ -32,21 +32,16 @@ final class SheetForm {
     private(set) var record = SheetRecord()
     private var limbs: (BranchID, BranchID) = (0, 0)
     private var bounds = SheetBounds()
-    private var growthStart = 0, stateStart = 0, lastGrowth = 0
+    private var growthStart = 0, stateStart = 0
     private var isNew = true
 
     /// Ticks from one growth of a fan or web to the next, over which it is spread, and those for a change of condition.
     private static let fanEase = 48, webEase = 16, stateEase = 40
-    /// A sheet that has not grown for so many ticks has come to rest.
-    private static let rest = 100
 
     init(_ key: SheetKey) { self.key = key }
 
     var vitality: Float { record.now.vitality }
     var limbIDs: (BranchID, BranchID) { limbs }
-
-    /// Whether it has to be told that it has come to rest.
-    func isDue(at tick: Int) -> Bool { record.now.growing > 0 && tick - lastGrowth > Self.rest }
 
     private func passed(_ start: Int, _ ticks: Float, at tick: Int) -> Float { ticks > 0 ? min(max(Float(tick - start) / ticks, 0), 1) : 1 }
 
@@ -72,7 +67,9 @@ final class SheetForm {
             enclose(points, margin: 2 * fan.gauge + fan.size + 0.12 * fan.reach)
         }
         takeState(of: SheetState(tension: Float(fan.tension), perforation: Float(fan.perforation), ruffle: Float(fan.ruffle), vitality: Float(fan.vitality),
-                                 tear: Float(fan.tear), thickness: Float(fan.thickness), size: Float(fan.size)), hasGrown: hasGrown, at: tick, previousTick: previousTick)
+                                 tear: Float(fan.tear), thickness: Float(fan.thickness), size: Float(fan.size),
+                                 growing: Self.room(fan.ribs.reduce(0) { $0 + $1.reach }, of: organism.config.fanReach * fan.gauge * fan.ribs.reduce(0) { $0 + $1.share })),
+                  at: tick, previousTick: previousTick)
         return finish(at: tick)
     }
 
@@ -99,7 +96,9 @@ final class SheetForm {
             enclose(points, margin: 2 * web.size)
         }
         takeState(of: SheetState(tension: Float(web.tension), perforation: Float(web.perforation), ruffle: Float(web.ruffle), vitality: Float(web.vitality),
-                                 tear: Float(web.tear), thickness: Float(web.thickness), size: Float(web.size)), hasGrown: hasGrown, at: tick, previousTick: previousTick)
+                                 tear: Float(web.tear), thickness: Float(web.thickness), size: Float(web.size),
+                                 growing: Self.room(web.rangeA.length, of: organism.config.membraneLength * web.scale)),
+                  at: tick, previousTick: previousTick)
         return finish(at: tick)
     }
 
@@ -118,13 +117,16 @@ final class SheetForm {
     private func setGrowth(_ ease: Int, at tick: Int, previousTick: Int?) {
         growthStart = previousTick ?? tick
         record.growthTicks = previousTick.map { Float(max(tick - $0, ease)) } ?? 0
-        if !isNew || previousTick != nil { lastGrowth = tick }
     }
 
-    private func takeState(of given: SheetState, hasGrown: Bool, at tick: Int, previousTick: Int?) {
-        var state = given
-        // At a first look nobody knows whether it grows.
-        state.growing = previousTick != nil && (hasGrown || tick - lastGrowth <= Self.rest) ? 1 : 0
+    /// How much of its growth a sheet has before it, by its lengths alone: 1 for a young one, and 0 when these are
+    /// what they can be. It is the same whenever drawing begins. That many come to rest sooner, the shaders tell by age.
+    private static func room(_ length: Double, of full: Double) -> Float {
+        let left = min(max((1 - length / max(full, 1e-9)) / 0.3, 0), 1)
+        return Float(left * left * (3 - 2 * left))
+    }
+
+    private func takeState(of state: SheetState, at tick: Int, previousTick: Int?) {
         if isNew {
             record.before = state
             if previousTick != nil { record.before.vitality = 0 }
@@ -140,6 +142,7 @@ final class SheetForm {
     private func finish(at tick: Int) -> SheetUpdate {
         // What is long over takes no time, for its beginning gets out of reach of the GPU's clock.
         if tick - growthStart >= SceneClock.oldest { (growthStart, record.growthTicks) = (tick, 0) }
+        if Int(SceneClock.tick(tick) &- record.bornTick) >= SceneClock.oldest { record.bornTick = SceneClock.tick(tick - SceneClock.oldest) }
         (record.growthTick, record.stateTick) = (SceneClock.tick(growthStart), SceneClock.tick(stateStart))
         return SheetUpdate(key: key, limbs: limbs, record: record, bounds: bounds)
     }

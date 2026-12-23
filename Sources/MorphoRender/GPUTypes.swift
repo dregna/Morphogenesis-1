@@ -124,7 +124,7 @@ struct LimbRecord: Equatable {
 struct SheetState: Equatable {
     var tension: Float = 0, perforation: Float = 0, ruffle: Float = 0, vitality: Float = 0
     var tear: Float = 0, thickness: Float = 0, size: Float = 0
-    /// 1 while its margin moves on, or else 0.
+    /// How much of its growth it has before it, 1 at first and 0 when it is as long as it can be.
     var growing: Float = 0
 
     func mixed(with other: SheetState, _ t: Float) -> SheetState {
@@ -225,6 +225,8 @@ struct StrandItem: Equatable {
 struct StrandGrid: Hashable {
     var points: UInt32
     var sides: UInt32
+    /// At how many places the way of one on a sheet is worked out. Between these it runs in an even curve.
+    var knots: UInt32
 }
 
 /// A place on the axis of a strand, as the GPU works it out for every frame.

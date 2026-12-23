@@ -16,9 +16,9 @@ final class ShadowPass {
     private var spaces: [ViewSpace] = []
     private var frames: [FrameUniforms] = []
 
-    init(device: MTLDevice, library: MTLLibrary, framesInFlight: Int) throws {
+    init(device: MTLDevice, tally: DrawTally, library: MTLLibrary, framesInFlight: Int) throws {
         self.device = device
-        views = try (0..<2).map { _ in try LimbView(device: device, framesInFlight: framesInFlight, hasCollars: false) }
+        views = try (0..<2).map { _ in try LimbView(device: device, tally: tally, framesInFlight: framesInFlight, hasCollars: false) }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "shadows"
         descriptor.vertexFunction = library.makeFunction(name: "depthVertex")

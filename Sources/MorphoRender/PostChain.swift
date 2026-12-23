@@ -3,7 +3,7 @@ import simd
 
 /// From the linear picture to the display: the lens, the glow around bright light, and film.
 final class PostChain {
-    private let device: MTLDevice, library: MTLLibrary
+    private let device: MTLDevice, library: MTLLibrary, tally: DrawTally
     private let lensPrepare: MTLRenderPipelineState, lens: MTLRenderPipelineState
     private let bloomPrepare: MTLRenderPipelineState, bloomDown: MTLRenderPipelineState, bloomUp: MTLRenderPipelineState
     private var screens: [Parts: MTLRenderPipelineState] = [:]
@@ -25,9 +25,8 @@ final class PostChain {
     private static let bloomLevels = 6
     private static let bloomFormat = MTLPixelFormat.rg11b10Float
 
-    init(device: MTLDevice, library: MTLLibrary) throws {
-        self.device = device
-        self.library = library
+    init(device: MTLDevice, tally: DrawTally, library: MTLLibrary) throws {
+        (self.device, self.library, self.tally) = (device, library, tally)
         func pipeline(_ fragment: String, _ format: MTLPixelFormat, adds: Bool = false) throws -> MTLRenderPipelineState {
             try Renderer.screenPipeline(device, library, library.makeFunction(name: fragment)!, format, adds: adds)
         }
@@ -81,6 +80,7 @@ final class PostChain {
             encoder.setFragmentBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 2)
             for (index, input) in inputs.enumerated() { encoder.setFragmentTexture(input, index: index) }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            tally.add(triangles: 1)
             timer?.stop(encoder)
             encoder.endEncoding()
         }

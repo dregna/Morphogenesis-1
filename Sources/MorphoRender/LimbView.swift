@@ -10,7 +10,7 @@ final class LimbView {
     /// Written by the GPU at the start of every frame, and only used within it. Nil if this view
     /// does without collars.
     private let collars: (columns: GPUBuffer<CollarColumn>, places: GPUBuffer<CollarPlace>)?
-    private let device: MTLDevice
+    private let device: MTLDevice, tally: DrawTally
 
     /// A draw call: which pieces, and where their collars are if they have any.
     struct Batch {
@@ -23,8 +23,8 @@ final class LimbView {
         let collars: (columns: Int, places: Int)?
     }
 
-    init(device: MTLDevice, framesInFlight: Int, hasCollars: Bool) throws {
-        self.device = device
+    init(device: MTLDevice, tally: DrawTally, framesInFlight: Int, hasCollars: Bool) throws {
+        (self.device, self.tally) = (device, tally)
         pieceBuffers = try (0..<framesInFlight).map { _ in try Self.pieceBuffer(device, count: 1 << 12) }
         collars = hasCollars ? (try GPUBuffer(device: device, capacity: 1 << 14, label: "columns of collars"),
                                 try GPUBuffer(device: device, capacity: 1 << 17, label: "places of collars")) : nil
@@ -117,6 +117,7 @@ final class LimbView {
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * batch.grid.rows << batch.grid.level,
                                           indexType: .uint16, indexBuffer: indices[batch.index],
                                           indexBufferOffset: 0, instanceCount: batch.count)
+            tally.add(corners: 6 * batch.grid.rows << batch.grid.level, instances: batch.count)
         }
     }
 

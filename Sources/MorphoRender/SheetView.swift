@@ -76,7 +76,7 @@ final class SheetView {
     private let posts: GPUBuffer<SheetPosts>, columns: GPUBuffer<SheetColumn>, vertices: GPUBuffer<SheetVertex>, points: GPUBuffer<StrandPoint>
     private var batches: [Batch] = []
     private var buds: (count: Int, items: Int)?
-    private let device: MTLDevice
+    private let device: MTLDevice, tally: DrawTally
 
     private struct Batch {
         enum Kind { case sheet, strand, root, hair }
@@ -88,8 +88,8 @@ final class SheetView {
         let items: Int, shape: Int, columns: Int
     }
 
-    init(device: MTLDevice, framesInFlight: Int) throws {
-        self.device = device
+    init(device: MTLDevice, tally: DrawTally, framesInFlight: Int) throws {
+        (self.device, self.tally) = (device, tally)
         itemBuffers = try (0..<framesInFlight).map { _ in try Self.itemBuffer(device, count: 1 << 9) }
         posts = try GPUBuffer(device: device, capacity: 1 << 8, label: "posts of sheets")
         columns = try GPUBuffer(device: device, capacity: 1 << 10, label: "columns of sheets")
@@ -227,6 +227,7 @@ final class SheetView {
             encoder.setVertexBytes(&grid, length: MemoryLayout<SheetGrid>.stride, index: 6)
             encoder.setVertexBuffer(vertices.buffer, offset: batch.shape, index: 9)
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 2, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0, instanceCount: batch.count)
+            tally.add(corners: indices.length / 2, instances: batch.count)
         }
     }
 
@@ -245,6 +246,7 @@ final class SheetView {
             }
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6 * Int(grid.columns * grid.rows), indexType: .uint16, indexBuffer: pipelines.sheetIndices[level],
                                           indexBufferOffset: 0, instanceCount: 1, baseVertex: 0, baseInstance: place)
+            tally.add(corners: 6 * Int(grid.columns * grid.rows))
         }
     }
 
@@ -262,6 +264,7 @@ final class SheetView {
             encoder.setVertexBuffer(points.buffer, offset: batch.shape, index: 9)
             let indices = (isShadow ? pipelines.strandShadowIndices : pipelines.strandIndices)[batch.level]
             encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.length / 2, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0, instanceCount: batch.count)
+            tally.add(corners: indices.length / 2, instances: batch.count)
         }
     }
 
@@ -277,12 +280,14 @@ final class SheetView {
             encoder.setVertexBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
             encoder.setVertexBuffer(points.buffer, offset: batch.shape, index: 9)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: batch.count)
+            tally.add(triangles: 2, instances: batch.count)
         }
         guard let buds else { return }
         for (index, buffer) in limbs.enumerated() { encoder.setVertexBuffer(buffer, offset: 0, index: index + 1) }
         encoder.setVertexBuffer(itemBuffers[slot], offset: buds.items, index: 5)
         encoder.setRenderPipelineState(budPipeline)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: buds.count)
+        tally.add(triangles: 2, instances: buds.count)
     }
 
     private static func itemBuffer(_ device: MTLDevice, count: Int) throws -> MTLBuffer {

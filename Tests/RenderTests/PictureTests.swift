@@ -51,6 +51,12 @@ extension RenderTests {
             let count = profile.width * profile.height, covered = (0..<count).filter { pictures[0][4 * $0 + 2] > 60 }.count
             #expect(covered > count / 100 && covered < count / 2, "\(covered) of \(count) pixels")
             #expect(renderers[0].stats.drawCalls <= Culling.grids.count + 1)
+            // What is counted is what was drawn: more than the limbs in one pass, the same for the same picture, and not added up over frames.
+            let stats = renderers.map(\.stats)
+            #expect(stats[0].allDrawCalls > stats[0].drawCalls && stats[0].allTriangles > stats[0].triangles + stats[0].sheetTriangles)
+            #expect(stats[0].allDrawCalls == stats[1].allDrawCalls && stats[0].allTriangles == stats[1].allTriangles)
+            _ = try Offscreen.render(renderers[0], pose: view, light: noon, simTime: organism.time)
+            #expect(renderers[0].stats.allDrawCalls == stats[0].allDrawCalls)
         }
         #expect(organism.stateDigest() == digest)
 

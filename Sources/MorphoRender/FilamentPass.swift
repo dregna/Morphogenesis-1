@@ -10,10 +10,10 @@ final class FilamentPass {
     private let textures: SheetTextures
     private let view: SheetView
 
-    init(device: MTLDevice, library: MTLLibrary, queue: MTLCommandQueue, framesInFlight: Int) throws {
+    init(device: MTLDevice, tally: DrawTally, library: MTLLibrary, queue: MTLCommandQueue, framesInFlight: Int) throws {
         pipelines = try SheetPipelines(device: device, library: library)
         textures = try SheetTextures(device: device, library: library, queue: queue)
-        view = try SheetView(device: device, framesInFlight: framesInFlight)
+        view = try SheetView(device: device, tally: tally, framesInFlight: framesInFlight)
     }
 
     var bytes: Int { pipelines.bytes + textures.bytes + view.bytes }

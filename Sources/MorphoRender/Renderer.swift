@@ -42,9 +42,13 @@ public struct FrameTarget {
 
 public struct RenderStats: Equatable {
     /// Of the latest frame that was encoded.
+    /// Of the limbs in view, each counted once.
     public var triangles = 0
     public var pieces = 0
+    /// For these, in one pass.
     public var drawCalls = 0
+    /// Of everything, in all passes together: shadows, depth, surfaces, film, hairs and what comes after.
+    public var allDrawCalls = 0, allTriangles = 0
     public var visibleLimbs = 0
     public var limbs = 0
     /// Webs and fans in view, and the strands and hairs that are drawn one by one.
@@ -98,6 +102,7 @@ public final class Renderer {
     let sheetStore: MembraneStore
     /// What the picture shows. The shadows have their own.
     private let picture: LimbView
+    private let tally = DrawTally()
     private let shadows: ShadowPass
     private let occlusion: OcclusionPass
     private let filaments: FilamentPass
@@ -160,14 +165,14 @@ public final class Renderer {
         self.queue = queue
         store = try NodeStore(device: device)
         sheetStore = try MembraneStore(device: device, staging: store.staging)
-        picture = try LimbView(device: device, framesInFlight: Self.framesInFlight, hasCollars: true)
+        picture = try LimbView(device: device, tally: tally, framesInFlight: Self.framesInFlight, hasCollars: true)
         indexBuffers = try LimbView.indexBuffers(device)
         flowBuffers = try (0..<Self.framesInFlight).map { _ in try Self.flowBuffer(device, count: 1 << 12) }
         library = try ShaderLibrary.make(device: device)
-        shadows = try ShadowPass(device: device, library: library, framesInFlight: Self.framesInFlight)
+        shadows = try ShadowPass(device: device, tally: tally, library: library, framesInFlight: Self.framesInFlight)
         occlusion = try OcclusionPass(device: device, library: library)
-        filaments = try FilamentPass(device: device, library: library, queue: queue, framesInFlight: Self.framesInFlight)
-        post = try PostChain(device: device, library: library)
+        filaments = try FilamentPass(device: device, tally: tally, library: library, queue: queue, framesInFlight: Self.framesInFlight)
+        post = try PostChain(device: device, tally: tally, library: library)
         columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
         placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
         depthPipeline = try Self.limbPipeline(device, library, nil, vertex: "depthVertex")
@@ -381,6 +386,7 @@ public final class Renderer {
         // Nothing throws after this.
         available.wait()
         frame += 1
+        tally.reset()
         let commands = target.commands, hasUploads = !store.staging.isEmpty
         latest.uploadedBytes = store.staging.pendingBytes + uploadedAlone
         uploadedAlone = 0
@@ -439,6 +445,7 @@ public final class Renderer {
         }
         post.encode(color: targets.color, depth: targets.depth, to: target.texture, frame: uniforms, look: lookUniforms, widestBlur: look.sound(\.film.widestBlur),
                     taps: profile.lensTaps, parts: parts, into: commands, timer: timer)
+        (latest.allDrawCalls, latest.allTriangles) = (tally.calls, tally.triangles)
     }
 
     /// Toward the key light if nobody says anything else: from above, and to the left of the front.
@@ -528,6 +535,7 @@ public final class Renderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         encoder.setVertexBytes(&window, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        tally.add(triangles: 1)
 
         // These let through what is behind them, so they come last.
         encoder.setDepthStencilState(depthStates.before)

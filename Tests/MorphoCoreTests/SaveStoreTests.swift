@@ -197,6 +197,30 @@ import Testing
         }
     }
 
+    /// The save is there and was read again. That the ring could not be thinned out is a matter for the next time.
+    @Test(arguments: [SaveStore.Kind.autosave, .snapshot])
+    func whatCannotBeThinnedOutIsNoFailureOfTheSave(kind: SaveStore.Kind) throws {
+        var limits = SaveStore.Limits()
+        (limits.autosaves, limits.snapshots) = (2, 2)
+        try withStore(limits) { store in
+            func add(_ ticks: Int) throws -> URL { kind == .autosave ? try store.autosave(save(ticks: ticks)) : try store.snapshot(save(ticks: ticks)) }
+            for ticks in 1...2 { _ = try add(ticks) }
+            try store.save(save(ticks: 1), named: "by hand")
+            let folder = store.directory.appendingPathComponent(SaveStore.Kind.manual.rawValue).path
+            func open(_ mode: Int) { try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder) }
+            defer { open(0o755) }
+            // From when it is in its place the others cannot be looked through.
+            store.watch = { if $0 == .placed { open(0) } }
+            let url = try add(3)
+            open(0o755)
+            store.watch = nil
+            #expect(try SaveStore.load(url).organism.tick == 3)
+            #expect(try store.entries([kind]).count == 3)
+            _ = try add(4)
+            #expect(try store.entries([kind]).count == 2)
+        }
+    }
+
     /// What is further, but cannot be loaded, is no reason to let the last that can be go.
     @Test func aDamagedStateDoesNotStandInForAnEarlierOne() throws {
         var limits = SaveStore.Limits()

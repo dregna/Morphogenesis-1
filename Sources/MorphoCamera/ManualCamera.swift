@@ -80,8 +80,9 @@ public struct ManualCamera: Sendable {
     }
 
     /// Shows the whole body, all of it, from the side where it is, though never from steeply above or below. It is kept in the picture
-    /// while it grows, until the user moves on.
+    /// while it grows, until the user moves on. A flight ends with it, also if its key is still held.
     public mutating func frameWholeBody(in world: WorldView, aspect: Double = 16.0 / 9) {
+        flight = .zero
         let way = body.position - world.center, level = SIMD3(way.x, 0, way.z), side = simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(0, 0, 1)
         let height = min(max(way.y / max(simd_length(way), 1e-6), -0.7), 0.7), direction = (1 - height * height).squareRoot() * side + SIMD3(0, height, 0)
         (self.aspect, wholeSide) = (aspect, direction)

@@ -79,4 +79,54 @@ import simd
             #expect(worst < 1, "seed \(seed): \(worst)")
         }
     }
+
+    /// While a key for flying is held, W is the later wish: the flight ends, and only another key begins one again.
+    @Test func aKeyThatIsHeldDoesNotPullAgainstTheWhole() async {
+        let world = await grown.value[59], start = CameraBody(position: world.center + SIMD3(0, 0, 0.5 * world.radius), forward: SIMD3(0, 0, 1), focusDistance: 0.5 * world.radius)
+        func whole(isFlying: Bool) -> CameraPose {
+            var manual = ManualCamera(taking: start)
+            if isFlying { manual.fly(right: 1, up: 0, ahead: 0) }
+            for _ in 0..<30 { _ = manual.update(world: world, dt: 1.0 / 30) }
+            manual.frameWholeBody(in: world)
+            for _ in 0..<900 { _ = manual.update(world: world, dt: 1.0 / 30) }
+            #expect(world.reach(in: manual.body.pose, aspect: 16.0 / 9) < 0.97)
+            #expect(simd_length(manual.body.velocity) < 0.005 * manual.body.focusDistance)
+            manual.fly(right: 0, up: 0, ahead: 1)
+            for _ in 0..<60 { _ = manual.update(world: world, dt: 1.0 / 30) }
+            #expect(world.reach(in: manual.body.pose, aspect: 16.0 / 9) > 1)
+            return manual.body.pose
+        }
+        _ = whole(isFlying: false)
+        _ = whole(isFlying: true)
+    }
+
+    /// Something grows across the way to the whole that the user asked for. What leads around it is still the user's wish.
+    @Test(arguments: [UInt64(1), 2, 3, 4, 5, 6])
+    func theWishOutlastsADetour(seed: UInt64) {
+        let ball = (0..<24).map { index in (SIMD3<Double>.zero, 12 * evenDirection(index, of: 24)) }, world = limbs(ball), director = Director(seed: seed)
+        var frame = 0
+        func goOn(in world: WorldView, until isDone: () -> Bool) -> Bool {
+            for _ in 0..<(400 * 30) {
+                if isDone() { return true }
+                frame += 1
+                _ = director.update(world: world, dt: 1.0 / 30)
+            }
+            return false
+        }
+        // First something of its own, so that there is a way to go.
+        #expect(goOn(in: world) { director.state.shot.map { $0.key.kind != .body && $0.isStaying } ?? false })
+        director.frameWholeBody()
+        #expect(goOn(in: world) { director.state.shot.map { $0.isOrdered == true && !$0.isStaying && $0.along > 0.15 * $0.travel.length } ?? false })
+        guard let shot = director.state.shot, shot.isOrdered == true else { return }
+        let ahead = shot.travel.place(at: 0.75 * shot.travel.length), side = perpendicular(to: ahead.tangent)
+        let barred = limbs(ball + [(ahead.point - 3 * side, ahead.point + 3 * side)], tick: 2)
+        _ = director.update(world: barred, dt: 1.0 / 30)
+        guard director.state.shot?.barrier != nil else { return }
+        var hasTurned = false, last = shot.travel
+        #expect(goOn(in: barred) {
+            if let now = director.state.shot, !now.isStaying, now.travel.points.last != last.points.last || now.elapsed < 0.1 { (hasTurned, last) = (true, now.travel) }
+            return director.state.shot!.isStaying
+        })
+        #expect(hasTurned && director.isShowingWhole, "seed \(seed)")
+    }
 }

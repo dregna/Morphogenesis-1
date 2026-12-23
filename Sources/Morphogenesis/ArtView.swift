@@ -80,8 +80,8 @@ final class ArtView: NSView {
 
     override func keyDown(with event: NSEvent) {
         if Self.flights[event.keyCode] != nil {
-            held.insert(event.keyCode)
-            fly()
+            // Not for its repetitions: what was asked for meanwhile counts more.
+            if held.insert(event.keyCode).inserted { fly() }
         } else if event.keyCode == 53 {
             if window?.styleMask.contains(.fullScreen) == true { onCommand(.fullScreen) }
         } else if let command = Command(key: event) {

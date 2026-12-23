@@ -258,7 +258,7 @@ public final class Director {
 
     /// Whether it is time to look for something else, and if so a little of that.
     private func think(in world: WorldView, _ body: CameraBody, for dt: Double) {
-        if let shot = state.shot, state.plan?.isOrdered == false, !shot.isStaying, !isEnding(shot) {
+        if let shot = state.shot, let plan = state.plan, !plan.isOrdered || plan.isDetour, !shot.isStaying, !isEnding(shot) {
             // What held it up on its way has passed.
             state.plan = nil
         }
@@ -266,6 +266,8 @@ public final class Director {
             guard state.isOrdered || state.shot.map({ isEnding($0) }) ?? true else { return }
             if let shot = state.shot, !shot.isStaying, !shot.isLost, shot.barrier != nil, state.dull < 3, !state.isOrdered {
                 state.plan = .detour(of: shot, by: state.anchor - shot.anchor)
+                // By whatever way it gets there, it is what the user asked for.
+                state.plan?.isOrdered = shot.isOrdered == true
             } else {
                 // What was asked for and could not be reached is still asked for.
                 state.plan = Plan(isOrdered: state.isOrdered || state.holdsWhole || state.shot.map { $0.isOrdered == true && !$0.isStaying } ?? false)

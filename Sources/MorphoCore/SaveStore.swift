@@ -139,8 +139,8 @@ public final class SaveStore: @unchecked Sendable {
                 }
             }
             try doubt.get()
-            // Only now that the new one is safe.
-            try thin(kind, to: limit, next: next)
+            // Only now that the new one is safe. It stays saved if the others cannot be looked through; the next one tries that again.
+            do { try thin(kind, to: limit, next: next) } catch { NSLog("Morphogenesis: old saves were left as they are: %@", "\(error)") }
             return url
         }
     }

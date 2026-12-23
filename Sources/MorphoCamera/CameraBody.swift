@@ -64,10 +64,12 @@ public struct CameraBody: Codable, Equatable, Sendable {
 
     /// Whether all its numbers can be worked with.
     var isSound: Bool {
-        let vectors = [position, velocity, forward, up, spin, light, push, twist], numbers = [fovY, focusDistance, fovRate, focusRate, lightRate]
-        guard vectors.allSatisfy({ simd_length($0) < 1e9 }), numbers.allSatisfy(\.isFinite) else { return false }
+        guard isPlace(position), (Limits.nearestFocus * 0.99...1e5).contains(focusDistance) else { return false }
+        // What the hand of the user can bring it to, with something to spare.
+        guard simd_length(velocity) < 4 * focusDistance + 4, simd_length(push) < 40 * focusDistance + 40, simd_length(spin) < 2, simd_length(twist) < 8 else { return false }
+        guard abs(fovRate) < 0.1, abs(focusRate) < 4, (0...0.1).contains(lightRate) else { return false }
         guard [forward, up, light].allSatisfy({ abs(simd_length($0) - 1) < 1e-3 }), abs(simd_dot(forward, up)) < 1e-2 else { return false }
-        return (0.05...2.5).contains(fovY) && focusDistance >= Limits.nearestFocus * 0.99
+        return (0.05...2.5).contains(fovY)
     }
 
     /// What it is asked to do.

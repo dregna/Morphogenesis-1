@@ -73,6 +73,11 @@ struct JourneyStatistics {
     private var scales: [Double] = [], fills: [Double] = [], blocks: [Double] = [], films: [Double] = [], angles: [Double] = []
     private var empty = 0, full = 0, stays = 0, missed = 0, veiled = 0, longestVeil = 0
     private(set) var sequence: [Behaviour] = []
+    /// By the second: the longest without visible movement, and all such seconds.
+    private var mark: (pose: CameraPose, seconds: Double)?, still = 0.0, longestStill = 0.0, allStill = 0.0
+    /// Pictures with little to see, in a row; how far the body reaches across whole views; and webs.
+    private var murky = 0, longestMurk = 0, allMurk = 0, heights: [Double] = [], widths: [Double] = []
+    private var webSeconds = 0.0, greatSeconds = 0.0, greatWebs: Set<Int> = [], shownWebs: Set<Int> = []
 
     mutating func add(_ journey: Journey, dt: Double, sampled: Bool, aspect: Double) {
         let pose = journey.pose, director = journey.director
@@ -91,6 +96,22 @@ struct JourneyStatistics {
         }
         last = (pose.position, pose.forward, pose.up, pose.focusDistance)
         seconds[director.behaviour, default: 0] += dt
+        mark = mark.map { ($0.pose, $0.seconds + dt) } ?? (pose, 0)
+        if let old = mark, old.seconds > 1 - 1e-6 {
+            // What moves is seen by its shift against what lies behind it, or by the turning of all.
+            let shift = simd_distance(old.pose.position, pose.position) / pose.focusDistance, turn = acos(min(simd_dot(old.pose.forward, pose.forward), 1))
+            still = max(shift, turn) / old.seconds < 0.006 ? still + old.seconds : 0
+            allStill += still > 0 ? old.seconds : 0
+            longestStill = max(longestStill, still)
+            mark = (pose, 0)
+        }
+        if let target = director.target, target.kind == .web, director.isStaying || director.observation(of: journey.world).scale < 1.2 {
+            webSeconds += dt
+            if journey.world.greatWebs.contains(target.id) {
+                greatSeconds += dt
+                if director.isStaying { shownWebs.insert(target.id) }
+            }
+        }
         if let target = director.target, let region = journey.world.region(target) {
             kinds[target.kind, default: 0] += dt
             if target.kind != .body {
@@ -114,6 +135,15 @@ struct JourneyStatistics {
             let end = target.kind == .tip ? journey.organism.branches.first { $0.id == target.id }.flatMap { journey.organism.outline(of: $0).last } : nil
             let way = (end.map { SIMD3(Double($0.x), Double($0.y), Double($0.z)) } ?? region.center) - pose.position, ahead = simd_dot(way, pose.forward), half = tan(pose.fovY / 2) * ahead
             if ahead <= 0 || abs(simd_dot(way, pose.up)) > half || abs(simd_dot(way, simd_cross(pose.forward, pose.up))) > half * aspect { missed += 1 }
+        }
+        greatWebs.formUnion(journey.world.greatWebs)
+        murky = picture.clear < 0.08 ? murky + 1 : 0
+        allMurk += murky > 0 ? 1 : 0
+        longestMurk = max(longestMurk, murky)
+        if director.isStaying, director.target?.kind == .body {
+            let extent = journey.world.extent(in: pose, aspect: aspect)
+            heights.append(extent.height)
+            widths.append(extent.width)
         }
         veiled = picture.blocked > 0.4 ? veiled + 1 : 0
         longestVeil = max(longestVeil, veiled)
@@ -147,6 +177,11 @@ struct JourneyStatistics {
             \(spread("blocked by what is near:", blocks))
               more than four tenths of it at most \(longestVeil) samples on end; subject out of the picture in \(missed) of \(stays) samples of stays
             \(spread("seen through film:", films))
+            standstill: at most \(String(format: "%.0f", longestStill)) s on end, \(String(format: "%.0f", allStill)) s in all
+            little to see: at most \(longestMurk) samples on end, \(allMurk) in all
+            \(spread("whole views, share of the height:", heights))
+            \(spread("whole views, share of the width:", widths))
+            webs: \(String(format: "%.1f%% of the time, great ones %.1f%%", 100 * webSeconds / whole, 100 * greatSeconds / whole)); of \(greatWebs.count) great ones \(shownWebs.count) shown
             \(spread("lean of the horizon in degrees:", angles))
             great limbs \(top(families))
             lineages \(top(lineages))

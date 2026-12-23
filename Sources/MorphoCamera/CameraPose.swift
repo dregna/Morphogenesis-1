@@ -1,7 +1,7 @@
 import simd
 
 /// Where the observer is and how it looks.
-public struct CameraPose {
+public struct CameraPose: Sendable {
     public var position: SIMD3<Double>
     /// Unit vector.
     public var forward: SIMD3<Double>

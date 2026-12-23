@@ -126,5 +126,5 @@ struct ShotGrammar: Codable, Equatable {
         lastTimes[Behaviour.allCases.firstIndex(of: behaviour)!] = time
     }
 
-    var isSound: Bool { lastTimes.count == Behaviour.allCases.count && history.count <= Self.memory && lastTimes.allSatisfy(\.isFinite) }
+    var isSound: Bool { lastTimes.count == Behaviour.allCases.count && history.count <= Self.memory && lastTimes.allSatisfy((-1e12...1e12).contains) }
 }

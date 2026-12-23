@@ -67,15 +67,18 @@ struct Route: Codable, Equatable {
         if let near = tree.nearest(to: points[index], within: need) { points[index] += 0.7 * (need - near.distance) * near.away }
     }
 
-    /// Yields a little at one point, where tissue has grown toward the way.
-    mutating func yield(at index: Int, in tree: SolidTree, berth: Double, ends: (Double, Double)) {
+    /// Yields a little at one point, where tissue has grown toward the way. `shift` is by how much the way lies elsewhere by now.
+    mutating func yield(at index: Int, in tree: SolidTree, berth: Double, ends: (Double, Double), shift: SIMD3<Double>) {
         guard index > 0, index < points.count - 1 else { return }
-        let before = points[index]
-        push(index, in: tree, berth: berth, ends: ends)
-        guard points[index] != before else { return }
-        points[index] = before + 0.15 * (points[index] - before)
+        let need = self.berth(at: index, berth, ends)
+        guard let near = tree.nearest(to: points[index] + shift, within: need) else { return }
+        points[index] += 0.1 * (need - near.distance) * near.away
         measure()
     }
+
+    /// The first point that lies beyond `s` units of the way, and how far along each lies.
+    func index(beyond s: Double) -> Int { min(lengths.partitioningIndex { $0 > s }, points.count - 1) }
+    func length(to index: Int) -> Double { lengths[index] }
 
     /// How near it comes to anything.
     func clearance(in tree: SolidTree, enough: Double) -> Double {
@@ -90,6 +93,9 @@ struct Route: Codable, Equatable {
     }
 
     var isSound: Bool {
-        !points.isEmpty && points.count == lengths.count && points.allSatisfy { simd_length($0) < 1e9 } && lengths.allSatisfy(\.isFinite)
+        !points.isEmpty && points.count <= 200 && points.allSatisfy(isPlace) && Route(points) == self
     }
 }
+
+/// Whether a point can be somewhere about an organism. How large that is, only the world tells.
+func isPlace(_ point: SIMD3<Double>) -> Bool { simd_length(point) < 1e5 }

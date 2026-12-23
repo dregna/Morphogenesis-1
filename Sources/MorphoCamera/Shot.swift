@@ -23,7 +23,7 @@ struct Shot: Codable, Equatable {
     /// How many children of the limb whose tip it keeps with were known, and where from that tip the subject lies.
     var children = 0, tipOffset = SIMD3<Double>.zero
     /// Which way it looks while it travels, and in w the logarithm of how far to what is in focus:
-    /// at even steps along the way, the first at its beginning and the last at its end.
+    /// the first at the beginning of the way and the last at its end, close together where little is far to go.
     var looks: [SIMD4<Double>] = []
     /// To be kept free around the way and around the stay.
     var berth: Double, stayBerth: Double
@@ -38,13 +38,42 @@ struct Shot: Codable, Equatable {
     /// By how much a stay has moved back to take in a new child.
     var wideness = 1.0, wanted = 1.0
     var isLost = false
+    /// How far along its present way something bars it, by the latest world.
+    var barrier: Double?
 
     /// Whether where it looks from moves with its subject.
     var isFollowing: Bool { key.kind == .tip }
+    /// How much of a way of this length has gone by, from 0 to 1, as it feels: near something small a short stretch counts as much
+    /// as a long one far out, for it takes as long. `from` and `to` are the distances in focus at its ends.
+    static func sense(of s: Double, length: Double, from: Double, to: Double) -> Double {
+        let rise = 0.6, (first, second, middle) = halves(length, from, to, rise)
+        guard first + second > 1e-9 else { return length > 0 ? s / length : 1 }
+        return s < middle ? log(1 + rise * max(s, 0) / from) / (first + second) : 1 - log(1 + rise * max(length - s, 0) / to) / (first + second)
+    }
+
+    /// The other way round: where on the way that is.
+    static func place(at sense: Double, length: Double, from: Double, to: Double) -> Double {
+        let rise = 0.6, (first, second, _) = halves(length, from, to, rise), all = first + second
+        guard all > 1e-9 else { return sense * length }
+        let s = sense * all < first ? from / rise * (exp(sense * all) - 1) : length - to / rise * (exp((1 - sense) * all) - 1)
+        return min(max(s, 0), length)
+    }
+
+    private static func halves(_ length: Double, _ from: Double, _ to: Double, _ rise: Double) -> (first: Double, second: Double, middle: Double) {
+        let middle = min(max((length + (to - from) / rise) / 2, 0), length)
+        return (log(1 + rise * middle / from), log(1 + rise * (length - middle) / to), middle)
+    }
+
+    /// How much of the travel has gone by, as it feels.
+    func sense(at progress: Double) -> Double {
+        guard let first = looks.first, let last = looks.last else { return progress }
+        return Self.sense(of: progress * travel.length, length: travel.length, from: exp(first.w), to: exp(last.w))
+    }
+
     /// Between the looks, without corners.
     func look(at progress: Double) -> (way: SIMD3<Double>, distance: Double)? {
         guard looks.count > 1 else { return nil }
-        let place = min(max(progress, 0), 1) * Double(looks.count - 1), index = min(Int(place), looks.count - 2), t = place - Double(index)
+        let place = min(max(sense(at: progress), 0), 1) * Double(looks.count - 1), index = min(Int(place), looks.count - 2), t = place - Double(index)
         let a = looks[max(index - 1, 0)], b = looks[index], c = looks[index + 1], d = looks[min(index + 2, looks.count - 1)]
         let rise: SIMD4<Double> = c - b, m0: SIMD4<Double> = 0.5 * (c - a), m1: SIMD4<Double> = 0.5 * (d - b)
         let square: SIMD4<Double> = 3 * rise - 2 * m0 - m1, cube: SIMD4<Double> = m0 + m1 - 2 * rise
@@ -56,9 +85,11 @@ struct Shot: Codable, Equatable {
     var isTied: Bool { [.body, .tip, .limb, .fan, .web].contains(key.kind) }
 
     var isSound: Bool {
-        travel.isSound && stay.isSound && looks.count <= 32 && looks.allSatisfy { simd_length($0) < 1e3 } && [gazeFrom, gaze, gazeEnd, anchor].allSatisfy { simd_length($0) < 1e9 }
-            && [pace, stayTime, fovY, bank, place.x, place.y, lightFloor, bodyRadius, berth, stayBerth, room, along, elapsed, wideness, wanted].allSatisfy(\.isFinite)
-            && (0.05...2.5).contains(fovY) && bodyRadius > 0
+        travel.isSound && stay.isSound && looks.count <= 32 && looks.allSatisfy(Plan.isLook) && [gazeFrom, gaze, gazeEnd, anchor].allSatisfy(isPlace)
+            && (1e-3...1).contains(pace) && (1...1e4).contains(stayTime) && (0.05...2.5).contains(fovY) && abs(bank) <= 1 && simd_length(place) < 3 && abs(lightFloor) <= 1
+            && (0.5...1e5).contains(bodyRadius) && [berth, stayBerth].allSatisfy((0...1e5).contains) && (0...1e6).contains(room) && (0...1e7).contains(elapsed)
+            && (0...(isStaying ? stay : travel).length + 1e-6).contains(along) && [wideness, wanted].allSatisfy((0.3...2).contains)
+            && (0...1_000_000).contains(children) && isPlace(tipOffset) && barrier.map((0...1e7).contains) ?? true
     }
 }
 
@@ -83,14 +114,25 @@ struct Plan: Codable, Equatable {
         var view: ViewScout.View
     }
 
+    /// Around what bars the way of a movement, to where that was going.
+    static func detour(of shot: Shot, by shift: SIMD3<Double>) -> Plan {
+        var plan = Plan()
+        (plan.stage, plan.behaviour, plan.fovY, plan.isDetour) = (.route, shot.behaviour, shot.fovY, true)
+        plan.candidates = [.init(key: shot.key, interest: 1, reason: shot.why, size: 1, turn: 0)]
+        plan.options = [.init(candidate: 0, view: .init(eye: shot.travel.place(at: shot.travel.length).point + shift, subject: shot.gaze + shift, value: 1))]
+        return plan
+    }
+
     var stage = Stage.choose
     var behaviour = Behaviour.approach
     /// Whether the user has asked for the whole body.
     var isOrdered = false
     var candidates: [Candidate] = []
     var fovY = 0.6
-    /// How many steps of the present stage are done.
-    var index = 0
+    /// How many steps of the present stage are done, and which of the candidates is looked at.
+    var index = 0, at = 0
+    /// Whether it only leads a movement that has been barred to its goal by another way.
+    var isDetour = false
     /// The best first.
     var options: [Option] = []
     var route = Route([.zero])
@@ -122,8 +164,20 @@ struct Plan: Codable, Equatable {
             && zip(before, glances).allSatisfy { steps, looks in steps.allSatisfy(looks.indices.contains) } && zip(before.dropLast(), glances.dropFirst()).allSatisfy { $0.count == $1.count }
     }
 
+    static func isLook(_ look: SIMD4<Double>) -> Bool { abs(look.x) < 1.01 && abs(look.y) < 1.01 && abs(look.z) < 1.01 && abs(look.w) < 15 }
+
+    private var areNumbersSound: Bool {
+        let few = -1e6...1e6
+        return (0...1000).contains(index) && (0...1000).contains(at) && candidates.count <= 8 && options.count <= 8 && failed.count <= 20 && stay.count <= 11
+            && (0...1e5).contains(outlet) && (0...1e5).contains(berth) && few.contains(ends.x) && few.contains(ends.y) && few.contains(stayValue)
+            && candidates.allSatisfy { (0...1e6).contains($0.interest) && (0...100).contains($0.size) && few.contains($0.turn) }
+            && options.allSatisfy { isPlace($0.view.eye) && isPlace($0.view.subject) && few.contains($0.view.value) }
+            && (glances.joined() + seen).allSatisfy { Self.isLook($0.look) && few.contains($0.worth) } && (sums + nextSums).allSatisfy(few.contains)
+            && (stay + (trial.map { $0.points + [$0.goal] } ?? []) + [stayGaze]).allSatisfy(isPlace) && few.contains(trial?.value ?? 0)
+    }
+
     var isSound: Bool {
         route.isSound && shot?.isSound ?? true && options.allSatisfy { candidates.indices.contains($0.candidate) } && fovY > 0.05 && fovY < 2.5
-            && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && isComposed && trial?.points.count ?? 11 == 11 && index >= 0 && outlet >= 0
+            && areNumbersSound && (stage == .choose || stage == .scout || stage == .ready || !options.isEmpty) && (stage != .ready && stage != .gaze || shot != nil) && isComposed && trial?.points.count ?? 11 == 11
     }
 }

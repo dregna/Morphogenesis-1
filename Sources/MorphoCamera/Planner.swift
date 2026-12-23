@@ -15,7 +15,7 @@ struct Planner {
     let insideUntil: Double
     let hasBeenInside: Bool
 
-    private static let candidates = 3, directions = 18, stays = 10, relaxations = 30, relaxationsAtOnce = 3, tries = 5
+    private static let candidates = 3, directions = 18, webDirections = 40, stays = 10, relaxations = 30, relaxationsAtOnce = 3, tries = 5
     private static let points = 44
 
     private var isInside: Bool { time < insideUntil }
@@ -47,7 +47,7 @@ struct Planner {
         if plan.isOrdered {
             plan.behaviour = plan.failed.count % 2 == 0 ? .reveal : .establish
         } else {
-            let fresh = world.regions.filter { $0.key.kind == .event && memory.visit($0.key) == nil }.reduce(0) { max($0, $1.rarity * $1.openness.squareRoot()) }
+            let fresh = world.regions.filter { ($0.key.kind == .event || $0.isGreatWeb) && memory.visit($0.key) == nil }.reduce(0) { max($0, $1.rarity * $1.openness.squareRoot()) }
             let context = ShotGrammar.Context(time: time, scale: body.focusDistance / world.radius, sinceWhole: time - (memory.whole?.time ?? -600),
                                               change: memory.change(of: world), isInside: isInside, hasBeenInside: hasBeenInside, events: fresh,
                                               tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
@@ -90,19 +90,19 @@ struct Planner {
         case .microscopic: plan.fovY = random.range(0.46, 0.60)
         default: plan.fovY = random.range(0.56, 0.72)
         }
-        (plan.stage, plan.index) = (.scout, 0)
+        (plan.stage, plan.index, plan.at) = (.scout, 0, 0)
     }
 
     private func size(of region: Region, for behaviour: Behaviour, _ random: inout RandomStream) -> Double {
         switch region.key.kind {
         // Here it is the share of the picture that the body fills: beyond 1 it runs past the frame.
-        case .body: return behaviour == .establish ? random.range(0.95, 1.35) : random.range(1.0, 1.7)
+        case .body: return behaviour == .establish ? random.range(1.0, 1.3) : random.range(1.0, 1.4)
         case .limb: return random.range(0.6, 0.95)
         case .joint: return random.range(1.1, 1.7)
         case .fan: return random.range(0.95, 1.4)
         case .web:
-            // A great web fills the picture from limb to limb: about half the length of the body.
-            return region.rarity > 0.6 ? min(max(random.range(0.4, 0.62) * world.radius / region.radius, 1), 2) : random.range(1, 1.5)
+            // A great web first in its place in the body, see docs/MEMBRANES.md. The stay then goes nearer.
+            return region.isGreatWeb ? min(max(random.range(0.36, 0.5) * world.radius / region.radius, 1), 2) : random.range(1, 1.5)
         case .tip: return behaviour == .microscopic ? random.range(1.0, 1.5) : random.range(1.8, 3)
         case .curl: return random.range(1.0, 1.6)
         case .margin: return random.range(0.9, 1.6)
@@ -114,19 +114,22 @@ struct Planner {
     // MARK: From where
 
     private func look(_ plan: inout Plan, _ random: inout RandomStream) {
-        let at = plan.index / Self.directions, step = plan.index % Self.directions
+        let at = plan.at, step = plan.index
         guard at < plan.candidates.count else {
             guard !plan.options.isEmpty else { return fail(&plan) }
             (plan.stage, plan.index) = (.route, 0)
             return
         }
+        let candidate = plan.candidates[at], region = world.region(candidate.key), count = region?.isGreatWeb == true ? Self.webDirections : Self.directions
         plan.index += 1
-        let candidate = plan.candidates[at]
-        guard let region = world.region(candidate.key) else {
-            plan.index = (at + 1) * Self.directions
-            return
+        if region == nil || plan.index >= count { (plan.at, plan.index) = (at + 1, 0) }
+        guard let region else { return }
+        var direction = evenDirection(step, of: count, turned: candidate.turn)
+        if region.isGreatWeb, step < count / 2, let normal = region.normal {
+            // Limbs hide it from most sides. First from before and behind it, somewhat aslant.
+            let side = perpendicular(to: normal), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.35 + 0.75 * Double(step / 2) / Double(count / 4)
+            direction = (step % 2 == 0 ? 1 : -1) * cos(aslant) * normal + sin(aslant) * (cos(around) * side + sin(around) * simd_cross(normal, side))
         }
-        var direction = evenDirection(step, of: Self.directions, turned: candidate.turn)
         // Never from steeply above or below: near the vertical a picture has no horizon.
         let level = SIMD3(direction.x, 0, direction.z), height = 0.72 * direction.y
         direction = (1 - height * height).squareRoot() * (simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(1, 0, 0)) + SIMD3(0, height, 0)
@@ -329,8 +332,11 @@ struct Planner {
         case .reveal: stayTime = random.range(18, 38)
         case .circumnavigate, .discover: stayTime = random.range(16, 34)
         }
-        let isGreatWeb = region.key.kind == .web && region.rarity > 0.6
+        let isGreatWeb = region.isGreatWeb
         if isGreatWeb { stayTime *= 1.6 }
+        // Where there is little room to move, it does not stay so long that all seems to stand still.
+        // At a great web it moves all the same: nearer.
+        if !isGreatWeb { stayTime = min(stayTime, max(Route(plan.stay).length / distance / 0.009, 10)) }
         let pace: Double
         switch plan.behaviour {
         case .establish, .circumnavigate: pace = 0.06
@@ -339,13 +345,9 @@ struct Planner {
         }
         let isSheet = [.fan, .web, .margin].contains(region.key.kind)
         var place = SIMD2(random.range(0.08, 0.3) * (random.unit() < 0.5 ? 1 : -1), random.range(-0.12, 0.12))
-        if region.key.kind == .body {
-            place *= 0.7
-        } else {
-            // So that not all of the picture hangs on one side of it, beside empty water.
-            let mass = scout.picture(from: view.eye, toward: view.subject, fovY: plan.fovY).mass
-            place = 0.5 * place - SIMD2(min(max(1.1 * mass.x, -0.45), 0.45), min(max(0.5 * mass.y, -0.2), 0.2))
-        }
+        // So that not all of the picture hangs on one side of it, beside empty water.
+        let mass = scout.picture(from: view.eye, toward: view.subject, fovY: plan.fovY).mass
+        place = 0.5 * place - Self.balance(of: mass)
         plan.shot = Shot(behaviour: plan.behaviour, key: region.key, limb: region.limb, what: Self.words(for: region), why: candidate.reason,
                          travel: plan.route, stay: Route(plan.stay), pace: pace * random.range(0.85, 1.15), stayTime: stayTime,
                          gazeFrom: gaze, gaze: view.subject, gazeEnd: plan.stayGaze, fovY: plan.fovY,
@@ -359,6 +361,9 @@ struct Planner {
         }
         (plan.stage, plan.index, plan.glances) = (.gaze, 0, [])
     }
+
+    /// By how much what is in view on the whole stands off the middle, in half heights, as far as that is to be made good.
+    static func balance(of mass: SIMD2<Double>) -> SIMD2<Double> { SIMD2(min(max(1.1 * mass.x, -0.45), 0.45), min(max(0.5 * mass.y, -0.2), 0.2)) }
 
     // MARK: Where to look on the way
 
@@ -390,11 +395,19 @@ struct Planner {
         }
     }
 
+    /// Where it is when so much of the way has gone by, as it feels.
+    private static func eye(at sense: Double, on shot: Shot, from focus: Double) -> SIMD3<Double> {
+        let end = shot.travel.place(at: shot.travel.length).point
+        return shot.travel.place(at: Shot.place(at: sense, length: shot.travel.length, from: focus, to: max(simd_distance(end, shot.gaze), 1e-3))).point
+    }
+
     /// One look from a place on the way. The last of `glances` is always the end of the way.
     private func glance(_ plan: inout Plan, _ shot: Shot, at station: Int) {
-        let progress = Double(station) / Double(Self.glances - 1), route = shot.travel, eye = route.place(at: progress * route.length).point
+        let progress = Double(station) / Double(Self.glances - 1)
+        func place(_ progress: Double) -> SIMD3<Double> { Self.eye(at: progress, on: shot, from: body.focusDistance) }
+        let eye = place(progress)
         let toSubject = shot.gaze - eye, distance = max(simd_length(toSubject), 1e-6), subject = toSubject / distance
-        let from = simd_normalize(shot.gazeFrom - eye), ahead = simd_normalize(route.place(at: min(progress + 0.25, 1) * route.length).point - eye + 1e-6 * subject)
+        let from = simd_normalize(shot.gazeFrom - eye), ahead = simd_normalize(place(min(progress + 0.25, 1)) - eye + 1e-6 * subject)
         let inward = simd_normalize(world.center - eye + 1e-6 * subject)
         let mixed = turned(from, toward: subject, by: smooth(progress / 0.62))
         let ways: [(way: SIMD3<Double>, liking: Double)] = [
@@ -404,11 +417,11 @@ struct Planner {
         ]
         let (way, liking) = ways[plan.index]
         let scale = min(distance, body.focusDistance * pow(distance / body.focusDistance, progress))
-        let picture = scout.picture(from: eye, toward: eye + max(distance, 0.3 * scale) * way, fovY: plan.fovY, columns: 10, rows: 6)
+        let picture = scout.picture(from: eye, toward: eye + max(distance, 0.3 * scale) * way, fovY: plan.fovY, columns: 10, rows: 6, depths: 0.3 * scale...5 * scale)
         func above(_ x: Double, _ low: Double, _ high: Double) -> Double { min(max((x - low) / (high - low), 0), 1) }
         // Neither empty water nor a wall.
-        var worth = liking + above(picture.filled, 0, 0.08) + 1.2 * above(picture.filled, 0.04, 0.25) - 0.9 * above(picture.filled, 0.75, 1)
-        worth += 0.35 * picture.layers + 0.3 * min(picture.light / 0.5, 1) - 0.8 * above(picture.blocked, 0.15, 0.5) - 2.5 * above(abs(way.y), 0.55, 0.85)
+        var worth = liking + 1.3 * above(picture.clear, 0, 0.08) + 1.5 * above(picture.clear, 0.04, 0.25) - 0.9 * above(picture.filled, 0.75, 1)
+        worth += 0.35 * picture.layers + 0.3 * min(picture.light / 0.5, 1) - 1.6 * above(picture.blocked, 0.1, 0.4) - 2.5 * above(abs(way.y), 0.55, 0.85)
         worth -= 0.9 * max(abs(picture.mass.x) - 0.15, 0)
         let depth = simd_dot(way, subject) > 0.97 ? log(distance) : picture.depth ?? log(scale)
         plan.seen.append(.init(look: SIMD4(way, min(max(depth, log(scale) - 1.2), log(scale) + 1.6)), worth: worth))
@@ -422,7 +435,7 @@ struct Planner {
     /// The best row of looks that leads to one of them, each not far from the one before.
     private func connect(_ plan: inout Plan, _ shot: Shot) {
         let step = plan.before.count - 1, next = plan.glances[step + 1], glance = next[plan.nextSums.count]
-        let eye = shot.travel.place(at: (Double(step) + 0.5) / Double(Self.glances - 1) * shot.travel.length).point
+        let eye = Self.eye(at: (Double(step) + 0.5) / Double(Self.glances - 1), on: shot, from: body.focusDistance)
         var best = (-Double.infinity, 0)
         for (index, old) in plan.glances[step].enumerated() {
             let turn = acos(min(max(simd_dot(old.way, glance.way), -1), 1)), change = glance.look.w - old.look.w
@@ -431,7 +444,7 @@ struct Planner {
             // Nor by way of the vertical, nor of empty water.
             let middle = turned(old.way, toward: glance.way, by: 0.5)
             sum -= 8 * max(abs(middle.y) - 0.7, 0)
-            if turn > 0.5 { sum -= 1.6 * water(from: eye, along: middle, fovY: plan.fovY) }
+            if turn > 0.35 { sum -= 2.2 * water(from: eye, along: middle, fovY: plan.fovY, within: 3.5 * exp((old.look.w + glance.look.w) / 2)) }
             if sum > best.0 { best = (sum, index) }
         }
         plan.nextSums.append(best.0 + glance.worth)
@@ -442,11 +455,11 @@ struct Planner {
     }
 
     /// Whether there is nothing to see that way: the share of a few rays that meet nothing, above a half.
-    private func water(from eye: SIMD3<Double>, along way: SIMD3<Double>, fovY: Double) -> Double {
+    private func water(from eye: SIMD3<Double>, along way: SIMD3<Double>, fovY: Double, within reach: Double) -> Double {
         let side = perpendicular(to: way), other = simd_cross(way, side), half = 0.8 * tan(fovY / 2)
         let met = (0..<6).reduce(0) { sum, index in
             let angle = Double(index) * .pi / 3, ray = simd_normalize(way + half * (cos(angle) * side + sin(angle) * other))
-            let hits = world.tree.cast(from: eye, along: ray, within: 5 * world.radius)
+            let hits = world.tree.cast(from: eye, along: ray, within: reach)
             return sum + (hits.limb == nil && hits.sheet == nil ? 0 : 1)
         }
         return max(1 - Double(met) / 3, 0)

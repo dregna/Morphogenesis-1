@@ -8,6 +8,9 @@ struct ViewScout {
     /// Width of the picture over its height.
     let aspect: Double
 
+    /// Whether a picture can have this width over its height.
+    static func isSound(aspect: Double) -> Bool { (0.2...5).contains(aspect) }
+
     struct View: Codable, Equatable {
         var eye: SIMD3<Double>
         /// What it looks at.
@@ -19,6 +22,8 @@ struct ViewScout {
     struct Picture: Equatable {
         /// Covered by limbs or sheets, and by what stands far before the subject.
         var filled = 0.0, blocked = 0.0
+        /// The same as `filled`, but each thing only as far as it stands out from the haze when the subject is in focus.
+        var clear = 0.0
         /// How evenly what is near, at the subject, and far beyond share it: 1 if there is much of all three.
         var layers = 0.0
         /// Of the faces in view, how well they are lit.
@@ -38,12 +43,15 @@ struct ViewScout {
         return simd_normalize(mixed + max(0.15 - simd_dot(mixed, -forward), 0) * -forward)
     }
 
-    func picture(from eye: SIMD3<Double>, toward subject: SIMD3<Double>, fovY: Double, columns: Int = 14, rows: Int = 8) -> Picture {
+    /// In focus is the subject; or with `depths` whatever is seen on the whole, as far as that is within these.
+    func picture(from eye: SIMD3<Double>, toward subject: SIMD3<Double>, fovY: Double, columns: Int = 14, rows: Int = 8, depths: ClosedRange<Double>? = nil) -> Picture {
         let way = subject - eye, distance = max(simd_length(way), 1e-9), forward = way / distance
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-3 ? simd_normalize(side) : perpendicular(to: forward), up = simd_cross(right, forward)
         let half = tan(fovY / 2), light = light(for: forward), limit = distance + 4 * world.radius
         var result = Picture(), near = 0.0, middle = 0.0, far = 0.0, lit = 0.0, faces = 0.0, depth = 0.0, weights = 0.0
         let share = 1 / Double(columns * rows)
+        var seen: [Double] = []
+        seen.reserveCapacity(columns * rows)
         for row in 0..<rows {
             for column in 0..<columns {
                 let x = (2 * (Double(column) + 0.5) / Double(columns) - 1) * half * aspect, y = (2 * (Double(row) + 0.5) / Double(rows) - 1) * half
@@ -51,11 +59,11 @@ struct ViewScout {
                 if hits.sheet != nil { result.film += share }
                 guard let first = [hits.limb, hits.sheet].compactMap({ $0?.distance }).min() else { continue }
                 result.filled += share
+                seen.append(first)
                 result.mass += share * SIMD2(x / half / aspect, y / half)
                 let central = 1 / (0.1 + (x * x / aspect / aspect + y * y) / (half * half))
                 depth += central * log(max(first, 1e-3))
                 weights += central
-                if first < 0.42 * distance { result.blocked += share }
                 if first < 0.7 * distance { near += share } else if first < 1.5 * distance { middle += share } else { far += share }
                 // The shadows of every third are enough.
                 if let hit = hits.limb, (row * columns + column) % 3 == 0 {
@@ -70,9 +78,18 @@ struct ViewScout {
         result.layers = (0.6 * enough(near, 0.08) + enough(middle, 0.2) + enough(far, 0.12)) / 2.6
         if result.filled > 0 { result.mass /= result.filled }
         if weights > 0 { result.depth = depth / weights }
+        let focus = depths.map { min(max(result.depth.map { exp($0) } ?? distance, $0.lowerBound), $0.upperBound) } ?? distance
+        for first in seen {
+            result.clear += share * Self.clearness(at: first / focus)
+            if first < 0.42 * focus { result.blocked += share }
+        }
         result.light = faces > 0 ? lit / faces : 0.5
         return result
     }
+
+    /// How much of a thing's own colour the haze leaves, by its distance as a multiple of that in focus. As the renderer's
+    /// usual look has it (`hazeStart`, `hazeDensity`, `hazeLimit`).
+    static func clearness(at depth: Double) -> Double { 0.1 + 0.9 * exp(-1.1 * max(depth - 0.92, 0)) }
 
     /// What is asked of a view.
     struct Wish {
@@ -97,13 +114,14 @@ struct ViewScout {
         let sight = Double(seen) / Double(region.samples.count)
         guard sight > 0.34 else { return nil }
         let picture = picture(from: eye, toward: subject, fovY: wish.fovY)
-        guard picture.filled < 0.965 else { return nil }
+        let isBody = region.key.kind == .body
+        // Neither a wall, nor something in the haze.
+        guard picture.filled < 0.965, isBody || picture.clear > 0.1 else { return nil }
 
         func within(_ x: Double, _ low: Double, _ from: Double, _ to: Double, _ high: Double) -> Double {
             x < from ? min(max((x - low) / (from - low), 0), 1) : x > to ? min(max((high - x) / (high - to), 0), 1) : 1
         }
-        let isBody = region.key.kind == .body
-        let fill = isBody ? 1 : wish.inside ? within(picture.filled, 0.3, 0.6, 0.92, 1.02) : within(picture.filled, 0.05, 0.3, 0.68, 0.98)
+        let fill = isBody ? 1 : min(picture.clear / 0.25, 1) * (wish.inside ? within(picture.filled, 0.3, 0.6, 0.92, 1.02) : within(picture.filled, 0.05, 0.3, 0.68, 0.98))
         let open = 1 - min(picture.blocked / 0.22, 1)
         var value = 1.5 * sight + 1.5 * fill + 1.2 * open + 0.8 * picture.layers + 1.1 * min(picture.light / 0.55, 1)
         var most = 6.1
@@ -150,29 +168,61 @@ struct ViewScout {
     /// How far to stay from everything when looking at something this far away.
     static func berth(at distance: Double) -> Double { min(0.12 + 0.14 * distance, 2.5) }
 
-    /// The distance from which the whole body fills the picture `share` times, and the middle of what is seen.
+    /// From where the whole body is seen large. With a `share` of 1 it just fills the picture in the one direction or the other;
+    /// but one that is long is seen from nearer, past the edges, so that it does not stand as a thin figure in much water.
     func whole(from direction: SIMD3<Double>, fovY: Double, share: Double) -> (eye: SIMD3<Double>, subject: SIMD3<Double>) {
         let side = simd_cross(SIMD3(0, 1, 0), direction), right = simd_length(side) > 1e-3 ? simd_normalize(side) : SIMD3(1, 0, 0), up = simd_cross(direction, right)
         let flat = world.hull.map { point -> SIMD3<Double> in
             let offset = point - world.center
             return SIMD3(simd_dot(offset, right), simd_dot(offset, up), simd_dot(offset, direction))
         }
-        let low = flat.reduce(flat[0]) { simd_min($0, $1) }, high = flat.reduce(flat[0]) { simd_max($0, $1) }, middle = (low + high) / 2
-        let slope = share * tan(fovY / 2)
-        let distance = flat.reduce(1.5) { most, point in
-            let offset = point - middle, wide = max(abs(offset.y), abs(offset.x) / aspect)
-            return max(most, offset.z + wide / slope)
+        let slope = tan(fovY / 2), front = flat.reduce(0) { max($0, $1.z) }
+        var middle = SIMD2(0.0, 0.0), distance = max(world.radius / slope, 1.5)
+        // What is nearer looks larger, so the distance cannot be told at once. A single limb that reaches out toward the eye
+        // must not decide it all, so its nearness counts only so far.
+        for _ in 0..<40 {
+            var low = SIMD2(repeating: Double.infinity), high = SIMD2(repeating: -Double.infinity)
+            for point in flat {
+                let place = (SIMD2(point.x, point.y) - middle) / max(distance - point.z, 0.3 * distance) / slope
+                (low, high) = (simd_min(low, place), simd_max(high, place))
+            }
+            let size = simd_max((high - low) / 2, SIMD2(repeating: 1e-3)) / SIMD2(aspect, 1), long = size.max(), short = size.min()
+            let wanted = share * min(max(0.8 * (long / short).squareRoot(), 1), 1.7)
+            middle += 0.3 * (low + high) / 2 * slope * distance
+            distance = max(distance * pow(long / wanted, 0.4), 1.5, front + 0.2 * world.radius)
         }
-        let subject = world.center + middle.x * right + middle.y * up + middle.z * direction
+        let subject = world.center + middle.x * right + middle.y * up
         return (subject + distance * direction, subject)
     }
 }
 
+extension Region {
+    /// A web of which limbs leave open so much that it is seldom seen: 0.3 hundredths of the square across the body.
+    var isGreatWeb: Bool { key.kind == .web && rarity > 0.55 }
+}
+
 extension WorldView {
+    /// The great webs there are now, in ascending order of their numbers.
+    public var greatWebs: [Int] { regions.filter(\.isGreatWeb).map(\.key.id) }
+
     /// What a picture taken with this pose would be made of, by casting rays: the share of it that is covered by
     /// tissue, the share covered by what stands far before the focus, and that seen through a sheet. For diagnostics.
-    public func composition(of pose: CameraPose, aspect: Double) -> (filled: Double, blocked: Double, film: Double) {
-        let picture = ViewScout(world: self, aspect: aspect).picture(from: pose.position, toward: pose.position + pose.focusDistance * pose.forward, fovY: pose.fovY)
-        return (picture.filled, picture.blocked, picture.film)
+    /// `clear` is the share covered, less what the haze takes from it.
+    public func composition(of pose: CameraPose, aspect: Double) -> (filled: Double, blocked: Double, film: Double, clear: Double) {
+        let picture = ViewScout(world: self, aspect: ViewScout.isSound(aspect: aspect) ? aspect : 1).picture(from: pose.position, toward: pose.position + pose.focusDistance * pose.forward, fovY: pose.fovY)
+        return (picture.filled, picture.blocked, picture.film, picture.clear)
+    }
+
+    /// The shares of the picture's width and height across which the body reaches, by its outermost points.
+    public func extent(in pose: CameraPose, aspect: Double) -> (width: Double, height: Double) {
+        let right = simd_cross(pose.forward, pose.up), half = tan(pose.fovY / 2)
+        let places = hull.compactMap { point -> SIMD2<Double>? in
+            let offset = point - pose.position, ahead = simd_dot(offset, pose.forward)
+            guard ahead > 0 else { return nil }
+            return simd_clamp(SIMD2(simd_dot(offset, right) / aspect, simd_dot(offset, pose.up)) / (half * ahead), SIMD2(-1, -1), SIMD2(1, 1))
+        }
+        guard let first = places.first else { return (0, 0) }
+        let size = (places.reduce(first) { simd_max($0, $1) } - places.reduce(first) { simd_min($0, $1) }) / 2
+        return (size.x, size.y)
     }
 }

@@ -115,9 +115,10 @@ struct SolidTree: Sendable {
     /// The solid nearest to `point`, if any is within `limit`, with what is to be kept clear about it.
     /// Without `padded`, the bare tissue counts.
     func nearest(to point: SIMD3<Double>, within limit: Double, padded: Bool = true) -> Nearest? {
-        guard !solids.isEmpty, point.x.isFinite, point.y.isFinite, point.z.isFinite else { return nil }
+        guard !solids.isEmpty, point.x.isFinite, point.y.isFinite, point.z.isFinite, !limit.isNaN else { return nil }
         let place = SIMD3<Float>(point)
-        var best = Float(limit), found: (owner: Int32, kind: Kind, from: SIMD3<Float>)?
+        // However far it may search, it never gets to the leaves that hold nothing: these are infinitely far.
+        var best = Float(min(limit, 1e18)), found: (owner: Int32, kind: Kind, from: SIMD3<Float>)?
         solids.withUnsafeBufferPointer { solids in
             boxes.withUnsafeBufferPointer { boxes in
                 withUnsafeTemporaryAllocation(of: (Int32, Float).self, capacity: 64) { stack in
@@ -291,14 +292,17 @@ struct SolidTree: Sendable {
     /// How near the way from one place to another comes to anything. Gives up, with what it has, below `enough`.
     func clearance(from start: SIMD3<Double>, to end: SIMD3<Double>, enough: Double, within limit: Double) -> Double {
         let length = simd_distance(start, end), way = length > 0 ? (end - start) / length : .zero
+        guard length.isFinite, limit.isFinite, enough.isFinite else { return -1 }
         var along = 0.0, least = limit
-        while true {
+        // More steps than any way in or about an organism takes.
+        for _ in 0..<20_000 {
             let here = nearest(to: start + along * way, within: limit)?.distance ?? limit
             least = min(least, here)
             if least < enough || along >= length { return least }
             // Within this stretch nothing can come nearer than half of what was just found, or than `enough`.
             along = min(along + max((here - enough) * 0.75, 0.25 * max(enough, 1e-3)), length)
         }
+        return min(least, -1)
     }
 }
 

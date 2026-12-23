@@ -71,8 +71,8 @@ public struct ManualCamera: Sendable {
 
     /// Shows the whole body, from the side where it is.
     public mutating func frameWholeBody(in world: WorldView, aspect: Double = 16.0 / 9) {
-        let way = body.position - world.center, view = ViewScout(world: world, aspect: aspect)
-            .whole(from: simd_length(way) > 1e-6 ? simd_normalize(way) : SIMD3(0, 0, 1), fovY: body.fovY, share: 0.9)
+        let way = body.position - world.center, view = ViewScout(world: world, aspect: ViewScout.isSound(aspect: aspect) ? aspect : 16.0 / 9)
+            .whole(from: simd_length(way) > 1e-6 ? simd_normalize(way) : SIMD3(0, 0, 1), fovY: body.fovY, share: 1)
         (position, forward, reach) = (view.eye, simd_normalize(view.subject - view.eye), simd_distance(view.eye, view.subject))
     }
 

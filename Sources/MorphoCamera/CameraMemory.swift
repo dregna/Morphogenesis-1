@@ -146,7 +146,17 @@ struct CameraMemory: Codable, Equatable {
         return shares[index].seconds / max(shares.reduce(0) { $0 + $1.seconds }, 240)
     }
 
-    var isSound: Bool { cells.count == cellTimes.count && sides.count == Self.sideCount }
+    var isSound: Bool {
+        let times = -1e12...1e12, sizes = 0...1e9
+        func isRising<T: Comparable>(_ list: [T]) -> Bool { zip(list, list.dropFirst()).allSatisfy { $0 < $1 } }
+        return cells.count == cellTimes.count && cells.count <= Self.mostCells && isRising(cells) && cellTimes.allSatisfy(times.contains)
+            && sides.count == Self.sideCount && sides.allSatisfy(times.contains)
+            && visits.count <= Self.mostVisits && isRising(visits.map(\.key)) && visits.allSatisfy {
+                times.contains($0.lastTime) && (1...1_000_000_000).contains($0.count) && simd_length($0.direction) < 1.01 && [$0.distance, $0.size, $0.firstSize].allSatisfy(sizes.contains)
+            }
+            && [families, lineages].allSatisfy { $0.count <= Self.mostShares && isRising($0.map(\.id)) && $0.allSatisfy { sizes.contains($0.seconds) } }
+            && (whole.map { times.contains($0.time) && [$0.radius, $0.mass, $0.living].allSatisfy(sizes.contains) } ?? true)
+    }
 }
 
 extension Array {

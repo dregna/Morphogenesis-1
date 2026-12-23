@@ -14,7 +14,7 @@ public enum LifeState: UInt8, Codable, CaseIterable {
     case mature = 3
     /// Mature, old enough to have consolidated, and stout.
     case structural = 4
-    /// At rest after its closing spiral.
+    /// At rest after its closing spiral, or as a bud that has not begun to grow.
     case dormant = 5
     /// Failing from age or want.
     case senescent = 6
@@ -60,7 +60,7 @@ extension Branch {
         (0.3 + 0.3 * Double(identity >> 40) / Double(1 << 24)) * (1 - scale)
     }
     fileprivate static let failingVigor = 0.25
-    fileprivate static let fatalVigor = 0.05
+    static let fatalVigor = 0.05
     /// Velocity changes in this many steps, so that branches in full vigour keep exactly
     /// their full velocity.
     fileprivate static let gears = 8.0
@@ -103,7 +103,9 @@ extension Organism {
             // A falling limb tears loose from what its twigs had joined. Otherwise they
             // would live on by that, and the limb could never finish dying.
             if branch.isCollapsing { branch.fusedTo = nil }
-            if branch.isAtRest {
+            if branch.isBud {
+                tend(branch)
+            } else if branch.isAtRest {
                 lookAround(branch)
                 rest(branch)
             } else {
@@ -214,7 +216,10 @@ extension Organism {
         var retired: [Branch] = [], changed: [Branch] = []
         for branch in branches.reversed() {
             guard let diedAt = branch.diedAt else { continue }
-            if time - diedAt > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry {
+            if branch.length == 0 {
+                // Of a bud there is nothing that could stand.
+                branch.decay = 1
+            } else if time - diedAt > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry {
                 if branch.state != .decaying {
                     branch.state = .decaying
                     changed.append(branch)

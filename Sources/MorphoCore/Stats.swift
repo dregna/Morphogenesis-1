@@ -15,6 +15,8 @@ public struct OrganismStats: Codable, Equatable, Sendable {
 
     /// Living branches in the dormant state: at rest since their closing spiral.
     public var dormant = 0
+    /// Living branches that were born and have not begun to grow, see `Branch.isBud`.
+    public var buds = 0
     public var senescent = 0
     /// Dead but still present.
     public var dead = 0
@@ -70,6 +72,7 @@ extension Organism {
         for branch in branches where branch.isLiving {
             stats.living += 1
             if branch.isGrowing { stats.active += 1 }
+            if branch.isBud { stats.buds += 1 }
             switch branch.state {
             case .dormant: stats.dormant += 1
             case .senescent: stats.senescent += 1

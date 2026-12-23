@@ -154,12 +154,19 @@ public final class Organism {
         welcome(child)
         if config.energyLimited, let mother = child.mother {
             // It starts with what its mother can give, and in her condition.
-            child.energy = min(child.energy, mother.energy / 2)
+            let due = child.energy
+            child.energy = min(due, mother.energy / 2)
             mother.energy -= child.energy
             // She must not die before the next accounts find the child.
             mother.ledger.livingChildren += 1
             child.vigor = mother.vigor
             child.outlook = mother.outlook
+            if bearsBud(mother, endowment: due > 0 ? child.energy / due : 1) {
+                setVelocity(0, of: child)
+                child.state = .dormant
+                // It has not moved yet, so the next step has nothing to bring up to date.
+                growing.removeLast()
+            }
         }
         if !child.mutations.isEmpty {
             economy.mutations += child.mutations.count

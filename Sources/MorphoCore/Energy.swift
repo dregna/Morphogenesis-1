@@ -221,7 +221,7 @@ extension Organism {
         for (index, branch) in branches.enumerated() where branch.isLiving {
             let carriesLife = branch.ledger.livingChildren > 0  // as of the last turn
             branch.ledger.open()
-            guard !branch.isCollapsing else { continue }
+            guard !branch.isCollapsing, !branch.isBud else { continue }
             if branch.isGrowing {
                 guard !branch.isEngulfed else { continue }
                 claims.append(.init(collector: index, place: branch.sample(at: branch.length).position,

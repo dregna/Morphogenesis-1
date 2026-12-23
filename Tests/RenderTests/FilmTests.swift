@@ -8,6 +8,10 @@ import Testing
 /// Films are written, survive what may happen meanwhile, and show what was put in. Only in temporary folders.
 @Suite(.serialized) struct FilmTests {
     private func withFolder(_ body: (URL) throws -> Void) throws {
+        // One coder at a time, as in the application: a second one that works meanwhile is given fewer bits by the system.
+        let coder = open(FileManager.default.temporaryDirectory.appendingPathComponent("morphogenesis-tests.coder").path, O_CREAT | O_RDWR, 0o600)
+        flock(coder, LOCK_EX)
+        defer { close(coder) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("films " + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try body(folder)

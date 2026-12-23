@@ -169,17 +169,22 @@ final class SeedField: NSTextField, NSTextFieldDelegate, Piece {
     init() {
         super.init(frame: .zero)
         (isEditable, isSelectable) = (true, true)
-        (isBordered, drawsBackground, backgroundColor, textColor, font) = (false, true, Style.fill, Style.ivory, Style.number)
+        (isBordered, drawsBackground, textColor, font) = (false, false, Style.ivory, Style.number)
         (alignment, focusRingType, usesSingleLineMode, delegate) = (.center, .none, true, self)
         placeholderAttributedString = Style.text("Seed: any number, or empty for chance", Style.small, Style.quiet, .center)
-        wantsLayer = true
-        layer?.cornerRadius = 5
         setAccessibilityLabel("Seed of the next life")
         setAccessibilityHelp("A whole number. Empty means any")
     }
 
     required init?(coder: NSCoder) { fatalError("made in code only") }
     var seed: UInt64? { UInt64(stringValue) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Style.fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        super.draw(dirtyRect)
+    }
+
     func height(for width: CGFloat) -> CGFloat { 24 }
     var clipped: [String] { (stringValue.isEmpty ? placeholderAttributedString?.size().width ?? 0 : attributedStringValue.size().width) > bounds.width - 4 ? [stringValue.isEmpty ? "Seed" : stringValue] : [] }
 

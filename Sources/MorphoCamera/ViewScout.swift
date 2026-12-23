@@ -27,6 +27,8 @@ struct ViewScout {
         var film = 0.0
         /// Mean of the logarithm of the distance to what is seen, the middle of the picture counting most.
         var depth: Double?
+        /// Where the middle of all that is filled lies, from -1 to 1 to the right and upward.
+        var mass = SIMD2(0.0, 0.0)
     }
 
     /// The light that the camera will have come to by then, about; see `CameraBody`.
@@ -49,6 +51,7 @@ struct ViewScout {
                 if hits.sheet != nil { result.film += share }
                 guard let first = [hits.limb, hits.sheet].compactMap({ $0?.distance }).min() else { continue }
                 result.filled += share
+                result.mass += share * SIMD2(x / half / aspect, y / half)
                 let central = 1 / (0.1 + (x * x / aspect / aspect + y * y) / (half * half))
                 depth += central * log(max(first, 1e-3))
                 weights += central
@@ -65,6 +68,7 @@ struct ViewScout {
         }
         func enough(_ share: Double, _ wanted: Double) -> Double { min(share / wanted, 1) }
         result.layers = (0.6 * enough(near, 0.08) + enough(middle, 0.2) + enough(far, 0.12)) / 2.6
+        if result.filled > 0 { result.mass /= result.filled }
         if weights > 0 { result.depth = depth / weights }
         result.light = faces > 0 ? lit / faces : 0.5
         return result

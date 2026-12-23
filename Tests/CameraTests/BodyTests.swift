@@ -77,6 +77,22 @@ import simd
         #expect(motion.acceleration < CameraBody.Limits.acceleration)
     }
 
+    /// From looking steeply down on one side to steeply down on the other: around, not over the top.
+    @Test func turnsKeepTheHorizon() {
+        let empty = straightLimb(to: 0), down = simd_normalize(SIMD3(0, -0.8, 0.6))
+        for goal in [SIMD3(0.05, -0.8, -0.6), SIMD3(-0.4, -0.7, -0.5), SIMD3(0.02, 0.7, -0.7), SIMD3(0.01, 0, -1)] {
+            var body = CameraBody(position: SIMD3(0, 40, 0), forward: down, focusDistance: 10), most = 0.0
+            for _ in 0..<(60 * 60) {
+                body.follow(.init(position: body.position, forward: simd_normalize(goal), fovY: 0.6, focus: 10, berth: 1), in: empty, for: 1.0 / 60)
+                // How far the upright of the picture is from that of the world.
+                let level = SIMD3(0, 1, 0) - body.forward.y * body.forward
+                most = max(most, acos(min(simd_dot(simd_normalize(level), body.up), 1)))
+            }
+            #expect(simd_dot(body.forward, simd_normalize(goal)) > 0.9999)
+            #expect(most < 0.6)
+        }
+    }
+
     /// From the director to the user and back, in the middle of movements.
     @Test func handsChangeWithoutAJump() async {
         let world = await grown.value[25], director = Director(seed: 14), dt = 1.0 / 60

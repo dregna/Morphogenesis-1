@@ -248,6 +248,25 @@ import simd
         #expect(out == 0)
     }
 
+    /// What has moved between the planning of a movement and its beginning is still what is looked at in the end.
+    @Test func itFindsWhatHasMovedMeanwhile() throws {
+        let planned = straightLimb(to: 0), now = straightLimb(to: 1.5), region = try #require(planned.region(RegionKey(kind: .tip, id: 0)))
+        let director = Director(seed: 1), eye = region.center + SIMD3(0, 0.3, 2.6), start = eye + SIMD3(0, 0, 3)
+        _ = director.update(world: planned, dt: 0)
+        var state = director.state, shot = try #require(state.shot)
+        (shot.behaviour, shot.key, shot.limb, shot.gaze, shot.gazeEnd, shot.anchor) = (.microscopic, region.key, 0, region.center, region.center, region.center)
+        (shot.travel, shot.stay, shot.stayTime, shot.berth, shot.stayBerth) = (Route([start, eye]), Route([eye, eye + SIMD3(0.1, 0, 0)]), 200, 0.2, 0.2)
+        (shot.tipOffset, shot.isStaying, shot.place) = (region.center, false, .zero)
+        var plan = Plan()
+        (plan.stage, plan.shot) = (.ready, shot)
+        (state.shot, state.plan, state.body) = (nil, plan, CameraBody(position: start, forward: region.center - start, focusDistance: 5.6))
+        let copy = Director(seed: 1, restoring: try JSONEncoder().encode(["version": Wrapped.version(1), "state": .state(state)]))
+        for _ in 0..<3600 { _ = copy.update(world: now, dt: 1.0 / 30) }
+        #expect(copy.isStaying && copy.target == region.key)
+        let way = simd_normalize(SIMD3(1.5, 0, 0) - copy.body!.position)
+        #expect(simd_dot(way, copy.body!.forward) > 0.97)
+    }
+
     private enum Wrapped: Encodable {
         case version(Int), state(Director.State)
         func encode(to encoder: Encoder) throws {

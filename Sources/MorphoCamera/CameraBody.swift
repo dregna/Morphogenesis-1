@@ -151,9 +151,22 @@ public struct CameraBody: Codable, Equatable, Sendable {
         position += velocity * h
     }
 
+    /// The shortest turn may lead over the vertical, and the picture would arrive upside down. So for a wide turn the
+    /// gaze first comes near the level, and goes around.
+    private static func waypoint(from: SIMD3<Double>, to: SIMD3<Double>) -> SIMD3<Double> {
+        let here = atan2(from.x, from.z), height = asin(min(max(from.y, -1), 1)), rise = asin(min(max(to.y, -1), 1))
+        let across = remainder(atan2(to.x, to.z) - here, 2 * .pi)
+        // Straight up and down there is no direction to go around in.
+        guard abs(across) > 0.6, max(abs(from.y), abs(to.y)) < 0.9999 || abs(from.y) < 0.9 else { return to }
+        let most = 1.2 - 0.85 * smooth((abs(across) - 0.6) / 0.8), share = 0.6 / abs(across)
+        let still = 1 - 0.9 * smooth((abs(height) - most) / 0.35)
+        let azimuth = here + across * share * still, elevation = min(max(height + (rise - height) * share, -most), most)
+        return SIMD3(sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
+    }
+
     private mutating func turn(toward aim: Aim, for h: Double) {
-        let goal = simd_normalize(aim.forward)
-        // The shortest way there; from straight behind, about the vertical.
+        let goal = Self.waypoint(from: forward, to: simd_normalize(aim.forward))
+        // The shortest way there.
         var axis = simd_cross(forward, goal)
         let sine = simd_length(axis), angle = atan2(sine, simd_dot(forward, goal))
         axis = sine > 1e-9 ? axis / sine : up

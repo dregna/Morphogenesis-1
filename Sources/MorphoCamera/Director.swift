@@ -182,7 +182,7 @@ public final class Director {
         shot.isLost = !world.isPresent(shot.key, on: shot.limb)
         if shot.isFollowing, !shot.isLost {
             // When it divides, the picture widens to take in both.
-            let children = childrenKnown(of: shot.limb, in: world)
+            let children = world.children(of: shot.limb)
             if children > shot.children, shot.isStaying { shot.wanted = min(shot.wanted * 1.3, 1.7) }
             shot.children = children
         }
@@ -193,10 +193,6 @@ public final class Director {
             state.drift = .zero
         }
         state.shot = shot
-    }
-
-    private func childrenKnown(of limb: BranchID, in world: WorldView) -> Int {
-        world.events.reduce(0) { $0 + ($1.kind == .branch && world.isChild($1.branch, of: limb) ? 1 : 0) }
     }
 
     /// Where the middle of the subject is, as far as that is known.
@@ -239,17 +235,12 @@ public final class Director {
         shot.travel.start(at: body.position)
         shot.gazeFrom = body.position + body.focusDistance * body.forward
         if !shot.looks.isEmpty { shot.looks[0] = SIMD4(body.forward, log(body.focusDistance)) }
-        if shot.isFollowing, let region = world.region(shot.key), let tip = world.tip(of: shot.limb) {
-            shot.children = childrenKnown(of: shot.limb, in: world)
-            shot.tipOffset = region.center - tip
-        }
+        // Its subject may have moved since it was planned: it is found again on the way, from where it was then.
         // It keeps what it has of speed in the new direction.
         let ahead = shot.travel.place(at: 0.02 * shot.travel.length).tangent
         state.goalSpeed = max(simd_dot(body.velocity, ahead), 0)
-        (state.anchor, state.anchorRate, state.radius) = (center(of: shot, in: world) ?? shot.anchor, .zero, world.radius)
-        shot.anchor = state.anchor
+        (state.anchor, state.anchorRate, state.radius) = (shot.anchor, .zero, shot.bodyRadius)
         (state.seen, state.seenAt, state.drift) = (nil, state.time, .zero)
-        shot.bodyRadius = world.radius
         (state.shot, state.plan, state.stuck, state.hidden) = (shot, nil, 0, 0)
         state.dull = 0
         if shot.key.kind == .body { state.isOrdered = false }

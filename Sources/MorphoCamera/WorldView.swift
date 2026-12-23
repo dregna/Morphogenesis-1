@@ -67,6 +67,9 @@ public struct WorldView: Sendable {
 
     func isChild(_ id: BranchID, of mother: BranchID) -> Bool { limb(id)?.mother == mother }
 
+    /// How many children it is known lately to have borne.
+    func children(of id: BranchID) -> Int { events.reduce(0) { $0 + ($1.kind == .branch && isChild($1.branch, of: id) ? 1 : 0) } }
+
     func tip(of id: BranchID) -> SIMD3<Double>? { limb(id)?.tip }
 
     /// Whether a region's limb lives and its sheet is there, also when others have taken its place in `regions`.

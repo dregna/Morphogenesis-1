@@ -361,7 +361,7 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
     float3 normal = smooth;
     if (in.cool > 0.5f) {
         // Hairs are clear as glass, warm where they begin and cool at their ends.
-        tissue = { mix(look.pearl.rgb, look.bead.rgb, 0.25f + 0.4f * in.part), emberColor(in.heat, look) + look.bead.rgb * look.beadLight * 0.05f * in.light * in.part, 1, 1.3f, 0.1f, 1 };
+        tissue = { mix(look.pearl.rgb, look.bead.rgb, 0.45f + 0.5f * in.part), emberColor(in.heat, look) + look.bead.rgb * look.beadLight * 0.09f * in.light * in.part, 1, 1.3f, 0.1f, 1 };
     } else {
         Sheet sheet = sheetAt(sheets[in.owner], frame);
         tissue = sheetTissue(sheet, frame, look);

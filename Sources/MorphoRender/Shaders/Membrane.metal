@@ -260,8 +260,8 @@ float foldAt(Sheet sheet, float across, float out, float edge, float spread) {
     float f = x - k, a = chanceOf(sheet, k, 7).x - 0.5f;
     float belly = 0.35f * width * a * sin(M_PI_F * f) * v * (1 - 0.35f * sheet.state.tension);
     float4 h = fractions(sheet.record.seed) * 2 * M_PI_F;
-    float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.05f);
-    float ruffle = 0.55f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.17f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
+    float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.12f);
+    float ruffle = 0.80f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.26f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
     float bow = sheet.isFan ? 0 : 0.10f * spread * sin(M_PI_F * across) * (h.w > M_PI_F ? 1 : -1) * smoothstep(0.0f, 1.0f, v) * (1 - 0.4f * sheet.state.tension);
     return clamp(belly + min(width, 2 * sheet.state.size) * surplus * ruffle + bow, -1.5f * sheet.state.size, 1.5f * sheet.state.size);
 }
@@ -632,7 +632,9 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y);
     // Fibres are paler than the film that holds them.
     tissue.albedo *= 0.55f + 0.9f * fibres;
-    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.22f * front + 0.10f + look.filmGlow * through * (0.35f + ahead)) + 1.1f * around);
+    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.40f * front + 0.16f + look.filmGlow * through * (0.45f + ahead)) + 1.6f * around);
+    // What so thin a tissue scatters is a little cooler than the tissue.
+    color *= mix(float3(0.80f, 1.0f, 1.10f), float3(1), saturate(film.wall + root));
     // Walls that are lost in a pixel are still as bright as firm tissue.
     color *= 1 + 1.6f * film.firm * film.lost;
     // Pearl, where one looks along it: a breath of rose and blue that changes with the angle and the thickness.
@@ -642,7 +644,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 between = normalize(frame.light.xyz + view);
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.
-    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.22f * film.margin * film.margin + 0.015f);
+    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.10f * film.margin + 0.02f);
     color += look.ember.rgb * warm;
 
     float3 seen = throughAir(color, in.place, frame, look);

@@ -257,13 +257,13 @@ public struct LookConfig: Codable, Equatable {
     /// Webs between limbs, and fans. Lengths count by the size with which a sheet began, unless it says otherwise.
     public struct Sheets: Codable, Equatable {
         /// How much of the light behind it the plain film keeps back.
-        public var density: Float = 0.16
+        public var density: Float = 0.26
         /// How much more its fibres do.
         public var fibres: Float = 1.5
         /// How brightly the key light shines through from behind.
-        public var glow: Float = 0.5
+        public var glow: Float = 1.1
         /// Strength of the pearly shimmer where one looks along it.
-        public var pearl: Float = 0.6
+        public var pearl: Float = 1.0
         /// Share of the key light that film keeps from what lies behind.
         public var shadow: Float = 0.3
         /// Width of a cell of the lace.
@@ -297,9 +297,9 @@ public struct LookConfig: Codable, Equatable {
         /// Radius of the beads at their ends, in radii of the hair.
         public var beadSize: Float = 1.4
         /// How brightly the beads shine.
-        public var beadLight: Float = 1.6
+        public var beadLight: Float = 2.8
         /// The colour of beads.
-        public var bead = SIMD3<Float>(0.45, 0.92, 1.0)
+        public var bead = SIMD3<Float>(0.22, 0.74, 1.0)
         /// Radius of buds at scale 1.
         public var budSize: Float = 0.10
         /// Share of the tips at rest that bear buds.

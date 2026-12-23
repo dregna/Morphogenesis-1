@@ -32,6 +32,10 @@ extension RenderTests {
         wanted.film.bloom = 1
         wanted.glow.ember = SIMD3(1, 0.5, 0.25)
         #expect(try look(#"{"film":{"bloom":1},"glow":{"ember":[1,0.5,0.25]}}"#) == wanted)
+        // Files from before there were sheets have none of their parts.
+        var parts = try JSONSerialization.jsonObject(with: JSONEncoder().encode(LookConfig())) as! [String: Any]
+        #expect(parts.removeValue(forKey: "sheets") != nil && parts.removeValue(forKey: "filaments") != nil)
+        #expect(try JSONDecoder().decode(LookConfig.self, from: JSONSerialization.data(withJSONObject: parts)) == LookConfig())
         for wrong in [#"{"film":{"blom":1}}"#, #"{"flim":{"bloom":1}}"#, #"{"flim":{}}"#, #"{"film":{"bloom":[1,2,3]}}"#, #"{"film":{"bloom":"much"}}"#] {
             #expect(throws: DecodingError.self) { try look(wrong) }
         }

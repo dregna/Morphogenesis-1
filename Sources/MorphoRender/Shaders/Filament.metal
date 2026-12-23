@@ -160,11 +160,14 @@ StrandSpot arcSpot(Limbs limbs, Sheet sheet, uint index, float t, const device L
     float across = 0.5f + 0.5f * sin(0.5f * M_PI_F * turned), hang = min(0.5f * length(middle.across), 0.6f * s) * (0.75f + 0.3f * h.y);
     float lean = 0.35f * (h.z - 0.5f) * (across - 0.5f);
     float d = max(s - hang * (cos(0.5f * M_PI_F * turned) + lean) + 1.2f * sheet.state.size * past, 0.02f * s);
-    SheetPoint point = sheetPoint(limbs, sheet, across, d, max(edgeAt(limbs, sheet, across, look), d));
+    float edge = edgeAt(limbs, sheet, across, look);
+    SheetPoint point = sheetPoint(limbs, sheet, across, d, max(edge, d));
     StrandSpot spot;
     spot.place = point.place;
     float there = smoothstep(0.1f, 1.3f, (sheet.length - s) / arcStep(sheet));
     spot.radius = look.ribGirth * sheet.state.size * (0.55f + 0.35f * h.w) * mix(0.55f, 1.0f, x * x) * there * (1 - 0.9f * past);
+    // Beyond the margin there is nothing left that it could lie in.
+    spot.radius *= smoothstep(-0.05f, 0.25f, (edge - d) / sheet.record.gauge + 1.2f * past * sheet.state.size / sheet.record.gauge);
     // It sinks into the skin.
     if (past > 0) {
         Limb limb = limbAt(limbs, point.rest.isB ? sheet.record.limbB : sheet.record.limbA);
@@ -392,6 +395,8 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
 struct BeadVertex {
     float4 position [[position, invariant]];
     float3 place;
+    /// The way a bud points.
+    float3 axis [[flat]];
     float2 spot;
     float radius, coverage, heat [[flat]];
     float cool [[flat]], light [[flat]];
@@ -404,6 +409,7 @@ BeadVertex beadCorner(uint index, float3 center, float radius, float share, cons
     v.coverage = radius > 0 ? min(pixels / least, 1.0f) * share : 0;
     v.radius = radius > 0 ? max(pixels, least) / size : 0;
     v.spot = float2(index & 1 ? 1 : -1, index & 2 ? 1 : -1);
+    v.axis = 0;
     float3 toward = -normalize(center), right = normalize(cross(frame.up.xyz, toward)), up = cross(toward, right);
     v.place = center + v.radius * (1.1f * v.spot.x * right + 1.1f * v.spot.y * up + 0.7f * toward);
     v.spot *= 1.1f;
@@ -444,8 +450,9 @@ vertex BeadVertex budVertex(uint index [[vertex_id]], uint instance [[instance_i
     float around = 2.39996f * float(item.index);
     float3 out = cos(around) * normal + sin(around) * cross(along, normal);
     float sound = (1 - life.growing) * (1 - smoothstep(0.0f, 0.3f, life.decay)) * (1 - life.ending) * smoothstep(0.0f, 0.02f, life.vigor);
-    float radius = look.budSize * scale * (0.6f + 0.6f * h.y) * sound;
-    BeadVertex v = beadCorner(index, here.place + out * (here.radius + 0.6f * radius) + along * 0.4f * radius, radius, item.share, frame);
+    float radius = look.budSize * scale * (0.45f + 0.75f * h.y * h.y) * sound;
+    BeadVertex v = beadCorner(index, here.place + out * (here.radius + 0.25f * radius) + along * 0.4f * radius, radius, item.share, frame);
+    v.axis = normalize(out + 0.8f * along);
     v.heat = 0.25f * look.glow * smoothstep(0.2f, 0.9f, life.glow) * h.z;
     v.cool = 0;
     v.light = 1;
@@ -469,11 +476,15 @@ fragment float4 beadFragment(BeadVertex in [[stage_in]], constant FrameUniforms 
         tissue.albedo = look.bead.rgb;
         tissue.emission = look.bead.rgb * look.beadLight * in.light * (0.35f + 0.65f * (1 - dot(spot, spot)));
     } else if (in.limb != noLimb) {
-        // Folded like a bud, and warm at the seams.
-        float fold = 0.5f + 0.5f * cos(9 * atan2(spot.y, spot.x) + 5 * length(spot));
-        tissue.albedo = mix(look.champagne.rgb, look.pearl.rgb, 0.4f + 0.6f * fold);
-        tissue.openness = 0.7f + 0.3f * fold;
-        tissue.emission = emberColor(in.heat, look) * (1.2f - fold);
+        // A few leaves close over each other in a spiral toward its tip. Warmth shows between them.
+        float3 first = normalize(cross(in.axis, abs(in.axis.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0))), second = cross(in.axis, first);
+        float high = dot(normal, in.axis), around = atan2(dot(normal, second), dot(normal, first)) / (2 * M_PI_F);
+        float leaf = fract(3 * around + 0.62f * high + in.light), seam = smoothstep(0.0f, 0.16f, leaf) * (1 - 0.35f * leaf);
+        // Around the tip they are too close to be told apart.
+        seam = mix(seam, 0.7f, smoothstep(0.9f, 1.0f, abs(high)));
+        tissue.albedo = mix(mix(look.champagne.rgb, look.gold.rgb, 0.35f), mix(look.ivory.rgb, look.pearl.rgb, 0.5f + 0.5f * high), seam);
+        tissue.openness = 0.55f + 0.45f * seam;
+        tissue.emission = emberColor(in.heat, look) * (1.25f - seam) * (0.5f + 0.5f * smoothstep(-0.4f, 1.0f, high));
     }
     return litTissue(tissue, in.place, normal, normal, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }

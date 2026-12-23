@@ -76,15 +76,18 @@ private final class SheetReader {
     }
 
     /// For each item the places on its axis.
-    func strands(_ items: [StrandItem], points: Int = 32) throws -> [ArraySlice<StrandPoint>] {
+    func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0) throws -> [ArraySlice<StrandPoint>] {
         let store = renderer.sheetStore, device = renderer.device
         let all = store.sheets.map { SheetItem(sheet: UInt32($0.index), share: 1) }
         let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
         let input = device.makeBuffer(bytes: items, length: items.count * MemoryLayout<StrandItem>.stride)!
         let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!
-        let flows = [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: 0, own: 0, reach: 1, fade: 1), count: renderer.store.indexCount)
+        let flows = [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: power, own: power, reach: 1, fade: 1), count: renderer.store.indexCount)
         let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
         let found = try work(items.count * (points + 1), StrandPoint.self) { encoder, _ in
+            var frame = frame
+            frame.beatPart = beatPart
+            encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
             var grid = StrandGrid(points: UInt32(points), sides: 4), look = LookUniforms(LookConfig())
             encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
             encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
@@ -293,5 +296,44 @@ extension RenderTests {
         for (one, other) in zip(renderer.store.limbs, fresh.store.limbs) {
             #expect(one.id == other.id && abs(one.record.life.ending - other.record.life.ending) <= 0.05)
         }
+    }
+
+    /// As crests of energy pass, the folds of a sheet fill a little. Where it is held it does not move, nor does it where all is dormant.
+    @Test(.enabled(if: hasGPU, noGPU)) func sheetsBreatheOnlyWhereTheyAreFree() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 500)
+        try reader.take(organism)
+        let fans = Array(reader.renderer.sheetStore.sheets.filter { $0.key.isFan && $0.record.now.vitality > 0.5 }.prefix(20))
+        let items = fans.flatMap { fan in (0..<13).map { StrandItem(owner: UInt32(fan.index), kind: StrandItem.rib, index: UInt32($0), share: 1) } }
+        let still = try reader.strands(items), dormant = try reader.strands(items, beatPart: 0.4)
+        var most = 0.0
+        for (a, b) in zip(still, dormant) { #expect(zip(a, b).allSatisfy { $0.place.vector == $1.place.vector }) }
+        for part: Float in [0, 0.2, 0.4, 0.6, 0.8] {
+            for (index, rib) in try reader.strands(items, power: 1, beatPart: part).enumerated() {
+                let size = Double(fans[index / 13].record.now.size), moved = zip(rib, still[index]).map { simd_distance($0.place.vector, $1.place.vector) / size }
+                #expect(moved[0] < 1e-5 && moved[1] < 1e-5)
+                #expect(moved.max()! < 0.3)
+                most = max(most, moved.max()!)
+            }
+        }
+        #expect(most > 0.005, "\(most) of their size")
+    }
+
+    /// If a frame is lost with what was to be uploaded, a whole scene brings all sheets back as they should be.
+    @Test(.enabled(if: hasGPU, noGPU), .timeLimit(.minutes(1))) func sheetsComeBackAfterALostFrame() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice()), reader = try SheetReader(device: device), fresh = try SheetReader(device: device)
+        let organism = grown(seed: 1, to: 300), renderer = reader.renderer
+        renderer.profile.width = 64
+        renderer.profile.height = 64
+        try reader.take(organism)
+        renderer.injected.execution = RenderError.failed("a test")
+        _ = try Offscreen.render(renderer, pose: nearPose, light: noon, simTime: organism.time)
+        renderer.injected.execution = nil
+        #expect(renderer.revision == nil)
+        for each in [reader, fresh] { try each.take(organism) }
+        func places(_ reader: SheetReader) throws -> [SIMD4<Float>] {
+            try reader.places(reader.renderer.sheetStore.sheets.flatMap { sheet in [Float(0.2), 0.7].map { SIMD4($0, 0.5 * sheet.record.gauge, Float(sheet.index), 0) } })
+        }
+        #expect(renderer.sheetStore.sheets.map(\.key) == fresh.renderer.sheetStore.sheets.map(\.key))
+        #expect(try places(reader) == places(fresh))
     }
 }

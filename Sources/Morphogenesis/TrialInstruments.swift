@@ -81,7 +81,9 @@ extension Trial {
 
     func testInstruments(wasBornHere: Bool) {
         func shown() -> (panel: Bool, research: Bool) { main { (bench.panel != nil, bench.research != nil) } }
-        if shown() != (false, false) { pressAtPicture("h") }
+        // As after a start with nothing asked for: Research is put away by its own key, or H would bring it back instead of the panel.
+        if shown().research { pressAtPicture("r") }
+        if shown().panel { pressAtPicture("h") }
         check("nothing is before the picture", shown() == (false, false) && main { bench.subviews.count } == 1)
         cost("without instruments")
         main { (bench.isLate, bench.isCramped) = (options.fault == .numbers, options.fault == .clipped) }

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     init(options: LaunchOptions) { self.options = options }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.make(target: self, action: #selector(choose(_:)))
         guard let device = MTLCreateSystemDefaultDevice() else { return fail(RenderError.noDevice) }
         do {
@@ -74,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.collectionBehavior = [.fullScreenPrimary]
         window.contentMinSize = NSSize(width: 320, height: 180)
         window.isReleasedWhenClosed = false
+        // The system would remember a bar for tabs that somebody has once made it show, and take its height from the picture for good.
+        window.tabbingMode = .disallowed
         window.contentView = bench
         window.autorecalculatesKeyViewLoop = true
         window.delegate = self

@@ -85,6 +85,8 @@ extension Trial {
         if shown().research { pressAtPicture("r") }
         if shown().panel { pressAtPicture("h") }
         check("nothing is before the picture", shown() == (false, false) && main { bench.subviews.count } == 1)
+        let (room, taken) = main { (view.window.map { $0.contentRect(forFrameRect: $0.frame).size } ?? .zero, bench.frame.size) }
+        check("and it has all of the window", room == taken, "\(Int(taken.width)) × \(Int(taken.height)) of \(Int(room.width)) × \(Int(room.height))")
         cost("without instruments")
         main { (bench.isLate, bench.isCramped) = (options.fault == .numbers, options.fault == .clipped) }
         pressAtPicture("h")

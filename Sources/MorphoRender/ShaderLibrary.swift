@@ -4,7 +4,7 @@ import Metal
 /// The shaders, compiled from their sources when they are needed: there is no offline compiler.
 enum ShaderLibrary {
     /// In the order in which they build on each other.
-    static let files = ["Common", "Noise", "Skin", "Shadow", "Material", "Ring", "Collar", "Tube", "Hair", "Membrane", "Filament", "Occlusion", "Post"]
+    static let files = ["Common", "Noise", "Skin", "Shadow", "Material", "Ring", "Collar", "Tube", "Hair", "Membrane", "Filament", "Occlusion", "Post", "Present"]
 
     struct CompileError: Error, CustomStringConvertible {
         let description: String

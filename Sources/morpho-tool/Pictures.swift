@@ -1,19 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
-import ImageIO
 import MorphoRender
-import UniformTypeIdentifiers
-
-/// Writes pictures as PNG or, by the name of the file, as JPEG.
-func write(_ image: CGImage, to url: URL) throws {
-    let isJPEG = ["jpg", "jpeg"].contains(url.pathExtension.lowercased()), kind = isJPEG ? UTType.jpeg : UTType.png
-    guard let destination = CGImageDestinationCreateWithURL(url as CFURL, kind.identifier as CFString, 1, nil) else {
-        throw RenderError.failed("cannot write to \(url.path)")
-    }
-    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { throw RenderError.failed("cannot write to \(url.path)") }
-}
 
 /// Many small pictures in rows on one, in the order of time.
 func contactSheet(_ images: [CGImage], columns: Int, width: Int) throws -> CGImage {

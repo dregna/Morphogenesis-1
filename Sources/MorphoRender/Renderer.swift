@@ -173,6 +173,9 @@ public final class Renderer {
                        Self.depthState(device, .greater, writes: false))
     }
 
+    /// For a window, with the same shaders.
+    public func presenter() throws -> Presenter { try Presenter(device: device, library: library) }
+
     private static func flowBuffer(_ device: MTLDevice, count: Int) throws -> MTLBuffer {
         guard let buffer = device.makeBuffer(length: count * MemoryLayout<LimbFlow>.stride, options: .storageModeShared) else {
             throw RenderError.outOfMemory("the energy of limbs")

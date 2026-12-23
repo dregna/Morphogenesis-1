@@ -1,6 +1,6 @@
 /// How much a frame may cost. Never bears on the organism.
-public struct RenderProfile: Equatable {
-    public enum Kind: String, CaseIterable { case development, interactive, exhibition }
+public struct RenderProfile: Equatable, Sendable {
+    public enum Kind: String, CaseIterable, Codable, Sendable { case development, interactive, exhibition }
 
     public let kind: Kind
     /// Internal resolution.

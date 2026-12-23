@@ -30,13 +30,6 @@ public enum Offscreen {
         if let error = commands.error { throw RenderError.failed("the GPU gave up: \(error.localizedDescription)") }
         var pixels = [UInt8](repeating: 0, count: 4 * width * height)
         texture.getBytes(&pixels, bytesPerRow: 4 * width, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4 * width,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: info),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
-            throw RenderError.failed("no image of \(width) × \(height) can be made")
-        }
-        return image
+        return try PictureFile.image(pixels: Data(pixels), width: width, height: height)
     }
 }

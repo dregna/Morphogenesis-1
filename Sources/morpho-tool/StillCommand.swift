@@ -124,7 +124,7 @@ struct StillCommand {
                 try film(of: organism, from: view, light: light, with: renderer, builder: builder, to: out)
                 continue
             }
-            try write(image, to: out)
+            try PictureFile.write(image, to: out)
             var times = [renderer.stats.gpuTime], cullTimes = [renderer.stats.cullTime]
             for index in 0..<repeats {
                 // In one piece, as in a window, since the times are those of one frame.
@@ -161,7 +161,7 @@ struct StillCommand {
             pose.forward = rotation.act(start.forward)
             let image = try Offscreen.render(renderer, pose: pose, light: light, simTime: organism.time)
             let name = out.deletingPathExtension().lastPathComponent + String(format: "-%03d.png", index)
-            try write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
+            try PictureFile.write(image, to: out.deletingLastPathComponent().appendingPathComponent(name))
         }
     }
 }

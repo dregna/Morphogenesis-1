@@ -129,13 +129,13 @@ struct JourneyCommand {
             try writer?.append(image)
             if isDue {
                 nextPicture += every
-                if let stills { try write(image, to: stills.appendingPathComponent(String(format: "%04d.jpg", picture))) }
+                if let stills { try PictureFile.write(image, to: stills.appendingPathComponent(String(format: "%04d.jpg", picture))) }
                 if sheet != nil { images.append(try contactSheet([image], columns: 1, width: 640)) }
                 picture += 1
             }
         }
         try writer?.finish()
-        if let sheet { try write(contactSheet(images, columns: columns, width: 480), to: sheet) }
+        if let sheet { try PictureFile.write(contactSheet(images, columns: columns, width: 480), to: sheet) }
         let (costs, counts) = (journey.costs, journey.counts)
         print(statistics.text)
         print(String(format: "costs: step %.2f ms per simulated tick, look %.1f ms and world %.1f ms each of %d, director %.3f ms per frame, %.2f ms at most",

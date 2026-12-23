@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import MorphoCore
 import simd
@@ -39,7 +38,7 @@ struct GrowCommand {
 
     func run() throws {
         let organism = Organism(seed: seed, config: config)
-        let baseline = Self.footprint()
+        let baseline = Machine.footprint()
         let ticks = Int((duration / config.timeStep).rounded())
         print("seed \(seed), \(duration) s simulated; births, deaths and regenerations are per row, "
             + "births include regenerations")
@@ -70,7 +69,7 @@ struct GrowCommand {
                 decimal(100 * Double(now.engulfed) / Double(max(now.living, 1)), 0), decimal(Self.extent(organism), 1),
                 decimal(organism.root.length, 1), decimal(organism.root.radius, 2), decimal(now.totalEnergy, 0),
                 decimal(now.income, 1), decimal(now.meanVigor, 2), whole(now.membranes), whole(now.fans),
-                decimal(total / Double(steps), 2), decimal(slowest, 1), decimal(Double(Self.footprint() - baseline) / 1_048_576, 0),
+                decimal(total / Double(steps), 2), decimal(slowest, 1), decimal(Double(Machine.footprint() - baseline) / 1_048_576, 0),
             ]))
             fflush(stdout)
             before = now
@@ -89,17 +88,5 @@ struct GrowCommand {
 
     private static func line(_ cells: [String]) -> String {
         cells.map { String(repeating: " ", count: max(0, 8 - $0.count)) + $0 }.joined(separator: " ")
-    }
-
-    /// Memory the system charges to this process, in bytes.
-    private static func footprint() -> Int {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
     }
 }

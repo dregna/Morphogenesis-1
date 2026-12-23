@@ -10,7 +10,7 @@ let package = Package(
         .target(name: "MorphoRender", dependencies: ["MorphoCore", "MorphoCamera"], resources: [.copy("Shaders")]),
         .target(name: "MorphoLive", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),
         .executableTarget(name: "Morphogenesis", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
-        .executableTarget(name: "morpho-tool", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),
+        .executableTarget(name: "morpho-tool", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
         .testTarget(name: "MorphoCoreTests", dependencies: ["MorphoCore"], resources: [.copy("Fixtures")]),
         .testTarget(name: "CameraTests", dependencies: ["MorphoCore", "MorphoCamera"]),
         .testTarget(name: "RenderTests", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),

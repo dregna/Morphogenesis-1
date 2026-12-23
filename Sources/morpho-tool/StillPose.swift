@@ -110,14 +110,22 @@ enum StillPose {
             let points = (0...6).flatMap { step in [0.82, 1.0].map { fan.point(along: min(max(u + 0.03 * Double(step - 3), 0), 1), out: $0, on: limb) } }
             return Self.clearView(of: points, size: 1.2, in: organism, aspect: aspect)
         case .web(let n):
-            let webs = organism.membranes.sorted { ($0.size * $0.rangeA.length, $1.id) > ($1.size * $1.rangeA.length, $0.id) }
-            guard !webs.isEmpty else { return StillPose.whole.pose(in: organism, aspect: aspect) }
-            let web = webs[min(n, webs.count - 1)], a = organism.branch(id: web.branchA)!, b = organism.branch(id: web.branchB)!
-            let points = (0...6).flatMap { step in
-                let places = web.places(at: Double(step) / 6), from = a.sample(at: places.a).position, to = b.sample(at: places.b).position
-                return [0.1, 0.5, 0.9].map { from + (to - from) * $0 }
+            // By how much of it is to be seen between the limbs.
+            func ends(_ web: Membrane, _ part: Double) -> (SIMD3<Double>, SIMD3<Double>, Double, Double) {
+                let a = organism.branch(id: web.branchA)!, b = organism.branch(id: web.branchB)!, places = web.places(at: part)
+                return (a.sample(at: places.a).position, b.sample(at: places.b).position, a.tissueRadius(at: places.a), b.tissueRadius(at: places.b))
             }
-            return Self.clearView(of: points, size: 1.1, in: organism, aspect: aspect)
+            let webs = organism.membranes.map { web -> (Membrane, Double) in
+                let (from, to, low, high) = ends(web, 1)
+                return (web, max(simd_distance(from, to) - low - high, 0) * web.rangeA.length)
+            }.sorted { ($0.1, $1.0.id) > ($1.1, $0.0.id) }
+            guard !webs.isEmpty else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            let web = webs[min(n, webs.count - 1)].0
+            let points = (2...5).flatMap { step -> [SIMD3<Double>] in
+                let (from, to, low, high) = ends(web, Double(step) / 6), width = max(simd_distance(from, to), 1e-9)
+                return [0.1, 0.5, 0.9].map { from + (to - from) * (low + (width - low - high) * $0) / width }
+            }
+            return Self.clearView(of: points, size: 1.7, in: organism, aspect: aspect)
         case .tip(let n):
             let limb = Self.pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
             let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }

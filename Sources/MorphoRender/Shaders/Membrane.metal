@@ -216,15 +216,31 @@ float2 forkOf(Sheet sheet, int k) {
     return float2(start, smoothstep(0.0f, 1.0f, (reach - start) / (1.6f * sheet.record.gauge)));
 }
 
+/// Whether a rib of a fan holds the margin out. The others end where it hangs, so scallops are of uneven length.
+bool isPost(Sheet sheet, int k) {
+    return k <= 0 || k >= ribCount - 1 || (k + int(sheet.record.seed & 3)) % 4 == 0 || chanceOf(sheet, k, 5).x > 0.72f;
+}
+
+/// The posts on either side of a place, in ribs.
+int2 postsAround(Sheet sheet, float place) {
+    int low = min(int(place), ribCount - 2), high = low + 1;
+    while (!isPost(sheet, low)) low--;
+    while (!isPost(sheet, high)) high++;
+    return int2(low, high);
+}
+
 /// How far out the sheet ends. Ribs hold the margin, and between them it hangs back.
 float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look) {
     if (sheet.isFan) {
         FanLine line = fanLine(sheet, across);
         float place = saturate(across) * (ribCount - 1);
-        int k = min(int(place), ribCount - 2);
-        float x = place - k, width = sheet.posts->widths[k];
-        float y = fract(2 * x), forked = forkOf(sheet, k).y;
-        float back = mix(4 * x * (1 - x), 2 * y * (1 - y), forked) * (0.75f + 0.5f * chanceOf(sheet, k, 4).x);
+        int2 posts = postsAround(sheet, place);
+        float x = (place - posts.x) / float(posts.y - posts.x), width = 0;
+        for (int k = posts.x; k < posts.y; k++) width += sheet.posts->widths[k];
+        // Not the same on both sides.
+        float4 h = chanceOf(sheet, posts.x, 4);
+        x = pow(x, exp2(0.8f * (h.y - 0.5f)));
+        float back = 4 * x * (1 - x) * (0.7f + 0.6f * h.x);
         return line.reach - min(look.scallop * width * back, 0.4f * line.reach);
     }
     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F;
@@ -240,8 +256,8 @@ float foldAt(Sheet sheet, float across, float out, float edge, float spread) {
     float f = x - k, a = chanceOf(sheet, k, 7).x - 0.5f;
     float belly = 0.35f * width * a * sin(M_PI_F * f) * v * (1 - 0.35f * sheet.state.tension);
     float4 h = fractions(sheet.record.seed) * 2 * M_PI_F;
-    float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.02f);
-    float ruffle = 0.40f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.17f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
+    float phase = x + 0.35f * sin(1.1f * x + h.x), surplus = sqrt(0.618f * saturate(sheet.state.ruffle) + 0.05f);
+    float ruffle = 0.55f * v * v * v * sin(M_PI_F * 1.24f * phase + h.y) + 0.17f * pow(v, 6.0f) * sin(M_PI_F * 3.1f * phase + h.z);
     float bow = sheet.isFan ? 0 : 0.10f * spread * sin(M_PI_F * across) * (h.w > M_PI_F ? 1 : -1) * smoothstep(0.0f, 1.0f, v) * (1 - 0.4f * sheet.state.tension);
     return clamp(belly + min(width, 2 * sheet.state.size) * surplus * ruffle + bow, -1.5f * sheet.state.size, 1.5f * sheet.state.size);
 }
@@ -428,6 +444,8 @@ Tissue sheetTissue(Sheet sheet, constant FrameUniforms &frame, constant LookUnif
     tissue.albedo = mix(mix(look.pearl.rgb, look.ivory.rgb, mature), look.champagne.rgb, old);
     tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.45f, 0.6f * fading);
     tissue.emission = 0;
+    // Thin tissue lets through much of the light that falls on it.
+    tissue.albedo *= float3(0.72f, 0.68f, 0.62f);
     tissue.openness = 1;
     tissue.translucency = 1.3f;
     tissue.sheen = look.sheen * mix(2.0f, 1.0f, mature);
@@ -452,6 +470,8 @@ struct Film {
     float height;
     /// Fibres in the film, and slow clouds in how dense it is.
     float fibres, cloud;
+    /// Nearness of a cord, where film thickens.
+    float wall;
     /// Near the margin 1, and further in 0.
     float margin;
     /// How fine the lace is for the eye: 1 where its cells are lost in a pixel.
@@ -467,13 +487,13 @@ float fibresAt(Sheet sheet, float across, float out, float spread, texture2d<flo
     if (!sheet.isFan) {
         float2 spot = float2(out, across * spread) / (3.2f * gauge);
         spot.x += 0.35f * (across - 0.5f) * (across - 0.5f) * spread / gauge;
-        return 0.6f * tangle.sample(tissueSampler, spot + offset).r + 0.5f * tangle.sample(tissueSampler, spot * 2.3f + offset.yx).r;
+        return 0.7f * tangle.sample(tissueSampler, spot * 0.5f + offset).r + 0.5f * tangle.sample(tissueSampler, spot * 2.3f + offset.yx).r;
     }
     // Twice as many for each doubling of the width, which follows from the place alone.
     float level = log2(max(spread / gauge, 0.25f)), whole = floor(level), t = smoothstep(0.2f, 0.8f, level - whole), sum = 0;
     for (int i = 0; i < 2; i++) {
         float2 spot = float2(across * exp2(whole + i) * 0.45f, 0.30f * out / gauge) + offset;
-        float found = 0.6f * tangle.sample(tissueSampler, spot).r + 0.5f * tangle.sample(tissueSampler, float2(1.9f, 2.3f) * spot + 0.37f).r;
+        float found = 0.7f * tangle.sample(tissueSampler, spot * 0.5f).r + 0.5f * tangle.sample(tissueSampler, float2(1.9f, 2.3f) * spot + 0.37f).r;
         sum += (i == 0 ? 1 - t : t) * found;
     }
     return sum;
@@ -484,7 +504,8 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     float gauge = sheet.record.gauge, cell = look.laceCell * gauge;
     Film film;
     float back = in.edge - in.out, band = look.laceWidth * min(in.edge, 5 * gauge);
-    film.margin = 1 - smoothstep(0.0f, 1.0f, back / max(band, 1e-6f));
+    float inward = back / max(band, 1e-6f);
+    film.margin = 1 - smoothstep(0.0f, 1.0f, inward);
     // The texture has eight cells on a side.
     float3 spot = in.rest / (8 * cell);
     spot += 0.035f * sin(spot.yzx * 9 + 2) + fractions(sheet.record.seed).xyz;
@@ -497,13 +518,14 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     float worn = sheet.state.perforation * look.laceWear, v = saturate(in.out / max(in.edge, 1e-6f));
     film.cloud = lace.sample(tissueSampler, spot * 0.37f + 0.2f, level(2.5f)).g;
     // How far the tissue has drawn together into cords. This has no steps, so the cords have none.
-    float open = film.margin * (0.75f + 0.4f * sheet.state.perforation) + smoothstep(0.35f, 0.95f, worn + 1.6f * (film.cloud - 0.5f) + 0.35f * (v - 0.5f))
-        + 1.2f * sheet.state.tear * smoothstep(0.4f, 0.6f, film.cloud + 0.3f * v);
+    // It spreads from the margin inward, in tongues, so that all cords hang together.
+    float open = 1 - smoothstep(0.1f, 1.25f, inward - 2.2f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
     open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
     // Half the thickness of a wall, as a share of a cell.
-    float thick = mix(0.17f, 0.10f, open), firm = thick * smoothstep(0.12f, 0.55f, open);
+    float thick = 0.085f + 0.05f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
     // Between them each cell opens by itself, from its middle.
-    float hole = mix(0.7f, 1.1f * thick, smoothstep(0.3f, 0.75f, open + 0.5f * (chance - 0.5f)));
+    float hole = mix(0.7f, 1.3f * thick, smoothstep(0.45f, 0.85f, open + 0.6f * (chance - 0.5f)));
+    film.wall = open * (1 - smoothstep(0.0f, 2.6f * thick, wall));
     float soft = max(0.7f * print, 0.02f);
     film.open = open > 0.02f ? smoothstep(hole - soft, hole + soft, wall) : 0;
     film.firm = firm > 0 ? 1 - smoothstep(firm - soft, firm + soft, wall) : 0;
@@ -511,10 +533,6 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     film.height = cell * firm * sqrt(r * (2 - r));
 
     film.fibres = fibresAt(sheet, in.across, in.out, in.spread, tangle);
-    // What comes out of the skin of the limb are its own strands, which part and thin out into film.
-    float root = 1 - smoothstep(-0.1f, look.rootReach, in.skin), strand = smoothstep(1.05f - 1.1f * root, 1.25f - 1.1f * root, film.fibres);
-    film.firm = max(film.firm, strand * step(0.01f, root));
-    film.height = max(film.height, 0.03f * gauge * strand * film.fibres);
     return film;
 }
 
@@ -558,7 +576,7 @@ fragment float4 sheetFirmFragment(SheetFragment in [[stage_in]], constant FrameU
     float3 view = -normalize(in.place), smooth = facing(unit(in.normal, view), view), normal = facing(embossed(smooth, in.place, film.height), view);
     Tissue tissue = sheetTissue(sheet, frame, look);
     tissue.albedo *= 0.86f + 0.28f * saturate(film.fibres);
-    float amber = film.margin * film.margin * rimHeat(sheet, look) * 0.5f + in.heat;
+    float amber = (0.12f + film.margin * film.margin) * rimHeat(sheet, look) * 0.5f + in.heat;
     tissue.emission = emberColor(amber, look) * 0.6f;
     // What glows inside looks amber also in the light.
     tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.8f * amber));
@@ -587,7 +605,9 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
 
     // The thicker and the more aslant, the less gets through.
     float body = look.filmDensity * (0.55f + 0.9f * film.cloud) * (0.6f + 8 * sheet.state.thickness / max(sheet.state.size, 1e-6f));
-    body += look.fibreDensity * fibres + 0.35f * look.filmDensity * film.margin;
+    // Next to the limb it is as dense as that, and thins out from there.
+    float root = 1 - smoothstep(-0.1f, look.rootReach, in.skin);
+    body += look.fibreDensity * (1 + 2 * root) * fibres + 0.9f * root * root * root + 0.8f * film.wall;
     // It clings to what it meets.
     float2 pixel = in.position.xy;
     float behind = near / max(scene.read(uint2(pixel)), 1e-12f) - distance;

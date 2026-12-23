@@ -70,7 +70,8 @@ struct SheetChoice {
             add(StrandItem.rib, 13, length: reach + 2 * state.size, girth: girth)
             add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.15, 0.7, girth))
             add(StrandItem.rim, 12, length: 0.5 * reach, girth: girth)
-            add(StrandItem.thread, 25, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
+            add(StrandItem.root, 39, length: 3 * state.size, girth: 0.4 * girth, share: smooth(0.4, 1.2, girth))
+            add(StrandItem.thread, 13, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         } else {
             let step = 1.6 * record.gauge
             add(StrandItem.arc, min(Int(record.length / step) + 1, 40), length: 1.5 * sheet.bounds.reach, girth: girth, share: smooth(0.1, 0.5, girth))

@@ -2,7 +2,7 @@
 // fine hairs at growing tips. Each is a line of places that a kernel works out for every frame, and a
 // tube around it. Every one of them begins on a limb or a sheet, and its length and light follow theirs.
 
-constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7;
+constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7, strandRoot = 9;
 constant int mostPoints = 48;
 
 struct StrandItem {
@@ -32,61 +32,92 @@ struct StrandSpot {
     float root = 0;
 };
 
-/// Where a rib lies in its sheet at a distance from the limb. It comes out of the limb slantwise, sways a
-/// little on its way, and ends where the margin has its post.
-float ribAcross(Sheet sheet, float post, float d, float end, float4 h) {
-    float gauge = sheet.record.gauge, far = max(d, 0.0f) / gauge, sweep = sheet.record.kind == sheetEnd ? 0.0f : 1.5f + 0.8f * h.z;
-    float sway = 0.38f * (sin(0.55f * far + 6.28f * h.w) - 0.35f * sin(1.3f * far + 6.28f * h.x)) * smoothstep(0.0f, 2.0f, far);
-    float free = smoothstep(0.0f, 2.2f, (end - d) / gauge);
-    return saturate(post + (sway - sweep * exp(-0.55f * far)) * free * sin(M_PI_F * clamp(post, 0.06f, 0.94f)) / (ribCount - 1));
+/// Where a rib lies in its sheet at a distance from the limb. It comes out of the limb slantwise, sways on its
+/// way, and ends at its place on the margin. Neighbours sway alike, so they never cross.
+float ribAcross(Sheet sheet, float post, float d, float end) {
+    float gauge = sheet.record.gauge, far = max(d, 0.0f) / gauge, sweep = sheet.record.kind == sheetEnd ? 0.0f : 1.9f;
+    float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 12));
+    float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.3f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
+    float free = smoothstep(0.0f, 3.0f, (end - d) / gauge);
+    return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * sin(M_PI_F * clamp(post, 0.04f, 0.96f)) / (ribCount - 1));
 }
 
-/// A rib of a fan at the part `t` of its way. It comes out of the strands of the limb, runs along with them for a while,
-/// and lifts off into the sheet. `k` is its number; a fork leaves the rib on one side for the middle between two.
-StrandSpot ribSpot(Limbs limbs, Sheet sheet, uint k, bool isFork, float t, const device LimbFlow *flows, constant LookUniforms &look) {
-    const device SheetRecord &r = sheet.record;
-    Limb limb = limbAt(limbs, r.limbA);
-    float size = sheet.state.size, girth = look.ribGirth * size, last = ribCount - 1;
-    float4 h = chanceOf(sheet, int(k), isFork ? 11 : 12);
+/// Half the width of a strand on a limb as stout as this.
+float strandGirth(float radius, constant LookUniforms &look) { return 0.6f * weaveLevel(max(radius, 1e-5f), look).width.x; }
+
+/// The way of a rib, by the distance `d` from where it leaves the limb. Before that it runs along with the strands of the limb.
+struct RibWay {
+    FanBase base;
+    float end, leave;
+};
+
+RibWay ribWay(Limbs limbs, Limb limb, Sheet sheet, uint k, constant LookUniforms &look) {
+    float u = float(k) / (ribCount - 1);
+    RibWay way;
+    way.end = edgeAt(limbs, sheet, u, look);
+    way.base = fanBase(limbs, limb, sheet.record.azimuth, fanArc(sheet, ribAcross(sheet, u, 0, way.end)));
+    float4 course = sheet.record.courses[k];
+    way.leave = way.base.whole / max(sin(course.x) * cos(course.y), 0.35f);
+    return way;
+}
+
+/// How far along the limb a rib keeps company with its strands.
+float ribRun(Sheet sheet, RibWay way) {
+    return sheet.record.kind == sheetEnd ? 0.7f * max(way.base.arc - sheet.record.startA, 0.0f) + 1.5f * way.base.whole : 2.2f * way.base.whole + 0.3f * sheet.state.size;
+}
+
+/// `aside` is the angle about the limb at which it comes, relative to the sheet, and `lift` how high above the skin it lies.
+StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float d, float aside, float lift) {
+    float lean = sheet.record.courses[k].x;
+    float arc = max(way.base.arc + way.leave * max(cos(lean), 0.0f) - 0.92f * (way.leave - d), 0.0f);
+    FanBase there = fanBase(limbs, limb, sheet.record.azimuth, min(arc, limb.tip * limb.record.spacing));
+    // It winds toward the sheet as it comes.
+    float w = smoothstep(0.35f * way.leave, 2.0f * way.leave, d), turned = aside * (1 - 0.8f * smoothstep(-2 * way.leave, way.leave, d));
+    float3 onSkin = there.place + (there.radius + lift) * (cos(turned) * there.outside + sin(turned) * there.across);
+    SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, float(k) / (ribCount - 1), d, way.end), clamp(d, 0.0f, way.end), way.end);
     StrandSpot spot;
+    spot.place = mix(onSkin, point.place, w);
+    spot.root = 1 - smoothstep(0.0f, 2.5f, d / way.leave);
     spot.share = 1;
-    if (isFork) {
-        float2 fork = forkOf(sheet, int(k));
+    return spot;
+}
+
+/// A rib of a fan at the part `t` of its way, or a fork that leaves it for the middle between two, or one
+/// of the strands of the limb that come together in it. `index` is the number of the rib, for these three to each.
+StrandSpot ribSpot(Limbs limbs, Sheet sheet, uint index, uint kind, float t, const device LimbFlow *flows, constant LookUniforms &look) {
+    Limb limb = limbAt(limbs, sheet.record.limbA);
+    float size = sheet.state.size, girth = look.ribGirth * size, last = ribCount - 1;
+    float4 h = chanceOf(sheet, int(index), 11 + kind);
+    if (kind == strandFork) {
         bool fromRight = h.x > 0.5f;
-        float from = (float(k) + (fromRight ? 1 : 0)) / last, to = (float(k) + 0.5f) / last;
-        float end = edgeAt(limbs, sheet, to, look), d = mix(min(fork.x, end), end, t), y = saturate((d - fork.x) / (2.4f * r.gauge));
-        float4 left = chanceOf(sheet, int(k) + (fromRight ? 1 : 0), 12);
-        float across = mix(ribAcross(sheet, from, d, end, left), to, y * y * (3 - 2 * y));
-        SheetPoint point = sheetPoint(limbs, sheet, across, d, end);
-        spot.place = point.place;
-        float v = saturate(d / max(fanLine(sheet, to).reach, 1e-6f));
-        spot.radius = girth * 0.62f * mix(0.9f, 0.4f, v) * fork.y;
+        uint k = index + (fromRight ? 1 : 0);
+        RibWay way = ribWay(limbs, limb, sheet, k, look);
+        float to = (float(index) + 0.5f) / last, end = edgeAt(limbs, sheet, to, look), begin = max(forkOf(sheet, int(index)).x, 2.1f * way.leave);
+        float grown = smoothstep(0.0f, 1.0f, (end - begin) / (1.2f * sheet.record.gauge)), d = mix(min(begin, end), end, t);
+        float y = smoothstep(0.0f, 1.0f, (d - begin) / max(min(0.7f * (end - begin), 4 * sheet.record.gauge), 1e-6f));
+        StrandSpot spot = ribAt(limbs, limb, sheet, way, k, min(d, way.end), 0, 0);
+        SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, to, d, end), d, end);
+        spot.place = mix(spot.place, point.place, y);
+        float v = saturate(d / max(end, 1e-6f));
+        spot.radius = girth * mix(0.55f, 0.2f, saturate((d - begin) / max(end - begin, 1e-6f))) * grown;
         spot.heat = rimHeat(sheet, look) * pow(v, 6.0f) * 0.35f + 0.6f * sheetHeat(limbs, sheet, point.rest, d, flows, look);
         return spot;
     }
-    float u = float(k) / last, end = fanLine(sheet, u).reach;
-    float4 course = r.courses[k];
-    float start = ribAcross(sheet, u, 0, end, h);
-    FanBase base = fanBase(limbs, limb, r.azimuth, fanArc(sheet, start));
-    bool isEnd = r.kind == sheetEnd;
-    float leave = base.whole / max(sin(course.x) * cos(course.y), 0.35f), run = isEnd ? base.arc - r.startA + leave : 1.8f * base.whole + 0.3f * size;
-    float d = mix(-run, end, t);
-    // On the skin, a little to one side of the sheet or to the other.
-    float arc = max(base.arc + leave * max(cos(course.x), 0.0f) - 0.92f * (leave - d), 0.0f), aside = (k % 2 == 0 ? 1 : -1) * (0.15f + 0.5f * h.x);
-    if (isEnd) aside = 2.39996f * float(k);
-    FanBase there = fanBase(limbs, limb, r.azimuth, min(arc, limb.tip * limb.record.spacing));
-    float hold = isEnd ? 0.76f * there.whole : there.radius;
-    float3 onSkin = there.place + hold * (cos(aside) * there.outside + sin(aside) * there.across);
-    SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, u, d, end, h), max(d, 0.0f), end);
-    float w = smoothstep(0.35f * leave, 1.9f * leave, d), v = saturate(d / max(end, 1e-6f));
-    spot.place = mix(onSkin, point.place, w);
-    float rise = smoothstep(0.0f, isEnd ? 0.3f : 0.9f, (d + run) / run), stout = girth * (0.8f + 0.4f * h.y) * mix(1.0f, 0.42f, pow(v, 0.7f));
-    if (isEnd) stout = max(stout, 0.25f * there.whole * (1 - w));
-    // A short one is not stout.
-    spot.radius = min(stout, 0.3f * end) * rise;
-    if (!isEnd) spot.place -= (1 - w) * (1 - rise) * 1.2f * girth * (cos(aside) * there.outside + sin(aside) * there.across);
-    spot.root = 1 - smoothstep(0.0f, 2.5f, d / leave);
-    spot.heat = rimHeat(sheet, look) * pow(v, 6.0f) * 0.5f + sheetHeat(limbs, sheet, point.rest, max(d, 0.0f), flows, look);
+    bool isRoot = kind == strandRoot;
+    uint k = isRoot ? index / 3 : index, side = index % 3;
+    RibWay way = ribWay(limbs, limb, sheet, k, look);
+    float run = ribRun(sheet, way) * (isRoot ? 0.6f + 0.9f * h.x : 1), from = -run, to = isRoot ? min((2.0f + 1.5f * h.y) * way.leave, way.end) : way.end;
+    float d = mix(from, to, t), v = saturate(d / max(way.end, 1e-6f));
+    float strand = strandGirth(way.base.whole, look), rise = smoothstep(0.0f, 0.6f, (d + run) / run), aside;
+    if (sheet.record.kind == sheetEnd) aside = isRoot ? 2.1f * (float(side) - 1) + 1.2f * (h.z - 0.5f) + 0.5f * float(k) : 2.39996f * float(k);
+    else aside = isRoot ? (float(side) - 1 + 0.6f * (h.z - 0.5f)) * 0.75f : 0.5f * (h.z - 0.5f);
+    // On the limb it is one strand among others. It gets its girth as they come together.
+    float full = girth * (0.8f + 0.4f * h.y) * mix(1.0f, 0.3f, pow(v, 0.7f));
+    float radius = isRoot ? mix(strand, 0.5f * full, smoothstep(0.0f, 1.0f, d / way.leave)) : mix(strand, full, smoothstep(-0.8f * way.leave, 1.5f * way.leave, d));
+    radius = min(radius, 0.3f * way.end) * rise;
+    StrandSpot spot = ribAt(limbs, limb, sheet, way, k, d, aside, radius * mix(-1.1f, 0.25f, rise));
+    spot.radius = radius;
+    spot.heat = rimHeat(sheet, look) * pow(v, 6.0f) * 0.5f + sheetHeat(limbs, sheet, fanRest(limbs, limb, sheet, float(k) / last, max(d, 0.0f)), max(d, 0.0f), flows, look);
     return spot;
 }
 
@@ -99,7 +130,8 @@ StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookU
     float across, toPost;
     if (sheet.isFan) {
         across = (float(piece) + t) / (ribCount - 1);
-        toPost = min(min(t, 1 - t), mix(1.0f, abs(t - 0.5f), forkOf(sheet, int(piece)).y));
+        toPost = min(min(t, 1 - t), 1.0f);
+        toPost = isPost(sheet, int(piece) + (t > 0.5f ? 1 : 0)) ? toPost : 1;
     } else {
         across = 0.5f - 0.5f * cos(M_PI_F * (float(piece) + t) / webScallops);
         toPost = min(t, 1 - t);
@@ -151,8 +183,8 @@ struct ThreadRoot {
 
 ThreadRoot threadRoot(Limbs limbs, Sheet sheet, uint index, constant LookUniforms &look) {
     ThreadRoot root;
-    // The posts of a fan are its ribs and forks in turn; of a web, those between its scallops.
-    root.across = sheet.isFan ? float(index) / (2 * (ribCount - 1)) : 0.5f - 0.5f * cos(M_PI_F * float(index + 1) / webScallops);
+    // The posts of a web are those between its scallops.
+    root.across = sheet.isFan ? float(index) / (ribCount - 1) : 0.5f - 0.5f * cos(M_PI_F * float(index + 1) / webScallops);
     float edge = edgeAt(limbs, sheet, root.across, look), step = 0.15f * sheet.record.gauge;
     SheetPoint end = sheetPoint(limbs, sheet, root.across, edge, edge), before = sheetPoint(limbs, sheet, root.across, max(edge - step, 0.0f), edge);
     root.place = end.place;
@@ -192,7 +224,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         float around = 2.39996f * float(arm) + a.x;
         float3 out = cos(around) * normal + sin(around) * other, way = normalize(along * (1.0f - 0.10f * float(arm)) + out * (0.45f + 0.3f * a.y));
         float3 axis = normalize(cross(way, along) + 0.5f * (a.xyz - 0.5f));
-        float whole = look.sprayLength * scale * (0.55f + 0.45f * c.y) * awake * (1 - 0.07f * float(arm)), step = whole / count;
+        float whole = look.sprayLength * scale * (0.3f + 0.45f * c.y + 0.35f * b.w) * awake * (1 - 0.1f * float(arm)), step = whole / count;
         float3 place = here.place + out * here.radius * 0.7f;
         for (int i = 0; i <= count; i++) {
             float t = float(i) / count;
@@ -205,6 +237,8 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             if (t > 0.1f) pull += 4.2f * (m.xyz - 0.5f);
             if (t > 0.3f) pull += 4.0f * (b.xyz - 0.5f);
             if (t > 0.55f) pull += 4.5f * (c.xyz - 0.5f);
+            // The finer it is, the more it curls.
+            pull += (cross(way, normalize(c.xyz - 0.5f)) * (c.w > 0.5f ? 1 : -1)) * 4.0f * t;
             way = normalize(turnedBy(way, axis, -0.9f / count) + pull / count);
             place += way * step;
         }
@@ -219,7 +253,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             float4 h = chanceOf(sheet, int(item.index), 14);
             float reach = sheet.isFan ? fanLine(sheet, root.across).reach : sheet.length;
             float whole = look.threadLength * sheet.record.gauge * (0.3f + 1.3f * h.x * h.x) * step(0.35f, h.w) * smoothstep(1.0f, 3.0f, reach / sheet.record.gauge) * grown;
-            if (sheet.isFan && item.index % 2 == 1) whole *= 0.6f * smoothstep(0.7f, 1.0f, forkOf(sheet, int(item.index / 2)).y);
+            if (sheet.isFan && !isPost(sheet, int(item.index))) whole = 0;
             float3 way = root.forth, axis = normalize(root.aside + 0.6f * (h.yzw - 0.5f)), place = root.place;
             float sign = h.y > 0.5f ? 1 : -1;
             for (int i = 0; i <= count; i++) {
@@ -238,7 +272,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             for (int i = 0; i <= count; i++) {
                 float t = float(i) / count;
                 StrandSpot spot;
-                if (item.kind == strandRib || item.kind == strandFork) spot = ribSpot(limbs, sheet, item.index, item.kind == strandFork, t, flows, look);
+                if (item.kind == strandRib || item.kind == strandFork || item.kind == strandRoot) spot = ribSpot(limbs, sheet, item.index, item.kind, t, flows, look);
                 else if (item.kind == strandArc) spot = arcSpot(limbs, sheet, item.index, t, flows, look);
                 else spot = rimSpot(limbs, sheet, item.index, t, look);
                 places[i] = spot.place;
@@ -326,20 +360,16 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
     } else {
         Sheet sheet = sheetAt(sheets[in.owner], frame);
         tissue = sheetTissue(sheet, frame, look);
-        // Twisted of finer ones, as limbs are.
-        float angle = atan2(in.around.y, in.around.x), turn = in.along / max(in.radius, 1e-6f);
-        float a = 5 * angle + 0.55f * turn + 1.3f * sin(0.21f * turn), b = 4 * angle - 0.38f * turn + sin(0.17f * turn + 2);
-        float print = 6 * fwidth(in.along) / max(in.radius, 1e-6f) + 0.0f, seen = 1 - smoothstep(0.8f, 2.5f, print * 0.6f);
-        float first = 0.5f + 0.5f * cos(a), second = 0.5f + 0.5f * cos(b) - 0.25f, high = max(first, second);
-        float rise = first > second ? -0.5f * 5 * sin(a) : -0.5f * 4 * sin(b);
-        normal = normalize(smooth - look.relief * 0.35f * seen * rise * 0.35f * across);
-        // Where it still lies among those of the limb it is as they are.
-        float root = saturate(-in.cool);
-        tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.8f, 0.5f * root);
-        tissue.albedo = mix(tissue.albedo, look.gold.rgb, (0.45f + 0.4f * root) * seen * (1 - smoothstep(0.1f, 0.55f + 0.2f * root, high))) * (1 + 0.25f * in.tone);
-        tissue.openness = mix(1.0f, 0.55f + 0.45f * high, seen);
+        // It is woven as limbs are.
+        SkinPlace skin = { normalize(in.around), in.along + 7 * in.tone, in.radius };
+        Weave weave = ::weave(skin, skinReach(skin), float2(dot(view, across), dot(view, forth)) / max(dot(view, smooth), 0.3f), 0, scatter(in.owner, uint(1000 * (in.tone + 1))), look);
+        float high = smoothstep(-0.25f, 0.5f, weave.height), root = saturate(-in.cool);
+        normal = normalize(smooth - look.relief * weave.slope * across);
+        tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.8f, 0.6f * root);
+        tissue.albedo = mix(mix(tissue.albedo, look.gold.rgb * 0.8f, 0.45f + 0.3f * root), tissue.albedo, high) * (1 + 0.25f * in.tone + 0.1f * weave.tone);
+        tissue.openness = mix(0.5f, 1.0f, high);
         tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.5f * in.heat));
-        tissue.emission = emberColor(in.heat, look) * mix(0.55f, 1.0f, 1 - high * seen) * 0.8f;
+        tissue.emission = emberColor(in.heat, look) * mix(1.0f, 0.55f, high) * 0.8f;
     }
     return litTissue(tissue, in.place, normal, smooth, pixel, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }

@@ -177,7 +177,7 @@ public struct LookConfig: Codable, Equatable {
         /// The colour of its brightest places.
         public var core = SIMD3<Float>(1.0, 0.43, 0.07)
         /// Strength at growing tips.
-        public var tip: Float = 6
+        public var tip: Float = 4.5
         /// How far it reaches from there, at scale 1.
         public var reach: Float = 3
         /// How strongly it comes through strands, compared with the gaps between them.
@@ -259,7 +259,7 @@ public struct LookConfig: Codable, Equatable {
         /// How much of the light behind it the plain film keeps back.
         public var density: Float = 0.16
         /// How much more its fibres do.
-        public var fibres: Float = 0.9
+        public var fibres: Float = 1.5
         /// How brightly the key light shines through from behind.
         public var glow: Float = 0.5
         /// Strength of the pearly shimmer where one looks along it.
@@ -267,13 +267,13 @@ public struct LookConfig: Codable, Equatable {
         /// Share of the key light that film keeps from what lies behind.
         public var shadow: Float = 0.3
         /// Width of a cell of the lace.
-        public var laceCell: Float = 0.34
+        public var laceCell: Float = 0.27
         /// How far lace reaches in from the margin.
         public var laceWidth: Float = 0.35
         /// How readily worn tissue opens all over.
         public var laceWear: Float = 0.8
         /// How far the margin hangs back between two ribs, as a share of the distance between these.
-        public var scallop: Float = 0.42
+        public var scallop: Float = 0.3
         /// Radius of the ribs where they leave the limb, as a share of the present size of the sheet.
         public var ribGirth: Float = 0.065
         /// Radius of the cord along the margin, likewise.
@@ -293,9 +293,9 @@ public struct LookConfig: Codable, Equatable {
         /// Length of the hairs at growing tips, at scale 1.
         public var sprayLength: Float = 1.5
         /// Their radius at scale 1.
-        public var sprayGirth: Float = 0.007
+        public var sprayGirth: Float = 0.0045
         /// Radius of the beads at their ends, in radii of the hair.
-        public var beadSize: Float = 1
+        public var beadSize: Float = 1.4
         /// How brightly the beads shine.
         public var beadLight: Float = 1.6
         /// The colour of beads.

@@ -129,7 +129,7 @@ float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float
     float reach = look.glowReach * limb.scale;
     float awake = smoothstep(0.12f, 0.7f, life.glow);
     // Only while it grows: what rests has ends that are no tips.
-    float atTip = look.tipGlow * life.growing * exp(-max(tip - along, 0.0f) / reach) * (0.3f + 0.7f * awake);
+    float atTip = look.tipGlow * life.growing * exp(-max(tip - along, 0.0f) / min(reach, 0.22f * tip + 1e-4f)) * (0.3f + 0.7f * awake);
     float young = exp(-ticksSince(frame, limb.bornTick) * frame.timeStep / look.birthGlowTime);
     float atBase = exp(-along / reach) * young * look.birthGlow;
     float crest = crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power;

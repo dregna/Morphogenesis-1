@@ -61,7 +61,10 @@ final class FilamentPass {
         encoder.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         encoder.setFragmentBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 2)
         view.drawStrands(frame, slot: slot, pipeline: pipelines.strandShadow, pipelines: pipelines, shift: between, with: encoder)
+        // A sheet is not to shade itself.
+        encoder.setDepthBias(0, slopeScale: -3, clamp: 0)
         view.drawSheets(frame, slot: slot, pipeline: pipelines.sheetShadow, pipelines: pipelines, shift: between, with: encoder)
+        encoder.setDepthBias(0, slopeScale: 0, clamp: 0)
     }
 
     /// `encoder` has the uniforms of the frame for its fragments.

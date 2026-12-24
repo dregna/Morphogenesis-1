@@ -18,7 +18,7 @@ import MorphoRender
 struct BenchmarkCommand {
     /// Structures that have to be there: limbs, dead or alive, as long as something is left of them.
     private static let populations = ["01": 100, "02": 1000, "03": 5000, "04": 10_000]
-    /// The usual life has some 2500 to 4600 of them, so more take a richer world.
+    /// A usual life of 1000 s and more has some 1000 to 4700 of them, so more take a richer world.
     private static func config(_ test: String) -> SimConfig {
         var config = SimConfig.standard
         guard test == "03" || test == "04" else { return config }

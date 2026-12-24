@@ -52,6 +52,8 @@ struct SoakCommand {
     struct Row: Codable {
         var age = 0.0
         var living = 0, active = 0, dormant = 0, buds = 0, dead = 0, present = 0, ever = 0, webs = 0, fans = 0, generation = 0
+        /// The most since the row before, looked at once for every second of life.
+        var mostLiving = 0, mostPresent = 0
         /// Since the row before.
         var births = 0, regenerations = 0, deaths = 0, collapses = 0, retired = 0
         var vigour = 0.0, income = 0.0
@@ -66,7 +68,12 @@ struct SoakCommand {
     }
 
     struct Report: Codable {
-        var seed: UInt64, isUsualLife: Bool, duration: Double, machine: Machine, rows: [Row], digest: String
+        var seed: UInt64, isUsualLife: Bool
+        /// Only of a life that is not usual.
+        var settings: SimConfig?
+        /// What was wished, and the age at the last row. The two differ if the run was broken off.
+        var duration: Double, reached = 0.0, isFinished = false
+        var machine: Machine, rows: [Row] = [], digest = ""
     }
 
     func run() throws {
@@ -80,10 +87,10 @@ struct SoakCommand {
         defer { try? store.endSession() }
 
         let scene = hasScene ? try Scene() : nil, machine = Machine(scene?.renderer.device)
-        // One update of the scene for each simulated second, one autosave for every 200, and snapshots as in the application.
+        // One look, and one update of the scene, for each simulated second, one autosave for every 200, and snapshots as in the application.
         let perUpdate = max(Int((1 / step).rounded()), 1), perSave = Int((200 / step).rounded()), perSnapshot = Int((1200 / step).rounded()), perRow = max(Int((every / step).rounded()), 1)
         let begin = organism.tick, last = begin + Int((duration / step).rounded())
-        var report = Report(seed: organism.config.seed, isUsualLife: organism.config == usual, duration: duration, machine: machine, rows: [], digest: "")
+        var report = Report(seed: organism.config.seed, isUsualLife: organism.config == usual, settings: organism.config == usual ? nil : organism.config, duration: duration, machine: machine)
         var row = Row(), before = organism.stats, stepping = 0.0, updating = 0.0, updates = 0, retired = 0
         print("     age  living  active    buds present  births  deaths   ms/step  slowest  save MB  save ms  load ms  files  store MB  log MB  process MB  geometry MB")
         while organism.tick < last {
@@ -94,6 +101,10 @@ struct SoakCommand {
             stepping += took
             row.slowestStepMs = max(row.slowestStepMs, took)
             let tick = organism.tick
+            if tick % perUpdate == 0 {
+                let now = organism.stats
+                (row.mostLiving, row.mostPresent) = (max(row.mostLiving, now.living), max(row.mostPresent, now.retained))
+            }
             if let scene, tick % perUpdate == 0 {
                 updating += try scene.follow(organism)
                 updates += 1
@@ -127,6 +138,7 @@ struct SoakCommand {
                          row.saveMB, row.saveMs, row.loadMs, row.files, row.storeMB, row.logMB, row.processMB, row.geometryMB ?? 0))
             fflush(stdout)
             report.rows.append(row)
+            (report.reached, report.isFinished) = (now.age, tick == last)
             report.digest = String(organism.stateDigest(), radix: 16)
             // With every row, so that a run that is broken off has not been for nothing.
             if let output { try writeMeasurements(report, to: output) }

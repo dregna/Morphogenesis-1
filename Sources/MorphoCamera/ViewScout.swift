@@ -192,7 +192,7 @@ struct ViewScout {
             distance = max(distance * pow(long / wanted, 0.4), 1.5, front + 0.2 * world.radius)
         }
         let subject = world.center + middle.x * right + middle.y * up
-        return (subject + distance * direction, subject)
+        return (subject + world.withdrawn(distance) * direction, subject)
     }
 }
 

@@ -41,7 +41,7 @@ public struct TemporalDirector: Codable, Equatable, Sendable {
         if observation.isRare { return 0.25 }
         func between(_ x: Double, _ low: Double, _ high: Double) -> Double { smooth((x - low) / (high - low)) }
         // By scale: detail, a region, the whole. A small body grows faster in proportion, so it is given less.
-        let whole = 5 + 5 * between(observation.bodyRadius, 12, 70)
+        let whole = 2 + 3 * between(observation.bodyRadius, 1, 5) + 5 * between(observation.bodyRadius, 12, 70)
         let scale = observation.scale.isFinite ? max(observation.scale, 1e-6) : 1
         let detail = 0.25 + 0.75 * between(scale, 0.004, 0.05), region = 2 + 2 * between(scale, 0.35, 1.2)
         var rate = detail + (region - detail) * between(scale, 0.10, 0.30)

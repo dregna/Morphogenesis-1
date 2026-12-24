@@ -93,7 +93,7 @@ public final class Director {
 
     /// For the `TemporalDirector`.
     public func observation(of world: WorldView) -> Observation {
-        Observation(behaviour: movement, scale: (state.body?.focusDistance ?? world.radius) / world.radius, bodyRadius: world.radius,
+        Observation(behaviour: movement, scale: (state.body?.focusDistance ?? world.span) / world.span, bodyRadius: world.radius,
                     isRare: state.shot.map { $0.isRare && $0.isStaying } ?? false)
     }
 
@@ -224,9 +224,17 @@ public final class Director {
         }
     }
 
+    /// How much of what its subject has done since it was planned a shot goes along with. A newborn soon outgrows any view of
+    /// it that does not go along from the first.
+    private func tie(of shot: Shot, at progress: Double) -> Double {
+        if shot.isStaying { return 1 }
+        let early = shot.key.kind == .body ? WorldView.loneliness(ofRadius: shot.bodyRadius) * smooth(shot.elapsed / 8) : 0
+        return max(smooth(progress), early)
+    }
+
     /// Where a point of a shot's way is by now, a share `progress` along it: the subject has moved, and the body has grown.
     private func moved(_ point: SIMD3<Double>, of shot: Shot, at progress: Double) -> SIMD3<Double> {
-        let tied = shot.isStaying ? 1 : smooth(progress), growth = shot.key.kind == .body ? pow(state.radius / shot.bodyRadius, tied) : 1
+        let tied = tie(of: shot, at: progress), growth = shot.key.kind == .body ? pow(WorldView.widening(from: shot.bodyRadius, to: state.radius), tied) : 1
         let point = shot.anchor + (point - shot.anchor) * growth + tied * (state.anchor - shot.anchor)
         return shot.isStaying ? state.anchor + (point - state.anchor) * shot.wideness : point
     }
@@ -351,10 +359,10 @@ public final class Director {
             state.anchorRate *= exp(-dt / 1.5)
         }
         state.anchor += state.anchorRate * dt
-        if shot.key.kind == .body { state.radius += (world.radius - state.radius) * (1 - exp(-dt / 4)) }
+        if shot.key.kind == .body { state.radius += (world.radius - state.radius) * (1 - exp(-dt / (world.isYoung ? 1.5 : 4))) }
 
         let way = shot.isStaying ? shot.stay : shot.travel, progress = way.length > 0 ? min(shot.along / way.length, 1) : 1
-        let tied = shot.isStaying ? 1 : smooth(progress), growth = shot.key.kind == .body ? pow(state.radius / shot.bodyRadius, tied) : 1
+        let tied = tie(of: shot, at: progress), growth = shot.key.kind == .body ? pow(WorldView.widening(from: shot.bodyRadius, to: state.radius), tied) : 1
         let subjectShift = state.anchor - shot.anchor
         if showsAll {
             // It has grown since, or the window has another form.
@@ -413,7 +421,9 @@ public final class Director {
             (look, focus) = (simd_normalize(point - eye), simd_distance(point, body.position))
         } else {
             // At last it looks to where the subject is now.
-            let to = subject - body.position, distance = max(simd_length(to), 1e-6), last = smooth((shot.sense(at: progress) - 0.8) / 0.16)
+            let to = subject - body.position, distance = max(simd_length(to), 1e-6)
+            // A newborn it keeps in view all the way: there is nothing else, and it outgrows whatever was composed.
+            let last = max(smooth((shot.sense(at: progress) - 0.8) / 0.16), shot.key.kind == .body ? WorldView.loneliness(ofRadius: shot.bodyRadius) : 0)
             let composed = shot.look(at: progress) ?? (simd_normalize(shot.gazeFrom - body.position), simd_distance(shot.gazeFrom, body.position))
             look = turned(composed.way, toward: to / distance, by: last)
             focus = exp(log(composed.distance) * (1 - last) + log(distance) * last)
@@ -424,7 +434,7 @@ public final class Director {
         if shot.isStaying, !isNearing, state.dull > 2 || state.refuge != nil { shot.stayTime = min(shot.stayTime, shot.elapsed + 4) }
         let wasElsewhere = state.refuge != nil
         seekRefuge(from: body, instead: look, at: shot.isStaying ? focus...focus : nil, isArriving: isArriving,
-                   unless: isNearing || showsAll || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
+                   unless: isNearing || showsAll || world.isNewborn || state.holdsWhole || isArriving && state.dull < 2 && simd_dot(look, body.forward) > 0.75, in: world)
         if let refuge = state.refuge { (look, focus) = (simd_normalize(refuge - body.position), max(simd_distance(refuge, body.position), CameraBody.Limits.nearestFocus)) }
 
         // Only now it has come to what it went to see.
@@ -433,7 +443,7 @@ public final class Director {
         }
 
         // A small thing before the haze it looks at from nearer.
-        if shot.isStaying, shot.key.kind == .tip || shot.key.kind == .limb, state.clear < 0.11 { shot.wanted = min(shot.wanted, 0.65) }
+        if shot.isStaying, shot.key.kind == .tip || shot.key.kind == .limb, state.clear < 0.11, !world.isNewborn { shot.wanted = min(shot.wanted, 0.65) }
 
         // Where in the picture: off the middle, and with room ahead of what is growing.
         var wantedPlace = shot.place
@@ -459,7 +469,7 @@ public final class Director {
         watchFront(from: body, before: focus, in: world, for: dt)
         // Also if tissue closes in on it, if what stands before it takes up much of the picture, or if all lies in the haze.
         let isCramped = near < 0.5 * CameraBody.hardBerth(focus: body.focusDistance)
-        let isDull = shot.isOrdered != true && (shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04))
+        let isDull = shot.isOrdered != true && !world.isNewborn && (shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04))
         state.dull = isDull ? state.dull + dt : max(state.dull - 2 * dt, 0)
         let nearness = smooth((state.front - 0.22) / 0.2)
         // If all that is in view lies in the haze behind what should be in focus, then rather that.
@@ -598,9 +608,11 @@ extension Director.State {
         // The hand of the user may have led it as far out as it goes. Of itself it would never go there.
         let shots = [shot, plan?.shot].compactMap { $0 }, ways = [body.position] + shots.flatMap { $0.travel.points }
         let goals = [anchor] + shots.flatMap { $0.stay.points + [$0.anchor, $0.gaze, $0.gazeEnd] }
-        func areWithin(_ places: [SIMD3<Double>], _ radii: Double) -> Bool { places.allSatisfy { simd_distance($0, world.center) < radii * world.radius } }
+        // A newborn is looked at from further away, for its size.
+        let size = max(world.radius, world.remoteness / 4)
+        func areWithin(_ places: [SIMD3<Double>], _ radii: Double) -> Bool { places.allSatisfy { simd_distance($0, world.center) < radii * size } }
         // From out there it may even have looked away from the body, as far as it can focus.
-        return areWithin(ways, 1.1 * ManualCamera.furthest) && areWithin(shots.map(\.gazeFrom), 2.2 * ManualCamera.furthest) && areWithin(goals, 5) && body.focusDistance < 2 * ManualCamera.furthest * world.radius
+        return areWithin(ways, 1.1 * ManualCamera.furthest) && areWithin(shots.map(\.gazeFrom), 2.2 * ManualCamera.furthest) && areWithin(goals, 5) && body.focusDistance < 2 * ManualCamera.furthest * size
             && world.distance(to: body.position, within: 1) ?? 1 > 0
     }
 }

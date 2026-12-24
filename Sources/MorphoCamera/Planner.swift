@@ -17,8 +17,12 @@ struct Planner {
 
     private static let candidates = 3, directions = 18, webDirections = 40, stays = 10, relaxations = 30, relaxationsAtOnce = 3, tries = 5
     private static let points = 44
+    /// What there is to do near by, and not with the young.
+    private static let near: [Behaviour] = [.approach, .follow, .traverse, .observe, .microscopic, .discover]
 
     private var isInside: Bool { time < insideUntil }
+    /// The young are looked at as a whole, from outside: one founder, and what it has borne so far.
+    private var seesOnlyTheWhole: Bool { world.isYoung && world.founders == 1 && simd_distance(body.position, world.center) > world.radius }
     /// What is in view now.
     private var gaze: SIMD3<Double> { body.position + body.focusDistance * body.forward }
 
@@ -48,10 +52,10 @@ struct Planner {
             plan.behaviour = plan.failed.count % 2 == 0 ? .reveal : .establish
         } else {
             let fresh = world.regions.filter { ($0.key.kind == .event || $0.isGreatWeb) && memory.visit($0.key) == nil }.reduce(0) { max($0, $1.rarity * $1.openness.squareRoot()) }
-            let context = ShotGrammar.Context(time: time, scale: body.focusDistance / world.radius, sinceWhole: time - (memory.whole?.time ?? -600),
+            let context = ShotGrammar.Context(time: time, scale: body.focusDistance / world.span, sinceWhole: time - (memory.whole?.time ?? -600),
                                               change: memory.change(of: world), isInside: isInside, hasBeenInside: hasBeenInside, events: fresh,
                                               tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
-            plan.behaviour = grammar.choose(context, without: plan.failed, &random)
+            plan.behaviour = grammar.choose(context, without: plan.failed + (seesOnlyTheWhole ? Self.near : []), &random)
         }
         let behaviour = plan.behaviour, model = InterestModel(world: world, memory: memory, time: time)
         let near: (SIMD3<Double>, Double)?
@@ -64,7 +68,7 @@ struct Planner {
         }
         let toEye = simd_normalize(body.position - world.center + SIMD3(1e-9, 0, 0))
         var found: [Plan.Candidate] = []
-        for region in world.regions where !plan.isOrdered || region.key.kind == .body {
+        for region in world.regions where !plan.isOrdered && !seesOnlyTheWhole || region.key.kind == .body {
             var interest = model.interest(in: region, for: behaviour, near: near)
             guard interest.value > 0 else { continue }
             let offset = region.center - world.center, isCentral = simd_length(offset) < 0.65 * world.radius

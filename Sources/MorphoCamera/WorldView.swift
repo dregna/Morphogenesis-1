@@ -20,6 +20,8 @@ public struct WorldView: Sendable {
     /// What tells how the body as a whole has changed.
     public let living: Int
     let mass: Double
+    /// How many limbs come from no other. An organism has one.
+    let founders: Int
     /// Of every limb, in ascending order of their IDs.
     private let limbs: [(id: BranchID, mother: BranchID, isLiving: Bool, tip: SIMD3<Double>)]
     /// Of webs and of fans, each in ascending order.
@@ -39,6 +41,7 @@ public struct WorldView: Sendable {
         // At birth it is a point.
         radius = max(hull.reduce(0) { max($0, simd_distance($1, center)) }, 1)
         living = sample.limbs.reduce(0) { $0 + ($1.isLiving ? 1 : 0) }
+        founders = sample.limbs.reduce(0) { $0 + ($1.parent == nil ? 1 : 0) }
         limbs = sample.limbs.map { ($0.id, $0.parent ?? -1, $0.isLiving, SIMD3<Double>(sample.points[$0.points.upperBound - 1].xyz)) }
         sheets = (sample.sheets.filter { !$0.isFan }.map(\.id), sample.sheets.filter(\.isFan).map(\.id))
         mass = sample.limbs.reduce(0) { $0 + ($1.isLiving ? $1.radius * $1.radius * $1.length : 0) }

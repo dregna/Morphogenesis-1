@@ -106,7 +106,7 @@ public struct ManualCamera: Sendable {
         let dt = min(dt, Director.longestFrame)
         // Without a jolt whenever there is news of it.
         keepWhole(in: world, share: 1 - exp(-dt))
-        let furthest = max(Self.furthest * world.radius, 1.05 * wholeFrom)
+        let furthest = max(Self.furthest * world.radius, 1.05 * wholeFrom, 1.5 * world.remoteness)
         reach = min(reach, furthest)
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-6 ? simd_normalize(side) : body.right
         let speed = 0.5 * max(reach, 0.5) * (speed.isFinite ? min(max(speed, 0.1), 4) : 1), move = flight.x * right + flight.y * SIMD3(0, 1, 0) + flight.z * forward

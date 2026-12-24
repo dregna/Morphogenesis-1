@@ -266,12 +266,17 @@ extension WorldView {
     /// The square of the picture in which the body lies, from its left upper corner and in shares of the width and height.
     /// Nil if its middle is not in the picture.
     public func place(in pose: CameraPose, aspect: Double) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
-        let offset = center - pose.position, ahead = simd_dot(offset, pose.forward), half = tan(pose.fovY / 2)
-        guard ahead > 0 else { return nil }
-        let middle = SIMD2(simd_dot(offset, simd_cross(pose.forward, pose.up)) / aspect, -simd_dot(offset, pose.up)) / (half * ahead), size = radius * SIMD2(1 / aspect, 1) / (half * ahead)
-        guard max(abs(middle.x), abs(middle.y)) < 1 else { return nil }
+        guard let middle = middle(in: pose, aspect: aspect), max(abs(middle.x), abs(middle.y)) < 1 else { return nil }
+        let size = radius * SIMD2(1 / aspect, 1) / (tan(pose.fovY / 2) * simd_dot(center - pose.position, pose.forward))
         let unit = SIMD2(repeating: 1.0)
         return (simd_clamp((middle - size + unit) / 2, .zero, unit), simd_clamp((middle + size + unit) / 2, .zero, unit))
+    }
+
+    /// How far to the right and down of the middle of the picture that of the body is, 1 at its edges and more beyond, or nil if it is behind the eye.
+    public func middle(in pose: CameraPose, aspect: Double) -> SIMD2<Double>? {
+        let offset = center - pose.position, ahead = simd_dot(offset, pose.forward)
+        guard ahead > 0 else { return nil }
+        return SIMD2(simd_dot(offset, simd_cross(pose.forward, pose.up)) / aspect, -simd_dot(offset, pose.up)) / (tan(pose.fovY / 2) * ahead)
     }
 
     /// From how far off the user is shown all of the body from this side.

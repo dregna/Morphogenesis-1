@@ -117,6 +117,8 @@ final class Trial {
     struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool
         /// How far out in the picture the body reaches, 1 at its edge, and whether the director has the whole of it in mind.
         var reach: Double, isAtWhole: Bool
+        /// How far from the middle of the picture that of the body is, 1 at the edge: without limit if it is behind the eye.
+        var aside: Double
         /// Whether the body is still too small to fill the picture, where in it that lies, how far off the eye is, and how far for all of it.
         var isYoung: Bool, place: (low: SIMD2<Double>, high: SIMD2<Double>)?, distance: Double, wholeDistance: Double
     }
@@ -126,6 +128,7 @@ final class Trial {
             guard let stage = loop.stage, let moment = loop.moment else { return nil }
             return Sight(pose: moment.pose, time: moment.time, tick: stage.runner.tick, rate: stage.temporal.rate, isManual: stage.isManual,
                          reach: stage.world.reach(in: moment.pose, aspect: stage.aspect), isAtWhole: stage.director.isShowingWhole,
+                         aside: stage.world.middle(in: moment.pose, aspect: stage.aspect).map { max(abs($0.x), abs($0.y)) } ?? .infinity,
                          isYoung: stage.world.isYoung, place: stage.world.place(in: moment.pose, aspect: stage.aspect), distance: simd_distance(moment.pose.position, stage.world.center),
                          wholeDistance: stage.world.wholeDistance(from: moment.pose, aspect: stage.aspect))
         }
@@ -343,6 +346,9 @@ final class Trial {
         press("", code: 126, isDown: false)
         let flown = sight!
         check("arrow keys fly", simd_dot(flown.pose.position - turned.pose.position, turned.pose.forward) > 0.01 * turned.pose.focusDistance)
+        // The hand has only gone around it and flown a second ahead. It turns around the skin in the middle, not around the middle of the body,
+        // so that this swings by up to a quarter of the way to the edge. Twice that still leaves half of the way.
+        check("and the body stays well in the picture", flown.aside < 0.5, String(format: "its middle %.2f of the way to the edge, %.2f before", flown.aside, before.aside))
         checkPicture("manual.png")
         for _ in 0..<8 { scroll(5) }
         let isNear = wait(10) { sight!.pose.focusDistance < 0.5 * before.pose.focusDistance }, reach = sight!.pose.focusDistance

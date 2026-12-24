@@ -217,23 +217,32 @@ extension RenderTests {
     }
 
     /// No strand floats: ribs, their roots and arcs begin on a limb, forks on a rib, threads at the margin, and hairs at a tip.
-    @Test(.enabled(if: hasGPU, noGPU)) func everyStrandBelongsToSomething() throws {
-        // By the rules of the first lives. In those of now a fan by the founder's very base may live on, whose ribs begin beside
-        // the narrow end of the trunk and not on it. By either rules they do so as long as there is such a fan.
-        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 500, config: SimConfig())
+    @Test(.enabled(if: hasGPU, noGPU), arguments: [(800.0, true), (500, false)]) func everyStrandBelongsToSomething(age: Double, isOfNow: Bool) throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: age, config: isOfNow ? .standard : SimConfig())
         try reader.take(organism)
         let store = reader.renderer.sheetStore, limbs = reader.renderer.store.limbs
         func read(_ sheets: [MembraneStore.Sheet], _ kind: UInt32, _ count: Int) throws -> [ArraySlice<StrandPoint>] {
             try reader.strands(sheets.flatMap { sheet in (0..<count).map { StrandItem(owner: UInt32(sheet.index), kind: kind, index: UInt32($0), share: 1) } })
         }
+        /// The skin as it is drawn. A limb with a child stouter than itself is drawn with the child's girth there, as the trunk is near its
+        /// narrow base, and what belongs to its skin lies on that.
+        func skin(of limb: Branch) -> (Double) -> Double {
+            let form = LimbForm(limb, timeStep: organism.config.timeStep)
+            form.update(from: limb, tick: organism.tick, previousTick: nil) { organism.branch(id: $0)! }
+            let radii = form.girths.dropFirst().map { Double($0.now) }, spacing = limb.nodeSpacing
+            return { s in
+                let node = min(Int(s / spacing), form.count - 1), t = min(s / spacing - Double(node), 1)
+                return radii[node] + t * (radii[node + 1] - radii[node])
+            }
+        }
         /// From the skin of a limb of the sheet; less than 0 inside.
         func height(_ point: StrandPoint, _ sheet: MembraneStore.Sheet) -> Double {
             let ids = sheet.key.isFan ? [organism.fan(id: sheet.key.id)!.branch] : [organism.membrane(id: sheet.key.id)!.branchA, organism.membrane(id: sheet.key.id)!.branchB]
             return ids.map { id in
-                let limb = organism.branch(id: id)!
+                let limb = organism.branch(id: id)!, radius = skin(of: limb)
                 return (0...400).map { step in
                     let s = limb.length * Double(step) / 400
-                    return simd_distance(limb.sample(at: s).position, point.place.vector) - limb.tissueRadius(at: s)
+                    return simd_distance(limb.sample(at: s).position, point.place.vector) - radius(s)
                 }.min()!
             }.min()!
         }
@@ -243,13 +252,13 @@ extension RenderTests {
         // On the skin they run as strands of it, not under it nor above, and give out before the limb widens into the one that bears it.
         var onSkin = 0
         for (index, fan) in fans.enumerated() {
-            let limb = organism.branch(id: organism.fan(id: fan.key.id)!.branch)!, record = reader.renderer.store.limb(limb.id)!.record, collar = Double(record.root.end * record.spacing)
+            let limb = organism.branch(id: organism.fan(id: fan.key.id)!.branch)!, record = reader.renderer.store.limb(limb.id)!.record, collar = Double(record.root.end * record.spacing), girth = skin(of: limb)
             for strand in ribs[(13 * index)..<(13 * index + 13)] + roots[(39 * index)..<(39 * index + 39)] {
                 let stoutest = Double(strand.map(\.radius).max()!)
                 for point in strand where Double(point.radius) > 0.15 * stoutest && point.cool <= -1 {
                     // Where the limb is curled up it may lie against another stretch of it as well.
                     let (off, radius) = (0...400).map { step -> (Double, Double) in
-                        let s = collar + max(limb.length - collar, 0) * Double(step) / 400, radius = limb.tissueRadius(at: s)
+                        let s = collar + max(limb.length - collar, 0) * Double(step) / 400, radius = girth(s)
                         return (abs(simd_distance(limb.sample(at: s).position, point.place.vector) - radius), radius)
                     }.min { $0.0 < $1.0 }!
                     onSkin += 1
@@ -270,7 +279,7 @@ extension RenderTests {
         }
         for (index, fan) in fans.enumerated() {
             let size = Double(fan.record.now.size)
-            for rib in ribs[(13 * index)..<(13 * index + 13)] + roots[(39 * index)..<(39 * index + 39)] { #expect(height(rib.first!, fan) < 0.06 * size + 0.02) }
+            for rib in ribs[(13 * index)..<(13 * index + 13)] + roots[(39 * index)..<(39 * index + 39)] { #expect(height(rib.first!, fan) < 0.06 * size + 0.02, "fan at \(organism.fan(id: fan.key.id)!.root)") }
             for fork in forks[(12 * index)..<(12 * index + 12)] where fork.contains(where: { $0.radius > 0 }) {
                 #expect(gap(fork[fork.startIndex + 1], ribs[(13 * index)..<(13 * index + 13)]) < 0.1 * size)
             }

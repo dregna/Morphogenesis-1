@@ -125,6 +125,28 @@ import simd
         #expect(!organism.branches.contains { $0.children.contains(bud.id) })
     }
 
+    /// Nothing was ever there that could be torn off: the mother keeps her health, and the memory of the limbs that she has really lost.
+    @Test func aBudThatWithersLeavesItsMotherAsSheWas() throws {
+        let organism = mother(crowd: 1)
+        while organism.stats.buds == 0 {
+            organism.step()
+            organism.economy.pressure.living = 1
+        }
+        let bud = try #require(organism.branches.last { $0.isBud }), mother = try #require(bud.mother)
+        let scars = (0..<Branch.scarLimit).map { Scar(s: Double($0), direction: SIMD3(0, 1, 0), radius: 0.1, time: 1) }
+        mother.scars = scars
+        let damage = mother.damage
+        #expect(mother.taper.supports.contains { $0.child == bud.childOrdinal })
+        bud.vigor = 0
+        organism.tend(bud)
+        #expect(!bud.isLiving && mother.damage == damage)
+        organism.decay(for: 0)
+        #expect(organism.branch(id: bud.id) == nil && mother.scars == scars)
+        // Its place is free again.
+        #expect(!mother.children.contains(bud.id) && !mother.taper.supports.contains { $0.child == bud.childOrdinal })
+        #expect(mother.taper.supports.contains { $0.child == nil && $0.attachS == bud.attachS })
+    }
+
     /// Saved at every step for a while, among them those in which buds are born and wake.
     @Test func aCrowdedLifeGoesOnFromItsSave() throws {
         let organism = Organism(seed: 2, config: Self.settings[0])

@@ -65,10 +65,13 @@ extension Branch {
     /// their full velocity.
     fileprivate static let gears = 8.0
 
-    fileprivate func bearScar(of child: Branch) {
-        if scars.count == Self.scarLimit { scars.removeFirst() }
-        scars.append(Scar(s: child.attachS, direction: child.base.frame.tangent, radius: child.radius,
-                          time: child.diedAt ?? 0))
+    /// Its place is free again. A limb leaves a scar there, but a bud had no tissue to lose.
+    fileprivate func letGo(of child: Branch) {
+        if child.length > 0 {
+            if scars.count == Self.scarLimit { scars.removeFirst() }
+            scars.append(Scar(s: child.attachS, direction: child.base.frame.tangent, radius: child.radius,
+                              time: child.diedAt ?? 0))
+        }
         children.removeAll { $0 == child.id }
         taper.vacateSupport(of: child.childOrdinal)
     }
@@ -204,7 +207,7 @@ extension Organism {
         branch.energyFlow = 1
         economy.deaths += 1
         events.record(.death, time: time, branch: branch)
-        if let mother = branch.mother {
+        if branch.length > 0, let mother = branch.mother {
             let share = branch.radius / max(mother.taper.radius(at: branch.attachS), branch.radius)
             mother.damage = min(1, mother.damage + 0.5 * share * share)
         }
@@ -240,7 +243,7 @@ extension Organism {
         }
         if !retired.isEmpty {
             for branch in retired {
-                branch.mother?.bearScar(of: branch)
+                branch.mother?.letGo(of: branch)
                 if let mother = branch.mother { changed.append(mother) }
             }
             retire(retired)

@@ -171,6 +171,25 @@ import Testing
         }
     }
 
+    /// What a flight took from the distance before W is not given back by one after it, so that the next drag goes around the body, not past it.
+    @Test(arguments: [0.3, 0.5]) func whatWasFlownBeforeTheWholeBodyIsForgotten(gently: Double) async {
+        for (index, world) in await Self.bodies().enumerated() {
+            func run(isFirst: Bool) -> Outcome {
+                Self.led(world, touch: 340) { frame, manual in
+                    if isFirst, frame < 20 { manual.orbit(right: 0.1165, up: 0) }
+                    if isFirst, frame == 20 { manual.fly(right: 0, up: 0, ahead: 1) }
+                    if frame == 50 { manual.fly(right: 0, up: 0, ahead: 0) }
+                    if frame == 110 { manual.frameWholeBody(in: world) }
+                    if frame == 230 { manual.fly(right: 0, up: 0, ahead: gently) }
+                    if frame == 290 { manual.fly(right: 0, up: 0, ahead: 0) }
+                    if frame >= 320, frame < 340 { manual.orbit(right: 0.1165, up: 0) }
+                }
+            }
+            let found = run(isFirst: true), plain = run(isFirst: false)
+            #expect(found.last < 0.95 && found.last < plain.last + 0.1, "body \(index): at last \(found.last), and \(plain.last) without the first drag and flight")
+        }
+    }
+
     /// Among limbs, where one of them often bars the way around: it is never touched, what is in the middle stays in the picture, and the eye comes to rest.
     @Test func draggingAmongLimbsTouchesNone() async {
         let world = await grownNow.value[59]

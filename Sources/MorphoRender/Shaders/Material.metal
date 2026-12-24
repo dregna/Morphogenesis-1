@@ -54,7 +54,7 @@ float3 interference(float layer, float facing) {
     return 0.5f - 0.5f * cos(2 * M_PI_F * way / float3(0.61f, 0.54f, 0.46f));
 }
 
-/// The shimmer of the moisture on strands: most of it where one looks along them, some where the lamp is mirrored, and next to none elsewhere.
+/// The shimmer of the moisture on strands: most of it where one looks along them and where the lamp is mirrored, and a little everywhere.
 float3 moistLight(Tissue tissue, float3 normal, float3 smooth, float3 view, float share, float3 around, constant FrameUniforms &frame, constant LookUniforms &look) {
     float3 bent = normalize(normal + smooth);
     float facing = saturate(dot(bent, view)), edge = 1 - facing;

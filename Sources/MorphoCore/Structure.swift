@@ -35,6 +35,7 @@ struct Taper: Equatable {
     /// what is further behind the tip than this widens ever less, and what carried limbs that are gone serves those that
     /// come after them: the radius follows from the greatest load that there ever was, not from the sum of all.
     private let reach: Double?
+    private let matureRadius: Double
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
     /// Thickening by age and energy flow; 1 at birth, or less in a young organism, see `SimConfig.substance`.
@@ -61,11 +62,16 @@ struct Taper: Equatable {
         thickening = config.thickening
         taperExponent = config.taperExponent
         pipeExponent = config.pipeExponent
+        matureRadius = max(config.matureRadius, 1)
     }
 
     func radius(at s: Double) -> Double {
         let own = ownRadius(at: s), area = supportedArea(at: s)
-        return area > 0 ? pow(pow(own, pipeExponent) + area, 1 / pipeExponent) : own
+        let radius = area > 0 ? pow(pow(own, pipeExponent) + area, 1 / pipeExponent) : own
+        // A founder without end levels off within its bends, see `Branch.tightestBend`: from two mature radii on, toward 2.9.
+        guard reach != nil, radius > 2 * matureRadius else { return radius }
+        let room = 0.9 * matureRadius
+        return 2 * matureRadius + room * (1 - exp((2 * matureRadius - radius) / room))
     }
 
     private func ownRadius(at s: Double) -> Double {

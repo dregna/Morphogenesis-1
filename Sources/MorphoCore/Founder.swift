@@ -43,7 +43,7 @@ extension Branch {
 
     /// The most that a limb may bend by all that turns it together, its spiral, its senses and its way home. An enduring founder grows
     /// stouter for as long as it lives, but a bend stays as it was laid down. So it leaves room for three times the usual radius,
-    /// which it has after a month or more; bent more tightly than its own radius it would run through itself. Near its base, at `s`,
+    /// within which its girth levels off, see `Taper.radius`; bent more tightly than its own radius it would run through itself. Near its base, at `s`,
     /// it is a horn that never becomes stouter, and may bend as its spiral does, as wide as twice that horn.
     static func tightestBend(parent: BranchID?, at s: Double, _ config: SimConfig) -> Double {
         guard parent == nil, config.founderReach != nil else { return .infinity }

@@ -132,13 +132,35 @@ import simd
         for age in ages { #expect(age.bare < 40, "\(age)") }
     }
 
-    /// Nowhere does it bend so tightly that its skin would run through itself, and not for months to come: a bend stays as it was laid
-    /// down, while the trunk goes on widening. Its radius is 8 to 9 at 20,000 s and 10 at 60,000 s, about 2 more for every threefold
-    /// age, and so less than 17 for a month. Near the base its horn is narrower for good. (Seeds 1 to 24 for 4000 s, and three at full size with the girth that they have.)
+    /// Nowhere does it bend so tightly that its skin would run through itself, and it never will: a bend stays as it was laid down,
+    /// while the trunk goes on widening, but to no more than a radius of 17.5, see below. Near the base its horn is narrower for good. (Seeds 1 to 24 for 4000 s, and three at full size with the girth that they have.)
     @Test func itsBendsAreWideEnoughForItsLaterGirth() async {
         for life in 0..<3 { for age in await Self.ages.value[life] { #expect(age.fold < 0.45, "seed \(Self.ageSeeds[life]) at \(age)") } }
         let folds = await Self.travels.value.map(\.fold)
         #expect(folds.max()! < 1, "\(folds)")
+    }
+
+    /// However long it is and whatever it bears, it levels off within its bends. Up to a radius of 12, which it does not reach within a
+    /// day, that changes nothing; and it never shrinks.
+    @Test func itsGirthLevelsOffWithinItsBends() {
+        let config = SimConfig.standard, bend = 1 / Branch.tightestBend(parent: nil, at: 1000, config)
+        var founder = Taper(scale: 1, config: config, reach: config.founderReach), other = Taper(scale: 1, config: config)
+        #expect(bend == 18)
+        (founder.length, other.length) = (1000, 1000)
+        founder.addSupport(for: 0, attachS: 500)
+        other.addSupport(for: 0, attachS: 500)
+        var last = 0.0
+        for load in stride(from: 1.0, through: 100, by: 0.5) {
+            _ = founder.strengthen(consolidation: 1) { _ in pow(load, config.pipeExponent) }
+            _ = other.strengthen(consolidation: 1) { _ in pow(load, config.pipeExponent) }
+            let radius = founder.radius(at: 400)
+            #expect(radius >= last && radius <= 0.98 * bend, "\(load)")
+            last = radius
+        }
+        #expect(last > 0.9 * bend && other.radius(at: 400) > 90)
+        // All along it, and falling toward the tip.
+        let along = stride(from: 0.0, to: 1000, by: 5).map { founder.radius(at: $0) }
+        #expect(zip(along, along.dropFirst()).allSatisfy { $0 >= $1 - 1e-9 })
     }
 
     /// Beyond 95 units from the origin there is no food, and nothing that it bears there lives. So it turns home well before, also when it
@@ -148,7 +170,7 @@ import simd
         #expect(farthest.max()! < 80, "\(farthest)")
     }
 
-    /// How far from the origin the trunk goes in 4000 s, and the most that its girth after a month times its curvature is, in small organisms.
+    /// How far from the origin the trunk goes in 4000 s, and the most that its greatest girth ever times its curvature is, in small organisms.
     private static let travels = Shared {
         await parallel(24) { index -> (farthest: Double, fold: Double) in
             var config = SimConfig.standard
@@ -158,7 +180,7 @@ import simd
             organism.advance(ticks: 40_000)
             let root = organism.root
             return (root.nodes.map { simd_length($0.position) }.max()!,
-                    zip(bends(of: root), root.nodes).map { $0 * min(17, root.taper.tipRadius + Surface.hornSlope * $1.s) }.max()!)
+                    zip(bends(of: root), root.nodes).map { $0 * min(17.5, root.taper.tipRadius + Surface.hornSlope * $1.s) }.max()!)
         }
     }
 

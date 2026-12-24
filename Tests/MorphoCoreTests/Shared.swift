@@ -13,6 +13,15 @@ struct Shared<Value> {
     var value: Value { get async { await task.value.value } }
 }
 
+extension SimConfig {
+    /// The same by the rules of lives born before the founder grew without end and the young were slender.
+    var ofBefore: SimConfig {
+        var config = self
+        (config.founderReach, config.youthfulSubstance, config.youth) = (nil, nil, nil)
+        return config
+    }
+}
+
 /// Independent lives side by side, in order.
 func parallel<T>(_ count: Int, _ life: @escaping @Sendable (Int) -> T) async -> [T] {
     await withTaskGroup(of: Life<T>.self) { group in

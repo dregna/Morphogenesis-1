@@ -15,8 +15,8 @@ import simd
         return config
     }()
 
-    private static func grown() -> Organism {
-        let organism = Organism(seed: 1, config: small)
+    private static func grown(seed: UInt64 = 1) -> Organism {
+        let organism = Organism(seed: seed, config: small)
         organism.advance(ticks: 7000)
         return organism
     }
@@ -46,7 +46,7 @@ import simd
     }
 
     @Test func everyEventIsReportedInTheStepInWhichItHappens() {
-        let organism = Self.grown()
+        let organism = Self.grown(seed: 5)
         var known = Dictionary(uniqueKeysWithValues: organism.branches.map { ($0.id, Snapshot($0)) })
         var seen: [String: Int] = [:], missed: [String: Int] = [:]
         for _ in 0..<3000 {

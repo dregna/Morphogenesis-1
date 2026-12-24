@@ -25,9 +25,11 @@ import Testing
         #expect(SimConfig.standard.energyLimited)
     }
 
-    @Test func missingKeysTakeStandardValues() throws {
-        #expect(try decode([:]) == SimConfig.standard)
-        var expected = SimConfig.standard
+    /// A file without a setting is from before there was one, and its life goes on by the rules of then.
+    @Test func missingKeysTakeTheValuesOfTheFirstLives() throws {
+        #expect(try decode([:]) == SimConfig())
+        #expect(SimConfig() != SimConfig.standard)
+        var expected = SimConfig()
         expected.seed = 99
         #expect(try decode(["seed": 99, "someFutureKey": true]) == expected)
     }

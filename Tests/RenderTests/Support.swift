@@ -15,8 +15,8 @@ let noGPU: Comment = "there is no Metal device here"
 /// Where the key light stands in tests.
 let noon = SIMD3<Double>(-0.5, 0.8, 0.4)
 
-func grown(seed: UInt64, to age: Double) -> Organism {
-    let organism = Organism(seed: seed, config: .standard)
+func grown(seed: UInt64, to age: Double, config: SimConfig = .standard) -> Organism {
+    let organism = Organism(seed: seed, config: config)
     organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
     return organism
 }

@@ -70,7 +70,7 @@ extension RenderTests {
 
     @Test(.enabled(if: hasGPU, noGPU)) func everyProfileAndSwitchMakesAPicture() throws {
         let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
-        let organism = grown(seed: 1, to: 60)
+        let organism = grown(seed: 1, to: 90)
         try renderer.apply(SceneBuilder().delta(from: organism))
         let base = organism.branches[0].sample(at: 0).position
         let view = CameraPose(position: base + SIMD3(0, 0, 30), forward: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), fovY: 0.8,

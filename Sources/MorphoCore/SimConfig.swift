@@ -211,7 +211,24 @@ public struct SimConfig: Codable, Equatable {
     /// Fans that may exist at once.
     public var maxFans: Int = 200
 
-    public static let standard = SimConfig()
+    // The founder and its youth. Lives from before there were these are without them, and then neither their files nor their digests have them.
+    /// The length up to which the founder keeps the pace that its vigour allows. Beyond it goes ever more slowly, and never
+    /// ends. Nil lets it close and come to rest like any other limb.
+    public var founderReach: Double?
+    /// How much a newborn organism's trunk widens behind its tip, as a share of what it does later, see `substance`.
+    /// Nil if the young are as stout as the old.
+    public var youthfulSubstance: Double?
+    /// Age of the organism at which nothing of that is left, in lengths grown at the standard velocity.
+    public var youth: Double?
+
+    /// What lives are born with now. `SimConfig()` is what they were born with at first.
+    public static let standard: SimConfig = {
+        var config = SimConfig()
+        config.founderReach = 55
+        config.youthfulSubstance = 0.2
+        config.youth = 55
+        return config
+    }()
 
     /// The pure law of SPEC §05: equal velocities, unscaled thresholds, exact golden
     /// angle, and no deviation, mutation, thickening, energy limit or steering.
@@ -327,6 +344,9 @@ public struct SimConfig: Codable, Equatable {
         try read(.fanIndifference, into: &fanIndifference)
         try read(.fanCost, into: &fanCost)
         try read(.maxFans, into: &maxFans)
+        founderReach = try values.decodeIfPresent(Double.self, forKey: .founderReach)
+        youthfulSubstance = try values.decodeIfPresent(Double.self, forKey: .youthfulSubstance)
+        youth = try values.decodeIfPresent(Double.self, forKey: .youth)
     }
 
     func digest(into digest: inout StateDigest) {

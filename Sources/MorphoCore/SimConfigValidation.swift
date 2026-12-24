@@ -77,6 +77,10 @@ extension SimConfig {
             if let value = value as? Int { try require((0...1_000_000_000).contains(value), name ?? "") }
         }
         for limit in Self.limits { try require(limit.range.contains(self[keyPath: limit.field]), limit.name) }
+        // Those that lives of before are without.
+        try require(founderReach.map((1e-3...1e9).contains) ?? true, "founderReach")
+        try require(youthfulSubstance.map((0.01...1).contains) ?? true, "youthfulSubstance")
+        try require(youth.map((1e-6...1e9).contains) ?? true, "youth")
         try require((1...Self.lastThresholdIndex).contains(firstThresholdIndex), "firstThresholdIndex")
         try require((1...1_000_000).contains(structureInterval), "structureInterval")
         try require((1...1_000_000).contains(economyInterval), "economyInterval")
@@ -87,7 +91,7 @@ extension SimConfig {
         try require(growthVelocity * timeStep / latticeSpacing <= 1000, "timeStep")
     }
 
-    /// By name, so that files from before a field was added still load, with its standard value.
+    /// By name, so that files from before a field was added still load, with the value of that time.
     func write(to writer: inout ByteWriter) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

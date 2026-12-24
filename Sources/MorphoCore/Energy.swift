@@ -222,7 +222,8 @@ extension Organism {
             let carriesLife = branch.ledger.livingChildren > 0  // as of the last turn
             branch.ledger.open()
             guard !branch.isCollapsing, !branch.isBud else { continue }
-            if branch.isGrowing {
+            // An enduring founder lives by all of its surface, since its tip gains little ground.
+            if branch.isGrowing, !branch.endures(config) {
                 guard !branch.isEngulfed else { continue }
                 claims.append(.init(collector: index, place: branch.sample(at: branch.length).position,
                                     rate: branch.metabolism.collectionRate))
@@ -276,9 +277,11 @@ extension Organism {
         let growth = config.growthCost * grown / config.growthVelocity * (1 + 8 * crowdOfTips)
             * (branch.closingLength == nil ? 1 : 0.5)
         // A growing tip must be supplied over the whole way.
-        let distance = branch.isGrowing ? (branch.pathDistanceAtBase + branch.length) / config.supportDistance : 0
+        let distance = branch.isGrowing ? supplyDistance(of: branch) / config.supportDistance : 0
+        // The founder's asks for less the more slowly it goes, or the way would in the end cost more than there is.
+        let supply = distance * distance * (branch.endures(config) ? branch.velocity / branch.fullVelocity : 1)
         let age = branch.senescence(at: time)
-        let maintenance = branch.metabolism.maintenanceCost * duration * (1 + distance * distance)
+        let maintenance = branch.metabolism.maintenanceCost * duration * (1 + supply)
             * (1 + age * age * age) * (1 + 10 * crowd)
             * branch.girth
         var repair = 0.0
@@ -330,7 +333,7 @@ extension Organism {
             mother.ledger.livingChildren += 1
             // What it carries feeds its own part of the body first.
             let kept = min((1 - Self.tithe) * branch.ledger.pool, branch.ledger.need)
-            let surplus = (branch.ledger.pool - kept) * exp(-branch.attachS / config.transportDistance)
+            let surplus = (branch.ledger.pool - kept) * exp(-branch.attachS / transportDistance(along: mother))
             branch.ledger.throughput += surplus
             branch.ledger.pool = kept
             mother.ledger.pool += surplus
@@ -344,7 +347,7 @@ extension Organism {
             if let mother = branch.mother, mother.isLiving {
                 // The mother has already reduced her pool to the share that can be met.
                 let unmet = branch.ledger.need - branch.ledger.pool
-                let inflow = unmet * mother.ledger.pool * exp(-branch.attachS / config.transportDistance)
+                let inflow = unmet * mother.ledger.pool * exp(-branch.attachS / transportDistance(along: mother))
                 branch.ledger.pool += inflow
                 branch.ledger.throughput += inflow
             }

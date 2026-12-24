@@ -33,7 +33,7 @@ struct Environment {
     static let cellSize = 5.0
     private static let side = 40
     /// Distance from the origin beyond which there is nothing to live on.
-    private static let reach = 95.0
+    static let reach = 95.0
 
     init(config: SimConfig) {
         var random = RandomStream(seed: config.seed, label: "environment")

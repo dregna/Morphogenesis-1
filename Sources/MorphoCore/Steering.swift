@@ -150,7 +150,7 @@ extension Branch {
         }
         isCrowded = !view.neighbours.isEmpty
         // Halfway at a time, so that the curvature changes gradually.
-        steering += (view.curvature(config: config, random: &random) - steering) / 2
+        steering += (view.curvature(config: config, random: &random) + homeward(from: tip, config) - steering) / 2
     }
 
     /// Learns from the tissue around the tip whether another limb has engulfed it, and

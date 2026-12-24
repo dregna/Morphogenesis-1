@@ -182,8 +182,9 @@ import simd
 
     /// The most sparing settings on offer, and a seed whose body once came down to its trunk. That was in full vigour, with good places along
     /// it, but the greater part of what it had around it was barren, and so it waited for ever.
+    /// That was by the rules of the first lives, which these still keep. A founder that goes on finds better ground, and it never comes to that.
     @Test func theLastLimbGrowsAgain() {
-        var config = SimConfig.standard
+        var config = SimConfig()
         (config.firstThresholdIndex, config.fibonacciUnit, config.mutationIntensity) = (7, 1.6, 1.5)
         let organism = Organism(seed: 21, config: config)
         var fewest = Int.max, births: [Int] = []

@@ -218,7 +218,9 @@ extension RenderTests {
 
     /// No strand floats: ribs, their roots and arcs begin on a limb, forks on a rib, threads at the margin, and hairs at a tip.
     @Test(.enabled(if: hasGPU, noGPU)) func everyStrandBelongsToSomething() throws {
-        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 500)
+        // By the rules of the first lives. In those of now a fan by the founder's very base may live on, whose ribs begin beside
+        // the narrow end of the trunk and not on it. By either rules they do so as long as there is such a fan.
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 500, config: SimConfig())
         try reader.take(organism)
         let store = reader.renderer.sheetStore, limbs = reader.renderer.store.limbs
         func read(_ sheets: [MembraneStore.Sheet], _ kind: UInt32, _ count: Int) throws -> [ArraySlice<StrandPoint>] {

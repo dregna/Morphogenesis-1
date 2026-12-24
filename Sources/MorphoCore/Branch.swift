@@ -54,6 +54,8 @@ public final class Branch {
     public let attachNode: Int
     /// Distance from the organism's origin to this branch's base, along the branches.
     public let pathDistanceAtBase: Double
+    /// How much of that is along the founder. Follows from the mother.
+    let founderDistance: Double
     public let bornAt: Double
 
     // Inheritance.
@@ -210,6 +212,7 @@ public final class Branch {
         attachS = origin.attachS
         attachNode = origin.attachNode
         pathDistanceAtBase = origin.pathDistance
+        founderDistance = Self.founderDistance(attachS: origin.attachS, mother: origin.mother)
         bornAt = origin.time
         anchorTime = origin.exactTime
         lengthTime = origin.time
@@ -226,7 +229,8 @@ public final class Branch {
                                firstIndex: config.firstThresholdIndex)
         metabolism = Metabolism(scale: origin.scale, identity: origin.identity, config: config)
         membraneAffinity = Self.membraneAffinity(identity: origin.identity, mother: origin.mother)
-        taper = Taper(scale: origin.scale, config: config)
+        let youth = config.substance(atAge: origin.time * config.growthVelocity, isFounder: origin.parent == nil)
+        taper = Taper(scale: origin.scale, config: config, consolidation: youth, reach: origin.parent == nil ? config.founderReach : nil)
         let spacing = config.latticeSpacing * origin.scale
         random = origin.random
         trajectory = Trajectory(scale: origin.scale, sense: origin.sense, config: config, random: &random)
@@ -253,6 +257,7 @@ public final class Branch {
         attachS = try reader.double(in: 0...Plausible.extent, "attachment")
         attachNode = try reader.int(in: 0...Int(Int32.max), "attachment")
         pathDistanceAtBase = try reader.double()
+        founderDistance = Self.founderDistance(attachS: attachS, mother: self.mother)
         bornAt = try reader.double()
         genome = try Genome(reading: &reader)
         mutations = try Mutation.list(reading: &reader)
@@ -279,7 +284,7 @@ public final class Branch {
         fullVelocity = own.growthVelocity * scale
         metabolism = Metabolism(scale: scale, identity: identity, config: own)
         membraneAffinity = Self.membraneAffinity(identity: identity, mother: self.mother)
-        taper = try Taper(reading: &reader, scale: scale, length: length, config: own)
+        taper = try Taper(reading: &reader, scale: scale, length: length, config: own, reach: parent == nil ? own.founderReach : nil)
         mass = try reader.double(in: 0...ByteReader.largest, "mass")
         energyFlow = try reader.double(in: 0...100, "flow of energy")
         energyOpportunity = try reader.vector3()

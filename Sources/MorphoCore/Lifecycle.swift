@@ -111,6 +111,10 @@ extension Organism {
             } else if branch.isAtRest {
                 lookAround(branch)
                 rest(branch)
+            } else if branch.endures(config) {
+                // It may take long to reach the next place where it would look around by itself.
+                lookAround(branch)
+                pace(branch)
             } else {
                 if fuse(branch, fused: fused, living: living) { fused += 1; continue }
                 pace(branch)
@@ -139,15 +143,17 @@ extension Organism {
 
     /// A growing branch keeps the pace its vigour allows, or closes.
     private func pace(_ branch: Branch) {
-        if branch.closingLength == nil,
+        let endures = branch.endures(config)
+        if !endures, branch.closingLength == nil,
            branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.senescence(at: time) > 1 {
             branch.close(config: config, open: branch.inclinesToOpen(config))
         }
-        let present = (branch.velocity / branch.fullVelocity * Branch.gears).rounded()
+        let full = branch.fullVelocity * (endures ? config.founderPace(atLength: branch.length) : 1)
+        let present = min((branch.velocity / full * Branch.gears).rounded(), Branch.gears)
         let wanted = branch.closingLength != nil ? 4
             : min(max((min((branch.vigor - 0.2) / 0.4, branch.outlook / 0.6 + branch.scale) * Branch.gears).rounded(), 1),
                   Branch.gears)
-        setVelocity(branch.fullVelocity * (present + min(max(wanted - present, -1), 1)) / Branch.gears, of: branch)
+        setVelocity(full * (present + min(max(wanted - present, -1), 1)) / Branch.gears, of: branch)
         if branch.milestoneCount > 0 { branch.state = branch.isCrowded ? .growing : .exploratory }
     }
 
@@ -159,7 +165,7 @@ extension Organism {
         events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
     }
 
-    /// Resting tips find out now and then whether other limbs have grown over them.
+    /// Resting tips and the founder's find out now and then whether other limbs have grown over them.
     private func lookAround(_ branch: Branch) {
         guard (branch.id + economy.turns) % 16 == 0 else { return }
         let tip = branch.sample(at: branch.length)

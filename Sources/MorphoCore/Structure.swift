@@ -31,9 +31,13 @@ struct Taper: Equatable {
     private let thickening: Double
     private let taperExponent: Double
     private let pipeExponent: Double
+    /// Its reach, for a founder without end, who would else become ever stouter than what it bears; nil for other limbs. Then
+    /// what is further behind the tip than this widens ever less, and what carried limbs that are gone serves those that
+    /// come after them: the radius follows from the greatest load that there ever was, not from the sum of all.
+    private let reach: Double?
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
-    /// Thickening by age and energy flow; 1 at birth.
+    /// Thickening by age and energy flow; 1 at birth, or less in a young organism, see `SimConfig.substance`.
     private(set) var consolidation = 1.0
     /// One for each child, by ascending attachment.
     private(set) var supports: [Support] = []
@@ -49,8 +53,10 @@ struct Taper: Equatable {
     private static let largestRise = 0.02
 
     /// `config` is the branch's own, as its genome expresses it.
-    init(scale: Double, config: SimConfig) {
+    init(scale: Double, config: SimConfig, consolidation: Double = 1, reach: Double? = nil) {
         self.scale = scale
+        self.reach = reach
+        self.consolidation = consolidation
         tipRadius = config.growthRadius * config.structuralThickness * scale
         thickening = config.thickening
         taperExponent = config.taperExponent
@@ -64,7 +70,9 @@ struct Taper: Equatable {
 
     private func ownRadius(at s: Double) -> Double {
         guard thickening > 0, s < length else { return tipRadius }
-        let behindTip = (length - s) / (scale * Self.referenceLength)
+        var distance = length - s
+        if let reach, distance > reach { distance = reach * (1 + log(distance / reach)) }
+        let behindTip = distance / (scale * Self.referenceLength)
         return tipRadius * (1 + consolidation * thickening * Self.referenceLength * pow(behindTip, taperExponent))
     }
 
@@ -110,7 +118,22 @@ struct Taper: Equatable {
     /// Changes too small to matter are left to accumulate. Returns whether it changed.
     /// `area` gives what the child with a given ordinal asks for.
     mutating func strengthen(consolidation wanted: Double, area: (Int) -> Double) -> Bool {
-        let areas = supports.map { support in support.child.map(area) ?? 0 }
+        var areas = supports.map { support in support.child.map(area) ?? 0 }
+        if let reach {
+            // Its limbs come and go, and the longer it is the more seldom all of them are at their greatest together. It is
+            // always fit for the greatest one, and for a share of the others.
+            let share = length > reach ? (reach / length).squareRoot() : 1
+            // From the tip inward, each place adds only what is still missing of all that has to be carried there.
+            var sum = 0.0, greatest = 0.0, present = 0.0
+            for index in areas.indices.reversed() {
+                sum += areas[index]
+                greatest = max(greatest, areas[index])
+                let needed = greatest + share * (sum - greatest)
+                let missing = max(0, needed - present - supports[index].area)
+                areas[index] = supports[index].area + missing
+                present += areas[index]
+            }
+        }
         let newConsolidation = min(wanted, consolidation * (1 + Self.largestRise))
         var changes = newConsolidation > consolidation * (1 + Self.meaningfulChange)
         // From the tip inward, compare the added area with all that is there already.
@@ -153,8 +176,8 @@ struct Taper: Equatable {
         }
     }
 
-    init(reading reader: inout ByteReader, scale: Double, length: Double, config: SimConfig) throws {
-        self.init(scale: scale, config: config)
+    init(reading reader: inout ByteReader, scale: Double, length: Double, config: SimConfig, reach: Double?) throws {
+        self.init(scale: scale, config: config, reach: reach)
         self.length = length
         consolidation = try reader.double(in: 0...100, "consolidation")
         for _ in 0..<(try reader.count(ofSize: 25, "supports")) {
@@ -218,6 +241,7 @@ extension Branch {
 
         let age = (time - bornAt) * config.growthVelocity
         let consolidation = (1 + config.ageThickening * age / (age + config.ageOfConsolidation)) * energyFlow
+            * config.substance(atAge: time * config.growthVelocity, isFounder: parent == nil)
         // A child needs its own cross-section, apart from that of a bare tip, so that a
         // newborn asks for nothing at first. And it needs a limb fit to bear its weight:
         // the radius that carries a load grows as the cube root of the load.

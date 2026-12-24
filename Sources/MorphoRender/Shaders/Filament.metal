@@ -32,6 +32,8 @@ struct StrandSpot {
     float radius, heat, share;
     /// 1 where it is still a strand of the limb, and 0 out in the sheet.
     float root = 0;
+    /// Where it is in a web, across and out. Of no meaning in a fan.
+    float2 inWeb = 0;
 };
 
 /// A smooth curve through b and c, at `t` between them.
@@ -162,6 +164,7 @@ StrandSpot rimSpot(Limbs limbs, Sheet sheet, uint piece, float t, constant LookU
     StrandSpot spot;
     spot.place = point.place;
     spot.radius = min(rimGirth(sheet, toPost, chance, look), 0.3f * max(edge, 0.0f));
+    spot.inWeb = float2(across, edge);
     spot.heat = rimHeat(sheet, look) * (0.25f + 0.6f * exp(-7 * toPost) + 0.7f * chance * (0.5f + 0.5f * sin(13 * across + 3 * phase)));
     spot.share = 1;
     return spot;
@@ -195,6 +198,7 @@ StrandSpot arcSpot(Limbs limbs, Sheet sheet, uint index, float t, const device L
         spot.place = here.place + out * (here.radius + spot.radius * (0.3f - past));
     }
     spot.heat = sheetHeat(limbs, sheet, point.rest, d, flows, look);
+    spot.inWeb = float2(across, d);
     spot.share = 1;
     return spot;
 }
@@ -202,14 +206,14 @@ StrandSpot arcSpot(Limbs limbs, Sheet sheet, uint index, float t, const device L
 /// Where a thread leaves the margin.
 struct ThreadRoot {
     float3 place, forth, aside;
-    float across;
+    float across, edge;
 };
 
 ThreadRoot threadRoot(Limbs limbs, Sheet sheet, uint index, constant LookUniforms &look) {
     ThreadRoot root;
     // The posts of a web are those between its scallops.
     root.across = sheet.isFan ? float(index) / (ribCount - 1) : 0.5f - 0.5f * cos(M_PI_F * float(index + 1) / webScallops);
-    float edge = edgeAt(limbs, sheet, root.across, look), step = 0.15f * sheet.record.gauge;
+    float edge = root.edge = edgeAt(limbs, sheet, root.across, look), step = 0.15f * sheet.record.gauge;
     SheetPoint end = sheetPoint(limbs, sheet, root.across, edge, edge), before = sheetPoint(limbs, sheet, root.across, max(edge - step, 0.0f), edge);
     root.place = end.place;
     root.forth = unit(end.place - before.place, end.rest.outward);
@@ -231,8 +235,10 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
     StrandItem item = items[id];
     int count = min(int(grid.points), mostPoints);
     float3 places[mostPoints + 1];
-    float radii[mostPoints + 1], heats[mostPoints + 1], cools[mostPoints + 1];
+    float radii[mostPoints + 1], heats[mostPoints + 1], cools[mostPoints + 1], hues[mostPoints + 1];
     float share = item.share, light = 1, tone = 0, hue = 0;
+    // Only what crosses a web from limb to limb goes over from hue to hue.
+    bool isManyHued = false;
 
     if (item.kind == strandHair) {
         // Hairs come in groups that part twice on the way out, like the arms of a plume.
@@ -273,10 +279,13 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         tone = chanceOf(sheet, int(item.index), item.kind).x - 0.5f;
         float grown = smoothstep(0.0f, 0.5f, sheet.shown);
         light = sheet.shown;
-        float middle = sheet.record.startA + 0.5f * sheet.record.length;
-        hue = hueAt(flows[sheet.record.limbA], middle, flowAt(flows[sheet.record.limbA], middle).path, look);
+        if (sheet.isFan) {
+            float middle = sheet.record.startA + 0.5f * sheet.record.length;
+            hue = hueAt(flows[sheet.record.limbA], middle, flowAt(flows[sheet.record.limbA], middle).path, look);
+        }
         if (item.kind == strandThread || item.kind == strandWebThread) {
             ThreadRoot root = threadRoot(limbs, sheet, item.index, look);
+            if (!sheet.isFan) hue = webHue(sheet, root.across, root.edge, flows, look);
             float4 h = chanceOf(sheet, int(item.index), 14);
             float reach = sheet.isFan ? fanLine(sheet, root.across).reach : sheet.length;
             float whole = look.threadLength * sheet.record.gauge * (0.4f + 1.2f * h.x * h.x) * smoothstep(1.0f, 3.0f, reach / sheet.record.gauge) * grown;
@@ -305,7 +314,8 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             if (isRib) way = ribWay(limbs, limb, sheet, ribOf(sheet, item.index, item.kind), look);
             if (item.kind == strandFork) end = edgeAt(limbs, sheet, (float(item.index) + 0.5f) / (ribCount - 1), look);
             float4 knots[mostKnots];
-            float2 lights[mostKnots];
+            float3 lights[mostKnots];
+            isManyHued = !sheet.isFan;
             int last = min(int(grid.knots), mostKnots) - 1;
             for (int i = 0; i <= last; i++) {
                 float t = float(i) / last;
@@ -314,7 +324,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
                 else if (item.kind == strandArc) spot = arcSpot(limbs, sheet, item.index, t, flows, look);
                 else spot = rimSpot(limbs, sheet, item.index, t, look);
                 knots[i] = float4(spot.place, spot.radius * grown);
-                lights[i] = float2(spot.heat, -spot.root);
+                lights[i] = float3(spot.heat, -spot.root, isManyHued ? webHue(sheet, spot.inWeb.x, spot.inWeb.y, flows, look) : hue);
             }
             for (int i = 1; i < count; i++) {
                 // The first and the last place make round ends.
@@ -324,10 +334,10 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
                 float4 spot = curved(a, knots[k], knots[k + 1], d, s - k);
                 places[i] = spot.xyz;
                 radii[i] = max(mix(knots[k].w, knots[k + 1].w, s - k), 0.0f);
-                float2 shine = mix(lights[k], lights[k + 1], s - k);
-                (heats[i] = shine.x, cools[i] = shine.y);
+                float3 shine = mix(lights[k], lights[k + 1], s - k);
+                (heats[i] = shine.x, cools[i] = shine.y, hues[i] = shine.z);
             }
-            (heats[0] = heats[1], heats[count] = heats[count - 1], cools[0] = cools[1], cools[count] = cools[count - 1]);
+            (heats[0] = heats[1], heats[count] = heats[count - 1], cools[0] = cools[1], cools[count] = cools[count - 1], hues[0] = hues[1], hues[count] = hues[count - 1]);
             places[0] = places[1] - 0.7f * radii[1] * unit(places[2] - places[1], 0);
             places[count] = places[count - 1] + 0.7f * radii[count - 1] * unit(places[count - 1] - places[count - 2], 0);
             radii[0] = radii[count] = 0;
@@ -353,7 +363,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         p.tone = tone;
         p.cool = cools[i];
         p.light = light;
-        p.hue = hue;
+        p.hue = isManyHued ? hues[i] : hue;
     }
 }
 
@@ -362,8 +372,8 @@ struct StrandVertex {
     float3 place, normal, forth;
     float2 around;
     float along, radius, heat, coverage, part;
-    float cool;
-    float tone [[flat]], light [[flat]], hue [[flat]];
+    float cool, hue;
+    float tone [[flat]], light [[flat]];
     uint owner [[flat]];
 };
 

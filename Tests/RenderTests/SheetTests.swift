@@ -18,15 +18,31 @@ private final class SheetReader {
             RestPoint p = restAt(limbs, sheetAt(sheets[uint(spot.z)], frame), spot.x, spot.y);
             result[id] = float4(p.place, p.skin);
         }
+
+        /// The hue there, and in y and z those of its two limbs at that height.
+        kernel void readHue(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                            const device float4 *spots [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device float4 *result [[buffer(9)]],
+                            constant LookUniforms &look [[buffer(10)]], const device LimbFlow *flows [[buffer(11)]]) {
+            float4 spot = spots[id];
+            Sheet sheet = sheetAt(sheets[uint(spot.z)], frame);
+            LimbFlow a = flows[sheet.record.limbA], b = flows[sheet.record.limbB];
+            float onA = sheet.record.startA + spot.y, onB = sheet.record.startB + spot.y;
+            RestPoint rest = {};
+            // Which limb a corner counts to, as where the sheet is worked out.
+            rest.isB = spot.x > 0.5f;
+            rest.arc = rest.isB ? onB : onA;
+            result[id] = float4(sheetHue(sheet, rest, spot.x, spot.y, flows, look), hueAt(a, onA, flowAt(a, onA).path, look), hueAt(b, onB, flowAt(b, onB).path, look), 0);
+        }
         """
 
     let renderer: Renderer
-    private let rest: MTLComputePipelineState, pipelines: SheetPipelines
+    private let rest: MTLComputePipelineState, hue: MTLComputePipelineState, pipelines: SheetPipelines
 
     init(device: MTLDevice) throws {
         renderer = try Renderer(device: device)
         let library = try ShaderLibrary.make(device: device, appending: Self.kernel)
         rest = try device.makeComputePipelineState(function: library.makeFunction(name: "readRest")!)
+        hue = try device.makeComputePipelineState(function: library.makeFunction(name: "readHue")!)
         pipelines = try SheetPipelines(device: device, library: library)
     }
 
@@ -75,20 +91,34 @@ private final class SheetReader {
         }
     }
 
-    /// For each item the places on its axis.
-    func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0) throws -> [ArraySlice<StrandPoint>] {
+    /// As the kernel `readHue` tells them, in the colours of Living Opal.
+    func hues(_ spots: [SIMD4<Float>]) throws -> [SIMD4<Float>] {
+        let device = renderer.device, input = device.makeBuffer(bytes: spots, length: spots.count * 16)!, flows = renderer.store.flows(at: frame)
+        let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        return try work(spots.count, SIMD4<Float>.self) { encoder, _ in
+            var look = LookUniforms(Palette.livingOpal.look)
+            encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
+            encoder.setBuffer(input, offset: 0, index: 5)
+            encoder.setBuffer(flowBuffer, offset: 0, index: 11)
+            encoder.setComputePipelineState(hue)
+            encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        }
+    }
+
+    /// For each item the places on its axis. With `ownFlows` the energy is that of the organism, or else the same everywhere.
+    func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0, look config: LookConfig = LookConfig(), ownFlows: Bool = false) throws -> [ArraySlice<StrandPoint>] {
         let store = renderer.sheetStore, device = renderer.device
         let all = store.sheets.map { SheetItem(sheet: UInt32($0.index)) }
         let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
         let input = device.makeBuffer(bytes: items, length: items.count * MemoryLayout<StrandItem>.stride)!
         let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!
-        let flows = [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: power, own: power, reach: 1, fade: 1), count: renderer.store.indexCount)
+        let flows = ownFlows ? renderer.store.flows(at: frame) : [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: power, own: power, reach: 1, fade: 1), count: renderer.store.indexCount)
         let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
         let found = try work(items.count * (points + 1), StrandPoint.self) { encoder, _ in
             var frame = frame
             frame.beatPart = beatPart
             encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-            var grid = StrandGrid(points: UInt32(points), sides: 4, knots: 24), look = LookUniforms(LookConfig())
+            var grid = StrandGrid(points: UInt32(points), sides: 4, knots: 24), look = LookUniforms(config)
             encoder.setBytes(&grid, length: MemoryLayout<StrandGrid>.stride, index: 6)
             encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
             encoder.setBuffer(flowBuffer, offset: 0, index: 11)
@@ -214,6 +244,58 @@ extension RenderTests {
             before = after
         }
         #expect(grownFans.count > 3, "\(grownFans.count) have grown")
+    }
+
+    /// In a web living light goes over from the colour of the one limb to that of the other, without a step on the way.
+    @Test(.enabled(if: hasGPU, noGPU), arguments: [1, 4]) func theHueOfAWebGoesFromLimbToLimb(seed: UInt64) throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: seed, to: 500)
+        try reader.take(organism)
+        let webs = reader.renderer.sheetStore.sheets.filter { !$0.key.isFan }, steps = 64
+        var apart = 0
+        for part: Float in [0, 0.5, 1] {
+            let found = try reader.hues(webs.flatMap { web in (0...steps).map { SIMD4(Float($0) / Float(steps), part * web.record.length, Float(web.index), 0) } })
+            for (index, web) in webs.enumerated() {
+                let hues = found[(index * (steps + 1))..<((index + 1) * (steps + 1))].map { $0 }, a = hues[0].y, b = hues[0].z, between = abs(b - a)
+                #expect(abs(hues[0].x - a) < 1e-4 && abs(hues[steps].x - b) < 1e-4, "web \(web.index): \(hues[0].x) to \(hues[steps].x), and its limbs \(a) and \(b)")
+                #expect(abs(hues[steps / 2].x - (a + b) / 2) < 1e-3 + 0.01 * between, "web \(web.index)")
+                let step = zip(hues, hues.dropFirst()).map { abs($0.x - $1.x) }.max()!
+                #expect(step < 1e-4 + 2 * between / Float(steps), "web \(web.index): a step of \(step), its limbs are \(between) apart")
+                if between > 0.1 { apart += 1 }
+            }
+        }
+        #expect(apart > 10, "only \(apart) have limbs of different colours")
+    }
+
+    /// The arcs, the margin and the threads of a web have the hue that the web has where they are.
+    @Test(.enabled(if: hasGPU, noGPU)) func theStrandsOfAWebHaveItsHue() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 500), opal = Palette.livingOpal.look
+        try reader.take(organism)
+        let webs = reader.renderer.sheetStore.sheets.filter { !$0.key.isFan }, scallops = 5
+        func read(_ kind: UInt32, _ count: Int, _ look: LookConfig = opal) throws -> [[ArraySlice<StrandPoint>]] {
+            let found = try reader.strands(webs.flatMap { web in (0..<count).map { StrandItem(owner: UInt32(web.index), kind: kind, index: UInt32($0), share: 1) } }, look: look, ownFlows: true)
+            return webs.indices.map { Array(found[($0 * count)..<(($0 + 1) * count)]) }
+        }
+        let rims = try read(StrandItem.webRim, scallops), threads = try read(StrandItem.webThread, scallops - 1), arcs = try read(StrandItem.arc, 3)
+        // What the two limbs have from the root of the web to where the last of these arcs may end, which run on along the limbs.
+        let heights = 64, limbs = try reader.hues(webs.flatMap { web in
+            (0...heights).map { SIMD4(0, Float($0) / Float(heights) * (web.record.length + 6 * web.record.gauge + 2 * web.record.now.size), Float(web.index), 0) }
+        })
+        var apart = 0
+        for (index, web) in webs.enumerated() {
+            let here = limbs[(index * (heights + 1))..<((index + 1) * (heights + 1))], a = here.map(\.y), b = here.map(\.z)
+            func isOf(_ limb: [Float], _ hue: Float) -> Bool { hue > limb.min()! - 0.02 && hue < limb.max()! + 0.02 }
+            for strand in [rims[index][0]] + arcs[index] { #expect(isOf(a, strand.first!.hue), "web \(web.index) at its first limb") }
+            for strand in [rims[index][scallops - 1]] + arcs[index] { #expect(isOf(b, strand.last!.hue), "web \(web.index) at its second limb") }
+            for post in 0..<(scallops - 1) {
+                let hue = rims[index][post].last!.hue
+                #expect(abs(hue - rims[index][post + 1].first!.hue) < 1e-4, "web \(web.index), post \(post)")
+                #expect(threads[index][post].allSatisfy { abs($0.hue - hue) < 1e-4 }, "web \(web.index), thread \(post)")
+            }
+            if abs(rims[index][0].first!.hue - rims[index][scallops - 1].last!.hue) > 0.1 { apart += 1 }
+        }
+        #expect(apart > 5, "only \(apart) have limbs of different colours")
+        // The usual palette knows no hues.
+        #expect(try read(StrandItem.arc, 3, LookConfig()).allSatisfy { $0.allSatisfy { $0.allSatisfy { $0.hue == 0 } } })
     }
 
     /// No strand floats: ribs, their roots and arcs begin on a limb, forks on a rib, threads at the margin, and hairs at a tip.

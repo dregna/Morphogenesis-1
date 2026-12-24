@@ -86,10 +86,10 @@ import simd
     /// The trunk at one time: how many times as stout as its stoutest limb, its share of all volume, and its longest bare stretch.
     private struct Age { var time, ratio, share, length, bare: Double }
 
-    /// Seeds 1 and 4 at full size from 1000 s to 6000 s, by the rules of now and then by those of before.
+    /// Seeds 1 and 3 at full size from 1000 s to 6000 s, by the rules of now and then by those of before.
     private static let ages = Shared {
         await parallel(4) { index -> [Age] in
-            let organism = Organism(seed: index % 2 == 0 ? 1 : 4, config: index < 2 ? .standard : SimConfig())
+            let organism = Organism(seed: index % 2 == 0 ? 1 : 3, config: index < 2 ? .standard : SimConfig())
             organism.advance(ticks: 10_000)
             return (0...20).map { look in
                 if look > 0 { organism.advance(ticks: 2500) }
@@ -113,9 +113,27 @@ import simd
         #expect(mean(ages.map(\.share)) < 0.9 * mean(before.map(\.share)), "before \(mean(before.map(\.share)))")
     }
 
-    /// No long stretch of it is without limbs.
+    /// Its limbs stand 25 lengths apart at most. Where one dies there is a gap until others have come.
     @Test(arguments: 0..<2) func theTrunkIsNeverABarePole(life: Int) async {
-        for age in await Self.ages.value[life] { #expect(age.bare < 30, "\(age)") }
+        let ages = await Self.ages.value[life]
+        #expect(mean(ages.map(\.bare)) < 25, "\(mean(ages.map(\.bare)))")
+        for age in ages { #expect(age.bare < 40, "\(age)") }
+    }
+
+    /// Beyond 95 units from the origin there is no food, and nothing that it bears there lives. So it turns home well before, also when it
+    /// has gone straight out. (Seeds 1 to 24; it is the third that went out to 104 at full size, and stayed bare from there on.)
+    @Test func theTrunkStaysWhereThereIsFood() async {
+        let farthest = await parallel(24) { index -> Double in
+            var config = SimConfig.standard
+            (config.yolk, config.environmentSupply) = (170, 2.5)
+            (config.maxLiving, config.maxActiveTips, config.maxRetained) = (500, 150, 1200)
+            let organism = Organism(seed: UInt64(index + 1), config: config)
+            return (0..<20).reduce(0) { most, _ in
+                organism.advance(ticks: 2000)
+                return max(most, simd_length(organism.root.sample(at: organism.root.length).position))
+            }
+        }
+        #expect(farthest.max()! < 80, "\(farthest)")
     }
 
     /// dL/dt = v (reach / L)³ at best.

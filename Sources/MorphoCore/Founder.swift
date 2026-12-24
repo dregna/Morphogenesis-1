@@ -50,7 +50,9 @@ extension Branch {
         let home = -tip.position / distance, inward = simd_dot(home, tip.frame.tangent)
         // Until it goes along the edge, a little inward.
         let bend = x * x * (3 - 2 * x) * min(max(1 - inward / 0.3, 0), 1) / (2 * max(config.matureRadius, 1))
-        return bend * SIMD2(simd_dot(home, tip.frame.normal), simd_dot(home, tip.frame.binormal))
+        // To the side on which home lies. Where it goes straight away from it, any side is as good.
+        let side = SIMD2(simd_dot(home, tip.frame.normal), simd_dot(home, tip.frame.binormal)), aside = simd_length(side)
+        return bend * (aside > 1e-6 ? side / aside : SIMD2(1, 0))
     }
 
     static func founderDistance(attachS: Double, mother: Branch?) -> Double {

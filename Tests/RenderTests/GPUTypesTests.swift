@@ -101,7 +101,7 @@ struct GPUTypesTests {
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
                 ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
                 ("filmDensity", \.filmDensity), ("fibreDensity", \.fibreDensity), ("filmGlow", \.filmGlow), ("filmPearl", \.filmPearl), ("filmShadow", \.filmShadow), ("laceCell", \.laceCell), ("laceWidth", \.laceWidth), ("laceWear", \.laceWear), ("scallop", \.scallop), ("ribGirth", \.ribGirth),
-                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath), ("wave", \.wave), ("drape", \.drape), ("tipShare", \.tipShare), ("knotSize", \.knotSize), ("curlLength", \.curlLength),
+                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath), ("wave", \.wave), ("drape", \.drape), ("tipShare", \.tipShare), ("knotSize", \.knotSize), ("curlLength", \.curlLength), ("poreGroups", \.poreGroups), ("budPoint", \.budPoint),
                 ("variety", \.variety), ("hueWay", \.hueWay), ("hueLineage", \.hueLineage), ("hueVigor", \.hueVigor), ("hueDepth", \.hueDepth), ("wet", \.wet), ("wetLayer", \.wetLayer),
             ]),
         ]

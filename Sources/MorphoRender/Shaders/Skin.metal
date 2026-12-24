@@ -156,10 +156,13 @@ Pores poresAt(float turn, float along, float length, float count, float strands,
         uint name = scatter(scatter(seed, uint(int(row))), wrapped(int(column), int(count)));
         float4 h = fractions(name);
         bool isEmber = fractions(scatter(name, 5)).x < look.emberShare;
-        float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
+        float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.46f + 0.42f * h.z);
         if (abs(x) >= 1) continue;
-        // Few are wide, many are narrow slits.
-        float wide = aperture * (0.13f + 0.26f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
+        // Few are wide, more are narrow slits, and they come in groups with whole tissue between them.
+        float2 there = 2 * M_PI_F * float2(column / count, row * 0.13f) + 6.28f * fractions(scatter(seed, 9)).xy;
+        float group = smoothstep(-0.75f, 0.2f, 0.6f * sin(there.x + 1.3f * sin(there.y)) + 0.6f * sin(1.618f * there.y + 2 * there.x));
+        group = mix(1.0f, group, look.poreGroups);
+        float wide = aperture * (isEmber ? 0.39f : (0.08f + 0.32f * h.w) * group);
         // Strands do not part for a gap of less than their own width.
         wide *= smoothstep(0.6f, 1.8f, 2 * wide * strands);
         if (wide <= 0) continue;

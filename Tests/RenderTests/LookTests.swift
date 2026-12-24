@@ -450,6 +450,21 @@ extension RenderTests {
         for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
     }
 
+    /// Pores come in groups: in some regions of an old limb stand many together, and in others few.
+    @Test(.enabled(if: hasGPU, noGPU)) func poresComeInGroups() throws {
+        // Regions of four pores by four, and in each the share of its places that lie in an open pore.
+        func regions(_ look: LookConfig) throws -> [Float] {
+            var spots: [SIMD4<Float>] = []
+            for region in 0..<64 {
+                for place in 0..<256 { spots.append(SIMD4((Float(region % 4) + (Float(place % 16) + 0.5) / 16) / 4, 4 * (Float(region / 4) + (Float(place / 16) + 0.5) / 16), 0, 0)) }
+            }
+            let found = try work(out: "Pores pores = poresAt(p.x, p.y, 1, look.poreCount, 8, 0.9f, 7, look); found = float2(pores.hollow > 0.5f && pores.ember == 0, 0);", for: spots, look: look)
+            return (0..<64).map { region in found[(256 * region)..<(256 * region + 256)].reduce(0) { $0 + $1.x } / 256 }
+        }
+        let shares = try regions(LookConfig()).sorted()
+        #expect(shares[6] < 0.4 * shares[57] && shares[57] > 0.15, "\(shares)")
+    }
+
     /// The light of a growing tip belongs to the tip: a fifth of the way down its limb next to nothing is left of it, however short the limb is.
     @Test(.enabled(if: hasGPU, noGPU)) func tipsDoNotLightTheirWholeLimb() throws {
         let tips: [Float] = [0.3, 1, 3, 12, 40]

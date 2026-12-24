@@ -56,3 +56,21 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 
 **Still short:** gaps between the strands of quite new tissue are still amber along the whole limb, which is the colour of the matter and not its light. The knot meets the limb with a slight collar.
 
+
+## Round 3: skin, joints and buds
+
+**Weakest:** the pores of old skin lay as evenly as the patches of a giraffe. At young joints the light of the limb ended on the collar in a row of orange teeth. Buds at resting tips were white balls with one seam.
+
+**Changed:** pores come in groups, with stretches between them where the fibres run on closed (`skin.poreGroups`); within a group they differ more in width and length. On a collar the light and colour of the limb go over into those of its host evenly instead of strand by strand. Buds lean to a point (`filaments.budPoint`), are a little smaller, and are wrapped in five leaves whose fibres run together at the tip.
+
+**Tried and taken back:** narrower groups. They left so few pores that old skin lost its depth.
+
+**Not seen by the fixed views:** none of them shows a bud close up. Buds were judged in two views of resting tips of seed 396631521 at 900 s, made for this.
+
+![Skin and buds before and after](review/3-skin-and-buds.jpg)
+
+**Scores that moved:** Material realism 7 → 7.5, Surface continuity 7 → 7.5.
+
+**GPU, all rounds so far:** stills +2.0 %, watched lives +2.0 %.
+
+**Still short:** old skin is an even brown, which is its colour and was left. Where a fan ends a limb its neck is still pinched; its place and size are grown, not drawn. A bud can still be cut in half by a limb that it touches.

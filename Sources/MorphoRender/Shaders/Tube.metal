@@ -218,7 +218,12 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
             // Strand by strand: the higher one is seen.
             float share = 3.2f * (in.hostShare - 0.5f) + other.height - own.height;
             share = smoothstep(-0.12f, 0.12f, share);
+            // Their light and colour go over evenly meanwhile, or strands of the one would stand out on the other like teeth.
+            float even = smoothstep(0.0f, 1.0f, in.hostShare);
+            float3 emission = mix(tissue.emission, below.emission, even), albedo = mix(tissue.albedo, below.albedo, even);
             tissue = mix(tissue, below, share);
+            tissue.emission = mix(tissue.emission, emission, 0.8f);
+            tissue.albedo = mix(tissue.albedo, albedo, 0.5f);
             rise = mix(rise, hostRise, share);
         } else {
             tissue = below;

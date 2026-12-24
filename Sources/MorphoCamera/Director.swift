@@ -48,6 +48,8 @@ public final class Director {
         var stuck = 0.0
         var insideUntil = -1.0, insideSince = -600.0, hasBeenInside = false
         var isOrdered = false, holdsWhole = false
+        /// How fast the body grows. Nil in states that were saved before there was this.
+        var growth: Growth?
         var speed = 1.0
         var sinceMemory = 0.0
     }
@@ -236,7 +238,9 @@ public final class Director {
     private func moved(_ point: SIMD3<Double>, of shot: Shot, at progress: Double) -> SIMD3<Double> {
         let tied = tie(of: shot, at: progress), growth = shot.key.kind == .body ? pow(WorldView.widening(from: shot.bodyRadius, to: state.radius), tied) : 1
         let point = shot.anchor + (point - shot.anchor) * growth + tied * (state.anchor - shot.anchor)
-        return shot.isStaying ? state.anchor + (point - state.anchor) * shot.wideness : point
+        if shot.isStaying { return state.anchor + (point - state.anchor) * shot.wideness }
+        // To where all of it will be in view, not where it would have been.
+        return shot.showsAll ? state.anchor + (point - state.anchor) * pow(shot.wideness, smooth(progress)) : point
     }
 
     /// How far along its way tissue lies across it or so near that the camera could not pass, if anywhere beyond `start`.
@@ -350,6 +354,10 @@ public final class Director {
         }
         // Where the subject is now.
         let region = world.region(shot.key), showsAll = shot.isStaying && shot.isOrdered == true
+        var pace = state.growth ?? Growth()
+        pace.see(world, after: dt)
+        state.growth = pace
+        let before = (radius: state.radius, wideness: shot.wideness)
         if shot.isTied, let center = center(of: shot, in: world) {
             // Where it will be by now: it has gone on since it was seen.
             let now = center + min(state.time - state.seenAt, 2) * state.drift, error = now - state.anchor
@@ -364,14 +372,15 @@ public final class Director {
         let way = shot.isStaying ? shot.stay : shot.travel, progress = way.length > 0 ? min(shot.along / way.length, 1) : 1
         let tied = tie(of: shot, at: progress), growth = shot.key.kind == .body ? pow(WorldView.widening(from: shot.bodyRadius, to: state.radius), tied) : 1
         let subjectShift = state.anchor - shot.anchor
-        if showsAll {
-            // It has grown since, or the window has another form.
+        if shot.showsAll {
+            // It has grown since, or the window has another form. And it will have grown by the time the eye is there.
+            let growth = WorldView.widening(from: shot.bodyRadius, to: state.radius)
             func here(_ point: SIMD3<Double>) -> SIMD3<Double> { shot.anchor + (point - shot.anchor) * growth + subjectShift }
-            let middle = here(shot.gaze), offset = here(way.place(at: shot.along).point) - middle, distance = max(simd_length(offset), 1e-6)
+            let middle = here(shot.gaze), offset = here(shot.stay.place(at: shot.isStaying ? shot.along : 0).point) - middle, distance = max(simd_length(offset), 1e-6)
             let needed = Planner.wholeView(of: world, aspect: aspect, fovY: body.fovY).distance(from: middle, to: offset / distance) / distance
-            shot.wanted = min(max(needed, 1), 2)
+            shot.wanted = min(max(needed * pace.ahead(by: 2.5).factor, 1), Shot.widest)
         }
-        shot.wideness += (shot.wanted - shot.wideness) * (1 - exp(-dt / 7))
+        shot.wideness += (shot.wanted - shot.wideness) * (1 - exp(-dt / (shot.showsAll && shot.wanted > shot.wideness ? 2 : 7)))
 
         // How fast: by how far away things are.
         let place = way.place(at: shot.along), goal = moved(place.point, of: shot, at: progress)
@@ -401,7 +410,8 @@ public final class Director {
         state.goalSpeed += (wanted - state.goalSpeed) * (1 - exp(-dt / (wanted < state.goalSpeed ? 1.2 : 2.6)))
         shot.along = min(shot.along + state.goalSpeed * dt, way.length)
         shot.elapsed += dt
-        if lag > slack { state.stuck += dt } else { state.stuck = max(0, state.stuck - 2 * dt) }
+        // While it draws back from what grows it is not held up, only behind.
+        if lag > slack, !shot.showsAll || simd_length(body.velocity) < 0.03 * body.focusDistance { state.stuck += dt } else { state.stuck = max(0, state.stuck - 2 * dt) }
 
         // What lies ahead may have changed since the way was made.
         if !shot.isStaying {
@@ -487,7 +497,12 @@ public final class Director {
             }
         }
         state.shot = shot
-        return CameraBody.Aim(position: goal, velocity: state.goalSpeed * place.tangent * growth + tied * state.anchorRate, forward: forward,
+        var drawingBack = SIMD3<Double>.zero
+        if shot.showsAll {
+            let further = tied * log(WorldView.widening(from: before.radius, to: state.radius)) + (shot.isStaying ? 1 : smooth(progress)) * log(shot.wideness / before.wideness)
+            drawingBack = max(further, 0) / dt * (goal - state.anchor)
+        }
+        return CameraBody.Aim(position: goal, velocity: state.goalSpeed * place.tangent * growth + tied * state.anchorRate + drawingBack, forward: forward,
                               bank: shot.bank * (shot.isStaying ? 1 : smooth(progress)), fovY: shot.fovY, focus: sharp,
                               berth: shot.isStaying ? shot.stayBerth : min(shot.berth, 0.9 * shot.room + 0.5 * shot.along), lightFloor: shot.lightFloor)
     }

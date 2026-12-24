@@ -37,11 +37,15 @@ struct Shot: Codable, Equatable {
     var isStaying = false
     /// Units along the present way, and seconds on it.
     var along = 0.0, elapsed = 0.0
-    /// By how much a stay has moved back to take in a new child.
+    /// By how much a stay has moved back to take in a new child, or all of a body that grows, and for that also the way there.
     var wideness = 1.0, wanted = 1.0
+    static let widest = 8.0
     var isLost = false
     /// How far along its present way something bars it, by the latest world.
     var barrier: Double?
+
+    /// Whether all of the body has to be in view at the end, however much it grows meanwhile.
+    var showsAll: Bool { isOrdered == true && key.kind == .body }
 
     /// Whether where it looks from moves with its subject.
     var isFollowing: Bool { key.kind == .tip }
@@ -93,7 +97,7 @@ struct Shot: Codable, Equatable {
         travel.isSound && stay.isSound && looks.count <= 32 && looks.allSatisfy(Plan.isLook) && [gazeFrom, gaze, gazeEnd, anchor].allSatisfy(isPlace)
             && (1e-3...1).contains(pace) && (1...1e4).contains(stayTime) && (0.05...2.5).contains(fovY) && abs(bank) <= 1 && simd_length(place) < 3 && abs(lightFloor) <= 1
             && (0.5...1e5).contains(bodyRadius) && [berth, stayBerth].allSatisfy((0...1e5).contains) && (0...1e6).contains(room) && (0...1e7).contains(elapsed)
-            && (0...(isStaying ? stay : travel).length + 1e-6).contains(along) && [wideness, wanted].allSatisfy((0.3...2).contains)
+            && (0...(isStaying ? stay : travel).length + 1e-6).contains(along) && [wideness, wanted].allSatisfy((0.3...Self.widest).contains)
             && (0...1_000_000).contains(children) && isPlace(tipOffset) && barrier.map((0...1e7).contains) ?? true
     }
 }

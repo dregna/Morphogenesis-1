@@ -17,7 +17,7 @@ extension WorldView {
     var remoteness: Double { Self.remoteness(ofRadius: radius) }
 
     /// Whether it is still too small to fill the picture by itself. Then it is looked at as a whole.
-    var isYoung: Bool { remoteness > 0 }
+    public var isYoung: Bool { remoteness > 0 }
 
     /// Whether there is as yet hardly more than a lone limb. Then most of the picture is empty, and that is as it should be.
     var isNewborn: Bool { remoteness > 0.5 * Self.solitude }

@@ -88,6 +88,10 @@ public struct CameraBody: Codable, Equatable, Sendable {
         var lightFloor = 0.15
         /// For the hand of the user: how fast it follows, and how many times the limits it may reach. 1 for the director.
         var briskness = 1.0
+        /// For the hand of the user: the horizon goes along when it turns aside, and does not hold it back.
+        var carriesHorizon = false
+        /// Whether `forward` is never far off, and so is to be taken as it is.
+        var isNear = false
     }
 
     /// The nearest to any tissue that it will ever go, for this distance in focus.
@@ -170,7 +174,7 @@ public struct CameraBody: Codable, Equatable, Sendable {
     }
 
     private mutating func turn(toward aim: Aim, for h: Double) {
-        let goal = Self.waypoint(from: forward, to: simd_normalize(aim.forward))
+        let goal = aim.isNear ? simd_normalize(aim.forward) : Self.waypoint(from: forward, to: simd_normalize(aim.forward))
         // The shortest way there.
         var axis = simd_cross(forward, goal)
         let sine = simd_length(axis), angle = atan2(sine, simd_dot(forward, goal))
@@ -191,7 +195,10 @@ public struct CameraBody: Codable, Equatable, Sendable {
             // aside no faster than it can be righted, and the more it leans the more of the righting has to be left over.
             let leaning = smooth((abs(lean) - 0.05) / 0.13), slope = abs(forward.y) / steepness
             let around = simd_dot(wanted, level), most = max((0.9 - 0.6 * leaning) * Limits.roll * aim.briskness / max(slope, 1e-6), 0.03 - 0.02 * leaning)
-            if around * forward.y * lean > 0, abs(around) > most {
+            if aim.carriesHorizon {
+                // As one turns about the vertical.
+                wanted += min(max((steepness - 0.05) / 0.1, 0), 1) * around * forward.y / steepness * forward
+            } else if around * forward.y * lean > 0, abs(around) > most {
                 wanted -= (around - (around < 0 ? -most : most)) * leaning * level
             }
             wanted += forward * (lean < 0 ? -1 : 1) * calm(abs(lean), 0.95 * Limits.roll) * care

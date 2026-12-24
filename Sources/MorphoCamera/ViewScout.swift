@@ -263,6 +263,23 @@ extension WorldView {
         }
     }
 
+    /// The square of the picture in which the body lies, from its left upper corner and in shares of the width and height.
+    /// Nil if its middle is not in the picture.
+    public func place(in pose: CameraPose, aspect: Double) -> (low: SIMD2<Double>, high: SIMD2<Double>)? {
+        let offset = center - pose.position, ahead = simd_dot(offset, pose.forward), half = tan(pose.fovY / 2)
+        guard ahead > 0 else { return nil }
+        let middle = SIMD2(simd_dot(offset, simd_cross(pose.forward, pose.up)) / aspect, -simd_dot(offset, pose.up)) / (half * ahead), size = radius * SIMD2(1 / aspect, 1) / (half * ahead)
+        guard max(abs(middle.x), abs(middle.y)) < 1 else { return nil }
+        let unit = SIMD2(repeating: 1.0)
+        return (simd_clamp((middle - size + unit) / 2, .zero, unit), simd_clamp((middle + size + unit) / 2, .zero, unit))
+    }
+
+    /// From how far off the user is shown all of the body from this side.
+    public func wholeDistance(from pose: CameraPose, aspect: Double) -> Double {
+        let view = WholeView(world: self, aspect: aspect, fovY: pose.fovY, share: 0.9).view(from: simd_normalize(pose.position - center))
+        return simd_distance(view.eye, center)
+    }
+
     /// The shares of the picture's width and height across which the body reaches, by its outermost points.
     public func extent(in pose: CameraPose, aspect: Double) -> (width: Double, height: Double) {
         let right = simd_cross(pose.forward, pose.up), half = tan(pose.fovY / 2)

@@ -1,0 +1,54 @@
+Where the GPU's time goes, as the tool printed it on 2026-12-23. s1-900 is the usual life of seed 1 at 900 s, s1-2500 the same at 2500 s, s4-6000 that of seed 4 at 6000 s.
+The load of the machine was not noted. This was before the scene update was made faster, which changed no picture.
+
+morpho-tool bench --test 04 --profile interactive --passes yes --steady yes --frames 300
+
+test 04, interactive 1920x1080: 19.9 FPS on average, 5.1 at the least (1% low 6.1); frame 50.14 ms, p99 163.36
+  structures 13472 ever, 10628 present (10022 at first), 7446 living, 2321 active; in the picture 9875 limbs and 439 sheets, 13798421 triangles, 515 draw calls
+  GPU 29.40 ms (p99 42.20, most 45.13); processor for a frame 8.44 (culling 4.80), camera 0.09 (most 1.32), applying 5.00; organism 4.00 ms a step, 38.5 steps a second; update 32.21 ms
+  process 330 MB; GPU 335 MB, of which geometry 128 and targets 162
+  surface 8.06, depth 3.51, shadows 2.02, collars 1.44, lens 1.34, film 0.98, sheets 0.93, strands 0.43, depth of sheets 0.39, occlusion 0.31, hairs 0.31, shadows of sheets 0.29, bloom 0.06 ms
+
+morpho-tool still --load LIFE --profile PROFILE --time 60 --passes yes --pose POSE --out FILE
+Each begins with the life, the pose and the profile. The last line of each is the pose in numbers.
+
+s1-900 -0.104,14.550,2.128,-2.013,16.087,-3.348,35 interactive
+-0.104,14.550,2.128,-2.013,16.087,-3.348,35 1920x1080: GPU 30.38 ms, culling 1.39 ms, 2070336 triangles, 9068 pieces, 11 draw calls, 1559 of 3627 limbs, geometry 123.2 MB, targets 162 MB
+  235 sheets, 8862 strands, 2298464 triangles
+  collars 0.88, sheets 1.80, shadows 1.57, shadows of sheets 2.71, depth 1.64, depth of sheets 1.69, occlusion 0.87, surface 9.30, strands 2.23, film 2.59, hairs 1.64, lens 1.37, bloom 0.06 ms
+  -0.10400,14.55000,2.12800,-2.01300,16.08700,-3.34800
+s1-900 -0.104,14.550,2.128,-2.013,16.087,-3.348,35 exhibition
+-0.104,14.550,2.128,-2.013,16.087,-3.348,35 3840x2160: GPU 151.08 ms, culling 1.68 ms, 3109344 triangles, 10701 pieces, 11 draw calls, 1558 of 3627 limbs, geometry 183.8 MB, targets 637 MB
+  235 sheets, 10063 strands, 4268736 triangles
+  collars 1.11, sheets 2.24, shadows 3.11, shadows of sheets 7.81, depth 3.55, depth of sheets 5.52, occlusion 9.76, surface 50.82, strands 15.14, film 14.37, hairs 7.00, lens 27.43, bloom 0.17 ms
+  -0.10400,14.55000,2.12800,-2.01300,16.08700,-3.34800
+s1-900 whole interactive
+whole 1920x1080: GPU 10.56 ms, culling 1.37 ms, 1354528 triangles, 12210 pieces, 8 draw calls, 3627 of 3627 limbs, geometry 65.4 MB, targets 162 MB
+  292 sheets, 6069 strands, 505344 triangles
+  collars 0.42, sheets 0.68, shadows 0.93, shadows of sheets 0.17, depth 1.21, depth of sheets 0.21, occlusion 0.24, surface 2.69, strands 0.21, film 0.93, hairs 0.08, lens 1.28, bloom 0.06 ms
+  51.05420,51.84014,123.06396,-3.83460,20.47511,-33.76120
+s1-900 whole exhibition
+whole 3840x2160: GPU 58.43 ms, culling 2.12 ms, 4449664 triangles, 22639 pieces, 10 draw calls, 3627 of 3627 limbs, geometry 94.0 MB, targets 637 MB
+  292 sheets, 8034 strands, 691200 triangles
+  collars 1.09, sheets 0.78, shadows 1.65, shadows of sheets 0.26, depth 3.66, depth of sheets 0.38, occlusion 1.02, surface 13.50, strands 0.52, film 3.48, hairs 1.10, lens 27.20, bloom 0.16 ms
+  51.05420,51.84014,123.06396,-3.83460,20.47511,-33.76120
+s1-2500 whole interactive
+whole 1920x1080: GPU 9.50 ms, culling 1.05 ms, 1000704 triangles, 8999 pieces, 8 draw calls, 2804 of 2804 limbs, geometry 46.4 MB, targets 162 MB
+  223 sheets, 4229 strands, 364832 triangles
+  collars 0.35, sheets 0.62, shadows 0.77, shadows of sheets 0.14, depth 0.89, depth of sheets 0.16, occlusion 0.24, surface 2.15, strands 0.24, film 1.00, hairs 0.11, lens 1.31, bloom 0.06 ms
+  53.40695,56.50279,137.12710,-6.82695,22.08342,-34.96975
+s1-2500 whole exhibition
+whole 3840x2160: GPU 55.46 ms, culling 1.56 ms, 3287424 triangles, 16406 pieces, 11 draw calls, 2804 of 2804 limbs, geometry 68.2 MB, targets 637 MB
+  223 sheets, 5508 strands, 490272 triangles
+  collars 0.83, sheets 0.71, shadows 1.25, shadows of sheets 0.23, depth 2.65, depth of sheets 0.28, occlusion 1.07, surface 11.17, strands 1.21, film 3.89, hairs 1.11, lens 27.11, bloom 0.15 ms
+  53.40695,56.50279,137.12710,-6.82695,22.08342,-34.96975
+s4-6000 junction interactive
+junction 1920x1080: GPU 14.64 ms, culling 1.49 ms, 1123008 triangles, 6511 pieces, 10 draw calls, 1135 of 4194 limbs, geometry 64.6 MB, targets 162 MB
+  122 sheets, 935 strands, 172960 triangles
+  collars 0.52, sheets 0.54, shadows 1.42, shadows of sheets 0.10, depth 0.97, depth of sheets 0.08, occlusion 0.43, surface 6.42, strands 0.08, film 0.83, hairs 0.46, lens 1.28, bloom 0.06 ms
+  3.00572,-22.74640,-50.03329,2.79782,10.82087,-7.41556
+s4-6000 junction exhibition
+junction 3840x2160: GPU 75.37 ms, culling 1.78 ms, 2790432 triangles, 9759 pieces, 11 draw calls, 1134 of 4194 limbs, geometry 80.7 MB, targets 637 MB
+  122 sheets, 1238 strands, 302272 triangles
+  collars 0.82, sheets 0.76, shadows 2.29, shadows of sheets 0.25, depth 2.17, depth of sheets 0.18, occlusion 3.95, surface 28.49, strands 0.16, film 3.18, hairs 2.09, lens 27.22, bloom 0.16 ms
+  3.00572,-22.74640,-50.03329,2.79782,10.82087,-7.41556

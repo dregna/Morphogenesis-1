@@ -1,0 +1,122 @@
+{
+  "isSteady" : false,
+  "isUsualLife" : false,
+  "machine" : {
+    "cores" : 12,
+    "gpu" : "AMD Radeon Pro 5300",
+    "gpuMemoryGB" : 3.984,
+    "loadBefore" : 3.495,
+    "memoryGB" : 40,
+    "processor" : "Intel(R) Core(TM) i5-10600 CPU @ 3.30GHz",
+    "system" : "macOS 26.6.2"
+  },
+  "results" : [
+    {
+      "age" : [
+        921.3,
+        1023
+      ],
+      "averageFPS" : 7.487,
+      "cameraMs" : {
+        "mean" : 0.1216,
+        "most" : 7.392,
+        "p95" : 0.2485,
+        "p99" : 0.9992
+      },
+      "cullingMs" : {
+        "mean" : 8.219,
+        "most" : 17.89,
+        "p95" : 12.16,
+        "p99" : 15.32
+      },
+      "drawCalls" : {
+        "mean" : 555,
+        "most" : 617,
+        "p95" : 613,
+        "p99" : 616
+      },
+      "frameMs" : {
+        "mean" : 133.6,
+        "most" : 164.9,
+        "p95" : 147,
+        "p99" : 153.3
+      },
+      "frames" : 600,
+      "geometryApplyMs" : {
+        "mean" : 9.871,
+        "most" : 37.07,
+        "p95" : 22.11,
+        "p99" : 29.45
+      },
+      "geometryUpdateMs" : 37.63,
+      "geometryUpdateMsPerSecond" : 1059,
+      "gpuGeometryMB" : 240.9,
+      "gpuMB" : 954,
+      "gpuTargetsMB" : 637,
+      "height" : 2160,
+      "limbsRendered" : {
+        "mean" : 10120,
+        "most" : 10536,
+        "p95" : 10499,
+        "p99" : 10525
+      },
+      "minimumFPS" : 6.065,
+      "onePercentLowFPS" : 6.521,
+      "processMB" : 353.7,
+      "profile" : "exhibition",
+      "renderCPUMs" : {
+        "mean" : 13.3,
+        "most" : 24.79,
+        "p95" : 18.07,
+        "p99" : 22
+      },
+      "renderGPUMs" : {
+        "mean" : 138.7,
+        "most" : 186.9,
+        "p95" : 163.7,
+        "p99" : 174.7
+      },
+      "sheetsRendered" : {
+        "mean" : 458.7,
+        "most" : 519,
+        "p95" : 515,
+        "p99" : 518
+      },
+      "simulationMsPerSecond" : 346.4,
+      "simulationMsPerStep" : 6.806,
+      "stepsPerSecond" : 50.9,
+      "structuresActive" : [
+        2343,
+        2072
+      ],
+      "structuresLiving" : [
+        7284,
+        7162
+      ],
+      "structuresPresent" : [
+        10022,
+        11285
+      ],
+      "structuresTotal" : [
+        12445,
+        14959
+      ],
+      "triangles" : {
+        "mean" : 38620000,
+        "most" : 41267623,
+        "p95" : 41097223,
+        "p99" : 41236119
+      },
+      "waitedForOrganismMs" : {
+        "mean" : 0.00008096,
+        "most" : 0.000499,
+        "p95" : 0.000099,
+        "p99" : 0.000146
+      },
+      "width" : 3840
+    }
+  ],
+  "seed" : 1,
+  "structuresWanted" : 10000,
+  "test" : "04"
+}

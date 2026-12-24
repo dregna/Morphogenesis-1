@@ -1,0 +1,16 @@
+a life after 1.11 s of darkness (catching up 0.00, scene and first look 0.16)
+ok     it comes out of the dark
+on display: mean 33.34 ms, p95 33.41, p99 33.44, worst 50.02, dropped 4, of 1349
+frames begun: mean 33.34 ms, p95 33.34, p99 33.34, worst 34.02, dropped 0, of 1349; 0 refreshes on which the GPU was behind, 0 frames not ready in time
+GPU: mean 19.07 ms, p95 22.11, p99 23.37, worst 25.39, dropped 0, of 1350
+processor, for a frame: mean 5.85 ms, p95 7.74, p99 8.38, worst 9.61, dropped 0, of 1350
+window: 2200 × 1240; what the camera knows is taken down in 0.65 ms
+size: 100% of the size 100%; 0 changes, of 1918 × 1082 at first
+memory: 331 MB on the GPU at most, 159 MB of the process
+organism: 1.67 ms a step of 2490, update 5.21 ms each of 1371, longest with its steps 40.0 ms, look 12.4 ms, world 84.8 ms each of 32, freeze 7.4 ms each of 1
+last picture: --pose 65.88073,42.99677,0.12970,4.59840,28.16694,-14.69719,37.7078 --light -0.19968,0.81331,0.54649, at 1149.00 s
+the life went on by 242.3 simulated seconds, to 1149.0
+ok     nothing went wrong
+ok     it ends
+ok     the next start goes on from here: 11490 steps
+All is well.

@@ -1,0 +1,33 @@
+Rampant lives with small budgets: 24 lives of 2,400 s with the settings of BudTests (yolk 60, environmentSupply 2.5, maxLiving 700, maxActiveTips 200, maxRetained 1500).
+"soak" with these settings, looked at once for every second. "later" is after 900 s. "without the mend" is the core of d44e44a, where a bud that withered still damaged its mother and left a scar.
+
+settings                  seed | most living, later, most present | the same without the mend
+firstThresholdIndex 3        1 |  1755  1215  1755 |  1755  1011  1755
+firstThresholdIndex 3        2 |  1950   982  1950 |  1950  1095  1950
+firstThresholdIndex 3        3 |  1780  1392  1780 |  1780   952  1780
+firstThresholdIndex 3        4 |  1921  1394  1921 |  1921  1140  1921
+firstThresholdIndex 3        5 |  1887  1268  1887 |  1887  1258  1887
+firstThresholdIndex 3        6 |  1779  1197  1779 |  1779  1200  1779
+firstThresholdIndex 3        7 |  1813  1201  1819 |  1813  1018  1819
+firstThresholdIndex 3        8 |  1929   905  1929 |  1929  1293  1929
+firstThresholdIndex 4        1 |   862   862  1278 |   876   876  1207
+firstThresholdIndex 4        2 |   848   848  1305 |   909   909  1303
+firstThresholdIndex 4        3 |   881   835  1284 |   881   802  1283
+firstThresholdIndex 4        4 |   967   808  1311 |   967   726  1310
+firstThresholdIndex 4        5 |   890   846  1314 |   890   822  1314
+firstThresholdIndex 4        6 |   900   900  1310 |   908   908  1260
+firstThresholdIndex 4        7 |   866   754  1269 |   832   759  1269
+firstThresholdIndex 4        8 |   894   737  1308 |   894   765  1307
+fibonacciUnit 0.6            1 |   754   754  1213 |   823   823  1213
+fibonacciUnit 0.6            2 |   919   919  1328 |   907   741  1326
+fibonacciUnit 0.6            3 |   911   834  1338 |   911   874  1338
+fibonacciUnit 0.6            4 |  1017   834  1390 |  1017  1007  1389
+fibonacciUnit 0.6            5 |   852   776  1342 |   940   798  1351
+fibonacciUnit 0.6            6 |   810   785  1279 |   932   932  1277
+fibonacciUnit 0.6            7 |   856   852  1279 |  1026  1026  1487
+fibonacciUnit 0.6            8 |   980   941  1372 |   980   833  1359
+
+Living but for resting buds, looked at once for every second, most of all and most after 800 s, seeds 1 to 8 (counted by a small program on the same core, with the mend):
+firstThresholdIndex 3   691 697 699 693 697 693 700 707   624 611 644 636 637 630 648 611
+firstThresholdIndex 4   635 650 646 637 644 644 635 641   612 622 606 637 611 642 621 615
+fibonacciUnit 0.6       632 648 637 647 644 645 638 641   612 621 615 626 590 606 624 641

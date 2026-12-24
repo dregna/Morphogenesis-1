@@ -1,0 +1,225 @@
+{
+  "isSteady" : false,
+  "isUsualLife" : true,
+  "machine" : {
+    "cores" : 12,
+    "gpu" : "AMD Radeon Pro 5300",
+    "gpuMemoryGB" : 3.984,
+    "loadBefore" : 2.618,
+    "memoryGB" : 40,
+    "processor" : "Intel(R) Core(TM) i5-10600 CPU @ 3.30GHz",
+    "system" : "macOS 26.6.2"
+  },
+  "results" : [
+    {
+      "age" : [
+        60000,
+        60110
+      ],
+      "averageFPS" : 85.96,
+      "cameraMs" : {
+        "mean" : 0.08691,
+        "most" : 2.023,
+        "p95" : 0.2174,
+        "p99" : 0.8385
+      },
+      "cullingMs" : {
+        "mean" : 3.034,
+        "most" : 11.29,
+        "p95" : 6.564,
+        "p99" : 8.719
+      },
+      "drawCalls" : {
+        "mean" : 277.9,
+        "most" : 304,
+        "p95" : 303,
+        "p99" : 304
+      },
+      "frameMs" : {
+        "mean" : 11.63,
+        "most" : 30.13,
+        "p95" : 22.1,
+        "p99" : 27.74
+      },
+      "frames" : 600,
+      "geometryApplyMs" : {
+        "mean" : 2.42,
+        "most" : 16.91,
+        "p95" : 8.725,
+        "p99" : 11.66
+      },
+      "geometryUpdateMs" : 11.27,
+      "geometryUpdateMsPerSecond" : 197.2,
+      "gpuGeometryMB" : 60.46,
+      "gpuMB" : 168.8,
+      "gpuTargetsMB" : 69.3,
+      "height" : 720,
+      "limbsRendered" : {
+        "mean" : 3903,
+        "most" : 3941,
+        "p95" : 3933,
+        "p99" : 3939
+      },
+      "minimumFPS" : 33.19,
+      "onePercentLowFPS" : 36.05,
+      "processMB" : 158.2,
+      "profile" : "development",
+      "renderCPUMs" : {
+        "mean" : 5.841,
+        "most" : 14.91,
+        "p95" : 11.06,
+        "p99" : 13.07
+      },
+      "renderGPUMs" : {
+        "mean" : 10.69,
+        "most" : 25.37,
+        "p95" : 17.54,
+        "p99" : 20.37
+      },
+      "sheetsRendered" : {
+        "mean" : 212.6,
+        "most" : 238,
+        "p95" : 237,
+        "p99" : 238
+      },
+      "simulationMsPerSecond" : 128.6,
+      "simulationMsPerStep" : 2.366,
+      "stepsPerSecond" : 54.35,
+      "structuresActive" : [
+        741,
+        565
+      ],
+      "structuresLiving" : [
+        2580,
+        2414
+      ],
+      "structuresPresent" : [
+        3933,
+        3949
+      ],
+      "structuresTotal" : [
+        356510,
+        357285
+      ],
+      "triangles" : {
+        "mean" : 3629000,
+        "most" : 3870034,
+        "p95" : 3850738,
+        "p99" : 3868178
+      },
+      "waitedForOrganismMs" : {
+        "mean" : 0.00008252,
+        "most" : 0.000506,
+        "p95" : 0.0001,
+        "p99" : 0.000197
+      },
+      "width" : 1280
+    },
+    {
+      "age" : [
+        60000,
+        60110
+      ],
+      "averageFPS" : 57.63,
+      "cameraMs" : {
+        "mean" : 0.09135,
+        "most" : 3.752,
+        "p95" : 0.2311,
+        "p99" : 0.8058
+      },
+      "cullingMs" : {
+        "mean" : 3.025,
+        "most" : 10.74,
+        "p95" : 6.286,
+        "p99" : 7.686
+      },
+      "drawCalls" : {
+        "mean" : 287.9,
+        "most" : 314,
+        "p95" : 313,
+        "p99" : 314
+      },
+      "frameMs" : {
+        "mean" : 17.35,
+        "most" : 28.78,
+        "p95" : 23.76,
+        "p99" : 27.27
+      },
+      "frames" : 600,
+      "geometryApplyMs" : {
+        "mean" : 3.045,
+        "most" : 11.99,
+        "p95" : 7.956,
+        "p99" : 9.754
+      },
+      "geometryUpdateMs" : 9.751,
+      "geometryUpdateMsPerSecond" : 272.1,
+      "gpuGeometryMB" : 68.57,
+      "gpuMB" : 281.7,
+      "gpuTargetsMB" : 162.5,
+      "height" : 1080,
+      "limbsRendered" : {
+        "mean" : 3903,
+        "most" : 3943,
+        "p95" : 3934,
+        "p99" : 3941
+      },
+      "minimumFPS" : 34.74,
+      "onePercentLowFPS" : 36.67,
+      "processMB" : 157.4,
+      "profile" : "interactive",
+      "renderCPUMs" : {
+        "mean" : 5.952,
+        "most" : 15.09,
+        "p95" : 10.43,
+        "p99" : 12.84
+      },
+      "renderGPUMs" : {
+        "mean" : 18.04,
+        "most" : 29.49,
+        "p95" : 24.42,
+        "p99" : 27.88
+      },
+      "sheetsRendered" : {
+        "mean" : 212.5,
+        "most" : 238,
+        "p95" : 237,
+        "p99" : 238
+      },
+      "simulationMsPerSecond" : 126.6,
+      "simulationMsPerStep" : 2.325,
+      "stepsPerSecond" : 54.45,
+      "structuresActive" : [
+        741,
+        565
+      ],
+      "structuresLiving" : [
+        2580,
+        2414
+      ],
+      "structuresPresent" : [
+        3933,
+        3949
+      ],
+      "structuresTotal" : [
+        356510,
+        357285
+      ],
+      "triangles" : {
+        "mean" : 5032000,
+        "most" : 5371923,
+        "p95" : 5340991,
+        "p99" : 5368395
+      },
+      "waitedForOrganismMs" : {
+        "mean" : 0.00008213,
+        "most" : 0.000678,
+        "p95" : 0.000095,
+        "p99" : 0.000174
+      },
+      "width" : 1920
+    }
+  ],
+  "seed" : 2,
+  "test" : "05"
+}

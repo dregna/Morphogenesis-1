@@ -1,6 +1,7 @@
 {
   "digest" : "da3be779c9823881",
   "duration" : 60000,
+  "isFinished" : true,
   "isUsualLife" : true,
   "machine" : {
     "cores" : 12,
@@ -11,6 +12,7 @@
     "processor" : "Intel(R) Core(TM) i5-10600 CPU @ 3.30GHz",
     "system" : "macOS 26.6.2"
   },
+  "reached" : 60000,
   "rows" : [
     {
       "active" : 320,

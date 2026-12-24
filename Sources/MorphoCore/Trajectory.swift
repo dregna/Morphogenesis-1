@@ -71,6 +71,8 @@ struct Trajectory: Equatable {
         var nextNode: Int
         var spacing: Double
         var steering: SIMD2<Double>
+        /// The most that the limb may have been bent so far, see `nextBend`.
+        var most = Double.infinity
     }
 
     /// Arc length at which the closing section starts, once there is one.
@@ -111,7 +113,7 @@ struct Trajectory: Equatable {
         var heart = max(config.closingRadius * scale,
                         min(0.5 * config.expectedRadius(scale: scale), 0.8 * tip.radius))
         let turn = pow(Golden.phi, 4)
-        let present = curvature(at: s, config: config)
+        let present = min(curvature(at: s, config: config), tip.most)
         let direction = direction(at: s, config: config)
         func spiral(to end: Double, heart: Double) -> Closing {
             // It takes over early enough to leave most of the way to itself.
@@ -155,7 +157,7 @@ struct Trajectory: Equatable {
     /// children as with a fiddlehead, but does not go on for long after the last, whose load
     /// keeps it stout up to there.
     mutating func sweep(from tip: ClosingTip, milestones: (Int) -> Double, config: SimConfig) -> Double {
-        let s = tip.length, present = curvature(at: s, config: config), direction = direction(at: s, config: config)
+        let s = tip.length, present = min(curvature(at: s, config: config), tip.most), direction = direction(at: s, config: config)
         let furthest = close(at: tip, milestones: milestones, config: config)
         var last = s, index = 0
         while milestones(index) <= furthest {
@@ -180,8 +182,9 @@ struct Trajectory: Equatable {
 
     /// The bend of the cell [s, s + ds]. Cells must be requested in order.
     /// `steering` is the curvature that guidance adds to the spiral's own. `config` is
-    /// the branch's own, as its genome expresses it, here and in `init`.
-    mutating func nextBend(at s: Double, ds: Double, steering: SIMD2<Double>,
+    /// the branch's own, as its genome expresses it, here and in `init`. `most` bounds the sum of all bends,
+    /// for a limb that will be stouter than its scale says.
+    mutating func nextBend(at s: Double, ds: Double, steering: SIMD2<Double>, most: Double = .infinity,
                            config: SimConfig, random: inout RandomStream) -> SIMD2<Double> {
         if let closing {
             return closing.bend(at: s, ds: ds) + steering
@@ -198,7 +201,7 @@ struct Trajectory: Equatable {
         let angle = direction(at: middle, config: config)
         let bend = curvature(at: middle, config: config) * SIMD2(cos(angle), sin(angle)) + steering
         // Whatever traits and guidance ask for, tissue can only bend so far.
-        let limit = config.maximumCurvature / scale
+        let limit = min(config.maximumCurvature / scale, most)
         return bend * min(1, limit / max(simd_length(bend), .leastNormalMagnitude))
     }
 

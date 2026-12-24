@@ -43,7 +43,7 @@ extension Organism {
         var best: (s: Double, azimuth: Double, value: Double)?
         // An enduring founder leaves its older limbs behind. What it bears besides goes to where it is bare, so that it does not end as a pole.
         let borne = branch.endures(config) ? branch.limbPlaces : []
-        let bare = branch.endures(config) ? branch.bareStretches(between: borne) : []
+        let bare = branch.endures(config) ? branch.bareStretches(between: borne, unit: config.fibonacciUnit) : []
         var entries: [SpatialHash.Entry] = []
         for _ in 0..<(bare.isEmpty ? 6 : 16) {
             let place = economy.random.unit(), azimuth = economy.random.range(0, 2 * .pi)

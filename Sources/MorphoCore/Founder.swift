@@ -41,15 +41,23 @@ extension Branch {
     /// Whether it goes on growing for as long as the organism lives.
     func endures(_ config: SimConfig) -> Bool { parent == nil && config.founderReach != nil }
 
+    /// The most that a limb may bend by all that turns it together, its spiral, its senses and its way home. An enduring founder grows
+    /// stouter for as long as it lives, but a bend stays as it was laid down. So it leaves room for three times the usual radius,
+    /// which it has after a month or more; bent more tightly than its own radius it would run through itself. Near its base, at `s`,
+    /// it is a horn that never becomes stouter, and may bend as its spiral does, as wide as twice that horn.
+    static func tightestBend(parent: BranchID?, at s: Double, _ config: SimConfig) -> Double {
+        guard parent == nil, config.founderReach != nil else { return .infinity }
+        return 1 / min(3 * max(config.matureRadius, 1), 1 + 2 * Surface.hornSlope * s)
+    }
+
     /// The bend by which an enduring founder turns back before it leaves the water that feeds the organism, in the frame of its
     /// tip. It goes on around its own body, in place of away from it, and so the body keeps its extent however long it gets.
     func homeward(from tip: Node, _ config: SimConfig) -> SIMD2<Double> {
-        let distance = simd_length(tip.position), x = min(max((distance / Environment.reach - 0.35) / 0.25, 0), 1)
+        let distance = simd_length(tip.position), x = min(max((distance / Environment.reach - 0.25) / 0.25, 0), 1)
         guard x > 0, endures(config) else { return .zero }
-        // Wide enough for all its later girth.
         let home = -tip.position / distance, inward = simd_dot(home, tip.frame.tangent)
         // Until it goes along the edge, a little inward.
-        let bend = x * x * (3 - 2 * x) * min(max(1 - inward / 0.3, 0), 1) / (2 * max(config.matureRadius, 1))
+        let bend = x * x * (3 - 2 * x) * min(max(1 - inward / 0.3, 0), 1) * Self.tightestBend(parent: parent, at: length, config)
         // To the side on which home lies. Where it goes straight away from it, any side is as good.
         let side = SIMD2(simd_dot(home, tip.frame.normal), simd_dot(home, tip.frame.binormal)), aside = simd_length(side)
         return bend * (aside > 1e-6 ? side / aside : SIMD2(1, 0))
@@ -67,11 +75,11 @@ extension Branch {
     }
 
     /// The stretches between limbs that an enduring founder bears at `places`, where there is room for another. Its horn and its
-    /// youngest tissue are left out.
-    func bareStretches(between places: [Double]) -> [ClosedRange<Double>] {
+    /// youngest tissue are left out. `unit` is `SimConfig.fibonacciUnit`.
+    func bareStretches(between places: [Double], unit: Double) -> [ClosedRange<Double>] {
         let inner = (0.05 * length)...(0.97 * length)
         let ends = [inner.lowerBound] + places.filter(inner.contains).sorted() + [inner.upperBound]
-        return zip(ends, ends.dropFirst()).filter { $1 - $0 > 5 }.map { $0...$1 }
+        return zip(ends, ends.dropFirst()).filter { $1 - $0 > 5 * unit }.map { $0...$1 }
     }
 
     /// Picks a place well inside one of them by `share`, 0 to 1, by the square of their lengths: the long ones first.
@@ -93,7 +101,7 @@ extension Branch {
     func readiness(_ config: SimConfig) -> Double {
         let ampleness = self.ampleness(config)
         guard ampleness > 1 else { return 1 }
-        let longest = bareStretches(between: limbPlaces).reduce(0) { max($0, $1.upperBound - $1.lowerBound) }
+        let longest = bareStretches(between: limbPlaces, unit: config.fibonacciUnit).reduce(0) { max($0, $1.upperBound - $1.lowerBound) }
         return ampleness * max(longest / (13 * config.fibonacciUnit), 1)
     }
 

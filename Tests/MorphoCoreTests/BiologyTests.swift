@@ -373,9 +373,10 @@ private typealias GeneticTrait = MorphoCore.Trait
     }
 
     @Test func engulfedTipsStarve() {
-        let organism = Self.grown(seconds: 400)
+        // Few are engulfed in one small organism, so this takes several.
+        let organisms = (1...4).map { Self.grown(seconds: 400, seed: $0) }
         var count = (engulfed: 0, open: 0), survivors = (engulfed: 0, open: 0), fed = 0
-        for _ in 0..<6 {
+        for organism in organisms { for _ in 0..<6 {
             let resting = organism.branches.filter {
                 $0.isLiving && $0.isAtRest && $0.ledger.livingChildren == 0 && $0.senescence(at: organism.time) < 0.5
             }
@@ -392,7 +393,7 @@ private typealias GeneticTrait = MorphoCore.Trait
             count.open += open.count
             survivors.engulfed += engulfed.filter(\.isLiving).count
             survivors.open += open.filter(\.isLiving).count
-        }
+        } }
         #expect(count.engulfed > 50 && count.open > 50)
         #expect(fed == 0)
         let share = Double(survivors.engulfed) / Double(count.engulfed)

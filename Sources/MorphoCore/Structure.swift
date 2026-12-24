@@ -200,7 +200,7 @@ struct Surface: Equatable {
     let decay: Double
 
     /// Widening of the horn per unit length.
-    private static let hornSlope = 0.3
+    static let hornSlope = 0.3
 
     func radius(at s: Double) -> Double {
         var radius = taper.radius(at: s)

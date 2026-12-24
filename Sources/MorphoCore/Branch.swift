@@ -242,7 +242,7 @@ public final class Branch {
         line = Centreline(origin: .init(position: origin.position, frame: origin.frame),
                           birth: origin.time, spacing: spacing,
                           bend: trajectory.nextBend(at: 0, ds: spacing, steering: .zero,
-                                                    config: config, random: &random))
+                                                    most: Self.tightestBend(parent: origin.parent, at: 0, config), config: config, random: &random))
         scheduleNextBirth()
     }
 
@@ -359,7 +359,7 @@ public final class Branch {
             // Guidance fades from a closing spiral.
             if closingLength != nil { steering *= Trajectory.steeringFade }
             line.append(birth: anchorTime + (s - anchorLength) / velocity,
-                        bend: trajectory.nextBend(at: s, ds: spacing, steering: steering,
+                        bend: trajectory.nextBend(at: s, ds: spacing, steering: steering, most: Self.tightestBend(parent: parent, at: s, config),
                                                   config: config, random: &random))
             if (line.count - 1) % Self.tissueStride == 0 { settle(in: &tissue) }
         }
@@ -423,7 +423,7 @@ public final class Branch {
         guard closingLength == nil else { return }
         let clock = self.clock, config = config.expressed(by: genome)
         let tip = Trajectory.ClosingTip(length: length, radius: radius, bend: line.lastBend, nextNode: line.count,
-                                        spacing: spacing, steering: steering)
+                                        spacing: spacing, steering: steering, most: Self.tightestBend(parent: parent, at: length, config))
         func milestone(_ index: Int) -> Double {
             clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + index)
         }

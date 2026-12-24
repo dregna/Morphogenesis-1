@@ -83,13 +83,22 @@ import simd
         #expect(last.length / life.thickness > 8)
     }
 
-    /// The trunk at one time: how many times as stout as its stoutest limb, its share of all volume, and its longest bare stretch.
-    private struct Age { var time, ratio, share, length, bare: Double }
+    /// The trunk at one time: how many times as stout as its stoutest limb, its share of all volume, its longest bare stretch, and how
+    /// near it comes to running through itself: the most that thickness (as a radius) times curvature is anywhere, 1 where it does.
+    private struct Age { var time, ratio, share, length, bare, fold: Double }
 
-    /// Seeds 1 and 3 at full size from 1000 s to 6000 s, by the rules of now and then by those of before.
+    private static let ageSeeds: [UInt64] = [1, 3, 5]
+
+    /// Curvature of the centreline at every node but the last.
+    private static func bends(of branch: Branch) -> [Double] {
+        let nodes = Array(branch.nodes)
+        return zip(nodes, nodes.dropFirst()).map { asin(min(simd_length(simd_cross($0.frame.tangent, $1.frame.tangent)), 1)) / ($1.s - $0.s) }
+    }
+
+    /// Seeds 1, 3 and 5 at full size from 1000 s to 6000 s, by the rules of now and then by those of before.
     private static let ages = Shared {
-        await parallel(4) { index -> [Age] in
-            let organism = Organism(seed: index % 2 == 0 ? 1 : 3, config: index < 2 ? .standard : SimConfig())
+        await parallel(6) { index -> [Age] in
+            let organism = Organism(seed: ageSeeds[index % 3], config: index < 3 ? .standard : SimConfig())
             organism.advance(ticks: 10_000)
             return (0...20).map { look in
                 if look > 0 { organism.advance(ticks: 2500) }
@@ -97,7 +106,8 @@ import simd
                 func volume(_ branch: Branch) -> Double { branch.radius * branch.radius * branch.length }
                 let stoutest = root.nodeRadii.max()!, places = [0] + limbs.map(\.attachS).sorted() + [root.length]
                 return Age(time: organism.time, ratio: stoutest / (limbs.map(\.radius).max() ?? .nan), share: volume(root) / organism.branches.reduce(0) { $0 + volume($1) },
-                           length: root.length, bare: zip(places, places.dropFirst()).map { $1 - $0 }.max()!)
+                           length: root.length, bare: zip(places, places.dropFirst()).map { $1 - $0 }.max()!,
+                           fold: zip(bends(of: root), root.nodeRadii).map { $0 * $1 }.max()!)
             }
         }
     }
@@ -105,35 +115,51 @@ import simd
     private func mean(_ values: [Double]) -> Double { values.reduce(0, +) / Double(values.count) }
 
     /// The old trunk is on the whole less than φ times as stout as its stoutest limb and never near twice, and has less of all volume than by
-    /// the rules of before.
-    @Test(arguments: 0..<2) func theOldTrunkIsInProportion(life: Int) async {
-        let ages = await Self.ages.value[life], before = await Self.ages.value[life + 2]
-        for age in ages { #expect(age.ratio < 1.8 && age.ratio > 0.9, "\(age)") }
+    /// the rules of before. (The ratio is highest later, about 1.6 at 20,000 s, which takes too long for a test.)
+    /// For a while a first limb may be the stouter one, if it is borne at 8 lengths, where the trunk still narrows to its horn.
+    @Test(arguments: 0..<3) func theOldTrunkIsInProportion(life: Int) async {
+        let ages = await Self.ages.value[life], before = await Self.ages.value[life + 3]
+        for age in ages { #expect(age.ratio < 1.8 && age.ratio > 0.8, "\(age)") }
         #expect(mean(ages.map(\.ratio)) < Golden.phi)
         #expect(mean(ages.map(\.share)) < 0.9 * mean(before.map(\.share)), "before \(mean(before.map(\.share)))")
     }
 
-    /// Its limbs stand 25 lengths apart at most. Where one dies there is a gap until others have come.
-    @Test(arguments: 0..<2) func theTrunkIsNeverABarePole(life: Int) async {
+    /// Its longest bare stretch is under 25 lengths on average over its ages. Where a limb dies there is a wider gap until others have
+    /// come, but never one of 40.
+    @Test(arguments: 0..<3) func theTrunkIsNeverABarePole(life: Int) async {
         let ages = await Self.ages.value[life]
         #expect(mean(ages.map(\.bare)) < 25, "\(mean(ages.map(\.bare)))")
         for age in ages { #expect(age.bare < 40, "\(age)") }
     }
 
+    /// Nowhere does it bend so tightly that its skin would run through itself, and not for months to come: a bend stays as it was laid
+    /// down, while the trunk goes on widening. Its radius is 8 to 9 at 20,000 s and 10 at 60,000 s, about 2 more for every threefold
+    /// age, and so less than 17 for a month. Near the base its horn is narrower for good. (Seeds 1 to 24 for 4000 s, and three at full size with the girth that they have.)
+    @Test func itsBendsAreWideEnoughForItsLaterGirth() async {
+        for life in 0..<3 { for age in await Self.ages.value[life] { #expect(age.fold < 0.45, "seed \(Self.ageSeeds[life]) at \(age)") } }
+        let folds = await Self.travels.value.map(\.fold)
+        #expect(folds.max()! < 1, "\(folds)")
+    }
+
     /// Beyond 95 units from the origin there is no food, and nothing that it bears there lives. So it turns home well before, also when it
     /// has gone straight out. (Seeds 1 to 24; it is the third that went out to 104 at full size, and stayed bare from there on.)
     @Test func theTrunkStaysWhereThereIsFood() async {
-        let farthest = await parallel(24) { index -> Double in
+        let farthest = await Self.travels.value.map(\.farthest)
+        #expect(farthest.max()! < 80, "\(farthest)")
+    }
+
+    /// How far from the origin the trunk goes in 4000 s, and the most that its girth after a month times its curvature is, in small organisms.
+    private static let travels = Shared {
+        await parallel(24) { index -> (farthest: Double, fold: Double) in
             var config = SimConfig.standard
             (config.yolk, config.environmentSupply) = (170, 2.5)
             (config.maxLiving, config.maxActiveTips, config.maxRetained) = (500, 150, 1200)
             let organism = Organism(seed: UInt64(index + 1), config: config)
-            return (0..<20).reduce(0) { most, _ in
-                organism.advance(ticks: 2000)
-                return max(most, simd_length(organism.root.sample(at: organism.root.length).position))
-            }
+            organism.advance(ticks: 40_000)
+            let root = organism.root
+            return (root.nodes.map { simd_length($0.position) }.max()!,
+                    zip(bends(of: root), root.nodes).map { $0 * min(17, root.taper.tipRadius + Surface.hornSlope * $1.s) }.max()!)
         }
-        #expect(farthest.max()! < 80, "\(farthest)")
     }
 
     /// dL/dt = v (reach / L)³ at best.

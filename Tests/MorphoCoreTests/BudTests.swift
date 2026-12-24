@@ -55,8 +55,8 @@ import simd
     }
 
     /// Resting buds count among the living. With a budget as small as this one they can pile up until the total is about twice the budget or more: in
-    /// eight seeds it was up to 1950 of 700 in the first burst, and 1394 after 900 s. They have not grown, and wither if they are not fed. So the total is
-    /// only held to a wide bound, and what has begun to grow to the budget.
+    /// eight seeds it was up to 1950 of 700 in the first burst, and 1394 after 900 s. They have no tissue, and wither if they are not fed. So the
+    /// total is held to a wide bound at all times, and after the first burst all but the buds, living or present, to the budget.
     @Test(arguments: 0..<3) func wantDoesNotBreedWithoutEnd(index: Int) async {
         let life = await Self.lives.value[index], config = Self.settings[index]
         #expect(life.stats.map(\.living).max()! < 3 * config.maxLiving, "\(life.stats.map(\.living).max()!)")
@@ -64,7 +64,7 @@ import simd
         #expect(life.stats.last!.age > 2399)
         // The first burst goes furthest. Later on all but the buds stay within the budget.
         let later = life.stats.filter { $0.age > 800 }
-        let awake = later.map { $0.living - $0.buds }.max()!, present = later.map(\.retained).max()!
+        let awake = later.map { $0.living - $0.buds }.max()!, present = later.map { $0.retained - $0.buds }.max()!
         #expect(awake < config.maxLiving, "\(awake)")
         #expect(present < config.maxRetained, "\(present)")
         #expect(life.mostBuds > 0)

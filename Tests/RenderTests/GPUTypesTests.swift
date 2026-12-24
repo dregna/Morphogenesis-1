@@ -37,6 +37,7 @@ struct GPUTypesTests {
             ]),
             Layout(LimbFlow.self, [
                 ("start", \.start), ("exit", \.exit), ("ahead", \.ahead), ("power", \.power), ("own", \.own), ("reach", \.reach), ("fade", \.fade),
+                ("kin", \.kin), ("ownKin", \.ownKin), ("vigor", \.vigor), ("ownVigor", \.ownVigor),
             ]),
             Layout(CollarColumn.self, [
                 ("top", \.top), ("topHandle", \.topHandle), ("rimHandle", \.rimHandle), ("rim", \.rim),

@@ -84,11 +84,11 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.hostShare = point.hostShare;
     out.limb = piece.limb;
     Flow flow = flowAt(flows[piece.limb], point.skin.along);
-    out.flow = float3(flow.path, flow.power, hueAt(records, piece.limb, point.skin.along, flow.path, lifeOf(records[piece.limb], frame).vigor, look));
+    out.flow = float3(flow.path, flow.power, hueAt(flows[piece.limb], point.skin.along, flow.path, look));
     if (point.hostShare > 0 && records[piece.limb].host != noLimb) {
         uint host = records[piece.limb].host;
         flow = flowAt(flows[host], point.hostSkin.along);
-        out.hostFlow = float3(flow.path, flow.power, hueAt(records, host, point.hostSkin.along, flow.path, lifeOf(records[host], frame).vigor, look));
+        out.hostFlow = float3(flow.path, flow.power, hueAt(flows[host], point.hostSkin.along, flow.path, look));
     } else {
         // So that nothing leaps where this begins.
         out.hostFlow = out.flow;

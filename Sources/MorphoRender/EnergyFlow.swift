@@ -20,6 +20,24 @@ struct LimbFlow: Equatable {
     var reach: Float = 1
     /// All power is multiplied by this. Below 1 while the way changes for which the crests go.
     var fade: Float = 1
+    /// The family of the host there and that of the limb, by which living light has its colour, and how well both are. The limb goes over from the one
+    /// to the other as with the power.
+    var kin: Float = 0
+    var ownKin: Float = 0
+    var vigor: Float = 0
+    var ownVigor: Float = 0
+
+    /// What a limb adds to the family that it comes from: -0.5 to 0.5, by its seed. As `fractions(scatter(seed, 61)).x - 0.5f` in the shaders.
+    static func character(of seed: UInt32) -> Float {
+        var h = (seed ^ (61 &* 0x9e37_79b9 &+ 0x7f4a_7c15)) &* 0x85eb_ca6b
+        h = (h ^ (h >> 15)) &* 0xc2b2_ae35
+        return Float((h ^ (h >> 13)) & 255) / 255 - 0.5
+    }
+
+    func family(_ along: Float) -> (kin: Float, vigor: Float) {
+        let share = exp(-max(along - exit, 0) / reach)
+        return (ownKin + (kin - ownKin) * share, ownVigor + (vigor - ownVigor) * share)
+    }
 
     /// How far crests have come at a place of the limb, and how much energy there is, without `fade`.
     func at(_ along: Float) -> (path: Float, power: Float) {
@@ -53,6 +71,7 @@ extension LimbFlow {
         flow.exit = mix(former.exit, exit, crossed)
         flow.ahead = mix(former.ahead, ahead, crossed)
         flow.power = mix(former.power, power, over)
+        (flow.kin, flow.ownKin, flow.vigor) = (mix(former.kin, kin, over), mix(former.ownKin, ownKin, over), mix(former.vigor, vigor, over))
         flow.fade = mix(former.fade, fade, over) * (1 - isFar * dip)
         return flow
     }
@@ -86,11 +105,15 @@ extension NodeStore.Limb {
         // Crests run through what is awake, and not where a limb is very fine.
         flow.own = smooth(0.15, 0.8, life.glow) * min(1.5 * life.vigor, 1) * smooth(0.12, 0.7, record.scale)
         flow.power = flow.own
+        (flow.ownKin, flow.ownVigor) = (LimbFlow.character(of: record.seed), life.vigor)
+        (flow.kin, flow.vigor) = (flow.ownKin, flow.ownVigor)
         if let host {
             let there = host.flow.at(root.seat * host.spacing)
             flow.ahead = flow.start + flow.exit - there.path
             flow.power = there.power
             flow.fade = host.flow.fade
+            (flow.kin, flow.vigor) = host.flow.family(root.seat * host.spacing)
+            flow.ownKin += 0.618 * flow.kin
         }
         guard let former else { return flow }
         return flow.following(former.flow, frame.progress(since: former.tick, over: LimbFlow.change))

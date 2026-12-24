@@ -111,6 +111,10 @@ extension RenderTests {
 
     /// The very bytes that the program drew before there were palettes (3277d9f). They hold for one kind of GPU and one version of its driver, so
     /// elsewhere this says nothing.
+    ///
+    /// After an update of the system take them again from what is known to draw alike: check out 3277d9f, or the last commit for which this test
+    /// ran and passed, into a folder of its own, run this test there with the new version of the system set below, and copy the prints it finds in
+    /// its message to here. Then this must pass with the present code. Never copy what the present code itself has made.
     static let isWhereItWasDrawn: Bool = {
         var version = [CChar](repeating: 0, count: 64), size = 64
         sysctlbyname("kern.osrelease", &version, &size, nil, 0)

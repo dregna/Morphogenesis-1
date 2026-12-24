@@ -323,10 +323,14 @@ float sheetHeat(Limbs limbs, Sheet sheet, RestPoint rest, float out, const devic
     return look.glow * look.pulseGlow * crest * (0.4f + 0.6f * life.vigor);
 }
 
-/// Where the light in a sheet stands between the colours of living light. It goes on outward from the limb.
-float sheetHue(Limbs limbs, Sheet sheet, RestPoint rest, float out, const device LimbFlow *flows, constant LookUniforms &look) {
-    uint index = rest.isB ? sheet.record.limbB : sheet.record.limbA;
-    return hueAt(limbs.records, index, rest.arc, flowAt(flows[index], rest.arc).path + 3 * max(out, 0.0f), lifeOf(limbs.records[index], limbs.frame).vigor, look);
+/// Where the light in a sheet stands between the colours of living light. It goes on outward from the limb of a fan, and in a web from the one limb to
+/// the other.
+float sheetHue(Sheet sheet, RestPoint rest, float across, float out, const device LimbFlow *flows, constant LookUniforms &look) {
+    LimbFlow a = flows[sheet.record.limbA];
+    if (sheet.isFan) return hueAt(a, rest.arc, flowAt(a, rest.arc).path + 3 * max(out, 0.0f), look);
+    LimbFlow b = flows[sheet.record.limbB];
+    float onA = sheet.record.startA + out, onB = sheet.record.startB + out;
+    return mix(hueAt(a, onA, flowAt(a, onA).path, look), hueAt(b, onB, flowAt(b, onB).path, look), smoothstep(0.0f, 1.0f, across));
 }
 
 // MARK: Work before drawing
@@ -423,7 +427,7 @@ kernel void sheetPlaces(uint3 id [[thread_position_in_grid]], constant FrameUnif
     v.skin = point.rest.skin;
     v.heat = sheetHeat(limbs, sheet, point.rest, out, flows, look);
     v.along = point.rest.arc;
-    v.hue = sheetHue(limbs, sheet, point.rest, out, flows, look);
+    v.hue = sheetHue(sheet, point.rest, across, out, flows, look);
 }
 
 /// Then normals, from where the neighbours have come to lie.

@@ -495,6 +495,7 @@ public final class Renderer {
         }
         timer?.stop(encoder)
         timer?.start("depth of sheets", encoder)
+        encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 11)
         filaments.drawDepth(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer, look: look, with: encoder)
         timer?.stop(encoder)
         encoder.endEncoding()
@@ -523,6 +524,7 @@ public final class Renderer {
         for (index, map) in shadows.maps.enumerated() { encoder.setFragmentTexture(map, index: index) }
         encoder.setFragmentTexture(profile.occlusionTaps > 0 ? occlusion.result : nil, index: 2)
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 9)
+        encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 11)
         encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
         picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline.limbs }
         timer?.stop(encoder)

@@ -267,14 +267,14 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             place += way * step;
         }
         light = awake;
-        hue = hueAt(records, item.owner, u * record.spacing, flowAt(flows[item.owner], u * record.spacing).path, life.vigor, look);
+        hue = hueAt(flows[item.owner], u * record.spacing, flowAt(flows[item.owner], u * record.spacing).path, look);
     } else {
         Sheet sheet = sheetAt(sheets[item.owner], frame, posts + item.owner);
         tone = chanceOf(sheet, int(item.index), item.kind).x - 0.5f;
         float grown = smoothstep(0.0f, 0.5f, sheet.shown);
         light = sheet.shown;
         float middle = sheet.record.startA + 0.5f * sheet.record.length;
-        hue = hueAt(records, sheet.record.limbA, middle, flowAt(flows[sheet.record.limbA], middle).path, lifeOf(records[sheet.record.limbA], frame).vigor, look);
+        hue = hueAt(flows[sheet.record.limbA], middle, flowAt(flows[sheet.record.limbA], middle).path, look);
         if (item.kind == strandThread || item.kind == strandWebThread) {
             ThreadRoot root = threadRoot(limbs, sheet, item.index, look);
             float4 h = chanceOf(sheet, int(item.index), 14);
@@ -477,7 +477,8 @@ vertex BeadVertex beadVertex(uint index [[vertex_id]], uint instance [[instance_
 vertex BeadVertex budVertex(uint index [[vertex_id]], uint instance [[instance_id]], constant FrameUniforms &frame [[buffer(0)]],
                             const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
                             const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
-                            const device StrandItem *items [[buffer(5)]], constant LookUniforms &look [[buffer(10)]]) {
+                            const device StrandItem *items [[buffer(5)]], constant LookUniforms &look [[buffer(10)]],
+                            const device LimbFlow *flows [[buffer(11)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     StrandItem item = items[instance];
     Limb limb = limbAt(limbs, item.owner);
@@ -495,7 +496,8 @@ vertex BeadVertex budVertex(uint index [[vertex_id]], uint instance [[instance_i
     v.heat = 0.25f * look.glow * smoothstep(0.2f, 0.9f, life.glow) * h.z;
     v.cool = 0;
     v.light = 1;
-    v.hue = hueAt(records, item.owner, u * limb.record.spacing, limb.record.pathDistance + u * limb.record.spacing, life.vigor, look);
+    float arc = u * limb.record.spacing;
+    v.hue = hueAt(flows[item.owner], arc, flowAt(flows[item.owner], arc).path, look);
     v.limb = item.owner;
     return v;
 }

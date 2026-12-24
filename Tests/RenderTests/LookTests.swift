@@ -325,18 +325,40 @@ extension RenderTests {
         }
     }
 
+    /// The colours of living light go over into those of the host where a limb begins, as its energy does.
+    @Test(.enabled(if: hasGPU, noGPU)) func huesGoOnFromTheHost() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 200)
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let frame = renderer.view(nearPose, simTime: organism.time, x: 0, y: 0, width: 64, height: 64).0
+        let limbs = renderer.store.limbs.filter { $0.record.host != LimbRecord.noLimb }, records = Dictionary(uniqueKeysWithValues: renderer.store.limbs.map { ($0.index, $0.record) })
+        func hues(_ places: [SIMD4<Float>]) throws -> [Float] {
+            try work(out: "uint i = uint(p.x); found.x = hueAt(flows[i], p.y, flowAt(flows[i], p.y).path, look);", for: places, frame: frame, of: renderer, look: Palette.livingOpal.look).map(\.x)
+        }
+        let begins = try hues(limbs.map { SIMD4(Float($0.index), $0.root(at: frame).exit * $0.record.spacing, 0, 0) })
+        let hosts = try hues(limbs.map { SIMD4(Float($0.record.host), $0.root(at: frame).seat * records[Int($0.record.host)]!.spacing, 0, 0) })
+        let steps = zip(begins, hosts).map { abs($0 - $1) }
+        #expect(steps.max()! < 0.01, "\(steps.max()!), \(steps.filter { $0 > 0.05 }.count) of \(steps.count) by more than 0.05")
+        // The processor and the shaders agree about who takes after whom.
+        let characters = try work(out: "found.x = fractions(scatter(uint(p.x), 61)).x - 0.5f;", for: (0..<64).map { SIMD4(Float($0 * 977), 0, 0, 0) })
+        #expect(zip(0..., characters).allSatisfy { abs(LimbFlow.character(of: UInt32($0 * 977)) - $1.x) < 1e-6 })
+        // And yet each comes into its own.
+        let ends = try hues(limbs.map { SIMD4(Float($0.index), $0.record.length, 0, 0) })
+        #expect(zip(begins, ends).filter { abs($0 - $1) > 0.1 }.count > limbs.count / 4)
+    }
+
     /// When a limb changes to another host its energy goes over from the one to the other, and so does that
     /// of all that grows on it. After that nothing is left of the change, as if the organism had just been loaded.
     @Test(.enabled(if: hasGPU, noGPU)) func energyDoesNotLeapToAnotherHost() throws {
         let store = try NodeStore(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 200), builder = SceneBuilder()
         try store.apply(builder.delta(from: organism))
-        func shown(_ store: NodeStore, at tick: Int) -> [BranchID: (path: Float, power: Float)] {
+        func shown(_ store: NodeStore, at tick: Int) -> [BranchID: (path: Float, power: Float, kin: Float, vigor: Float)] {
             var frame = FrameUniforms()
             frame.tick = Int32(tick)
             let flows = store.flows(at: frame)
             return Dictionary(uniqueKeysWithValues: store.limbs.map {
                 let flow = flows[$0.index], here = flow.at(flow.exit + 0.5 * $0.record.scale)
-                return ($0.id, (here.path, here.power * flow.fade))
+                let family = flow.family(flow.exit + 0.5 * $0.record.scale)
+                return ($0.id, (here.path, here.power * flow.fade, family.kin, family.vigor))
             })
         }
         func hosts() -> [BranchID: BranchID?] {
@@ -352,6 +374,7 @@ extension RenderTests {
             for (id, host) in hosts() where old[id].map({ $0 != host }) ?? false {
                 changes += 1
                 #expect(abs(now[id]!.path - before[id]!.path) < 1e-2 && abs(now[id]!.power - before[id]!.power) < 1e-3)
+                #expect(abs(now[id]!.kin - before[id]!.kin) < 1e-3 && abs(now[id]!.vigor - before[id]!.vigor) < 1e-3)
             }
         }
         #expect(changes > 10)
@@ -360,7 +383,7 @@ extension RenderTests {
         try fresh.apply(SceneBuilder().delta(from: organism))
         let settled = shown(store, at: later), loaded = shown(fresh, at: later)
         // Life is told in steps, so power is only nearly the same, see `NodeStore.Settled.agrees`.
-        #expect(settled.allSatisfy { abs($0.value.path - loaded[$0.key]!.path) < 0.01 && abs($0.value.power - loaded[$0.key]!.power) < 0.25 })
+        #expect(settled.allSatisfy { abs($0.value.path - loaded[$0.key]!.path) < 0.01 && abs($0.value.power - loaded[$0.key]!.power) < 0.25 && abs($0.value.kin - loaded[$0.key]!.kin) < 1e-3 })
     }
 
     /// However far crests have to go to be where another host has them, no light races along the limb or flashes.

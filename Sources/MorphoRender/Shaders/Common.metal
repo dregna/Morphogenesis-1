@@ -62,7 +62,7 @@ struct LimbRecord {
 };
 
 struct LimbFlow {
-    float start, exit, ahead, power, own, reach, fade;
+    float start, exit, ahead, power, own, reach, fade, kin, ownKin, vigor, ownVigor;
 };
 
 struct CollarColumn {

@@ -101,23 +101,6 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
 
 // MARK: Living light
 
-/// Where a place stands between the first and the last of the colours of living light, from 0 to 1. It follows from how far the light has come through the
-/// body, `path`, from the family of the limb, since each takes after its host, and from how well the limb is. It has no steps: a limb begins with what
-/// its host has, as with the flow of energy.
-float hueAt(const device LimbRecord *records, uint index, float along, float path, float vigor, constant LookUniforms &look) {
-    if (look.variety <= 0) return 0;
-    const device LimbRecord &limb = records[index];
-    float own = fractions(scatter(limb.seed, 61)).x - 0.5f, inherited = 0, share = 1;
-    uint host = limb.host;
-    for (int i = 0; i < 4 && host != noLimb; i++) {
-        inherited += share * (fractions(scatter(records[host].seed, 61)).x - 0.5f);
-        share *= 0.618f;
-        host = records[host].host;
-    }
-    float family = mix(own + 0.618f * inherited, inherited, limb.host == noLimb ? 0 : exp(-max(along, 0.0f) / (4 * limb.scale + 1e-3f)));
-    return 1 - exp(-max(path, 0.0f) / look.hueWay) + look.hueLineage * family + look.hueVigor * (vigor - 0.5f);
-}
-
 /// The colour of living light there.
 float3 livingColor(float hue, constant LookUniforms &look) {
     float x = 3 * saturate(hue);
@@ -158,6 +141,15 @@ Flow flowAt(LimbFlow limb, float along) {
     float since = max(along - limb.exit, 0.0f);
     return { limb.start + along - exp(-since / (4 * abs(limb.ahead) + 1e-3f)) * limb.ahead,
              mix(limb.own, limb.power, exp(-since / limb.reach)) * limb.fade };
+}
+
+/// Where a place stands between the first and the last of the colours of living light, from 0 to 1. It follows from how far the light has come through the
+/// body, `path`, from the family of the limb, since each takes after its host, and from how well the limb is. A limb begins with what its host has
+/// there, and goes over into its own as with the power.
+float hueAt(LimbFlow limb, float along, float path, constant LookUniforms &look) {
+    if (look.variety <= 0) return 0;
+    float share = exp(-max(along - limb.exit, 0.0f) / limb.reach);
+    return 1 - exp(-max(path, 0.0f) / look.hueWay) + look.hueLineage * mix(limb.ownKin, limb.kin, share) + look.hueVigor * (mix(limb.ownVigor, limb.vigor, share) - 0.5f);
 }
 
 /// How many crests have passed a place since the beat began, less how many have yet to get there.

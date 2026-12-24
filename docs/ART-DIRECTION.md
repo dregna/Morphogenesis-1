@@ -17,6 +17,30 @@ The direction as given:
 - **Hypnotic (9, 10, 12):** from slowness and continuity, never from effects on the picture. No filters, no warping of the image, no feedback trails, no colour cycling.
 Order when these conflict: convincing as a physical thing, then readable structure, then intricacy, then colour.
 
+## Palettes
+The request as given:
+> texture and color options
+
+agreed to as complete palettes that can be selected, and:
+> keep in mind the last request about the psychedelic type visuals, that should be a pallet itself
+
+> show me the five palettes when they're ready
+
+(The psychedelic request is the direction at the head of this file.)
+
+They stand in `Sources/MorphoRender/Palette.swift`, and are chosen in the controls (H), with `--palette NAME` of the application, and with the same of `morpho-tool still` and `journey`:
+- **Ivory and Amber** (`ivoryAmber`): the usual one, as it was before there were others. Everything above describes it.
+- **Moonlit Pearl** (`moonlitPearl`): cool silver and pale blue, with a faint warm core.
+- **Deep Sea** (`deepSea`): dark teal, with soft green-gold light.
+- **Rose and Copper** (`roseCopper`): blush, with a copper glow.
+- **Living Opal** (`livingOpal`): the psychedelic one.
+
+Rulings:
+- A palette is look only. The organism, the camera and all random streams are the same in each, and so are the weave, the forms of sheets and the beat of the crests. It is a complete presentation, not a tint: tissue, pores and what is in them, light, living light, films, hairs, points at the tips, air.
+- The first four keep the restraint in colour that is asked for above, each around its own few colours. In every one old tissue is darker and denser than new, and film is lit by its thickness.
+- Living Opal may be richer in colour than this file allows elsewhere, by two means only, both physical and both bound to what is there. **Thin-film iridescence** on films and on the moisture of strands: by the thickness of the film, which follows age, height in the weave and the way it drains, and by the angle of view. **Bioluminescence** whose colour goes over from place to place with how far the light has come through the body, the family of the limb, its vigour, and how deep it lies. Colour moves only as the eye or the energy moves. No filters, no distortion of the picture, no rainbow saturation, no cycling by the clock, no flat neon.
+- Order when these conflict: as above. Colour comes last in Living Opal as well.
+
 ## Membranes between separate limbs
 The direction as given:
 > I agree with all four priorities. I'd also like to elevate the visibility and development of membranes spanning between separate limbs. These are particularly important to the artistic direction, as they introduce sweeping organic surfaces, tension, layered translucency and spatial complexity. Preserve negative space and avoid excessive coverage, but allow occasional large, spectacular, naturally occurring membranes to become dominant visual features. Please investigate whether their limited visibility is primarily biological, geometric or a consequence of camera placement before making changes.

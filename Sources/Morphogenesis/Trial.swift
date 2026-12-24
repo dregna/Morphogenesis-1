@@ -349,8 +349,9 @@ final class Trial {
         check("scrolling goes nearer", isNear, String(format: "from %.0f to %.0f", before.pose.focusDistance, reach))
         press("w")
         if sight!.isYoung {
-            // It was seen from afar already, so that this need not be much further.
-            let isThere = wait(20) { let now = sight!; return now.reach < 1 && now.distance > 0.95 * now.wholeDistance }, now = sight!
+            // It may have been seen from further off already. So what counts is not that it goes back, but that it comes to where all of
+            // it fills the picture, and a little beyond for what grows meanwhile.
+            let isThere = wait(20) { let now = sight!; return now.reach < 1 && (0.95...1.5).contains(now.distance / now.wholeDistance) }, now = sight!
             check("W shows the whole body", isThere, String(format: "a young one, from %.0f, where %.0f shows all of it", now.distance, now.wholeDistance))
         } else {
             check("W shows the whole body", wait(20) { sight!.pose.focusDistance > 1.8 * reach }, String(format: "from %.0f to %.0f", reach, sight!.pose.focusDistance))

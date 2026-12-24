@@ -47,8 +47,9 @@ extension Dial {
 /// How the organism is presented. Acts at once, and never on the organism.
 ///
 /// A dial acts on top of the palette. What is usual is the palette's own value, and what is remembered is measured by the usual palette: 150% there
-/// is 1.5 times the own value of each. Only where that would go beyond the range, since a palette stands higher than usual, are the steps smaller,
-/// so that the end of the dial is the end of the range: iridescence at 150% is 0.79 for Living Opal, whose own is 0.68.
+/// is 1.5 times the own value of each. Not so above 100% where a palette stands higher than usual, since that would end beyond the range: there every
+/// step is smaller, from the first on, and the end of the dial is the end of the range. Iridescence at 150% is 0.79 for Living Opal, whose own is 0.68,
+/// and sheen is 0.10 for Moonlit Pearl, whose own is 0.08.
 public struct LookDial: Dial {
     public enum Part: String, CaseIterable, Sendable {
         case surface = "Surface", material = "Material", light = "Inner Light", air = "Air", webs = "Webs and Fans", picture = "Picture"

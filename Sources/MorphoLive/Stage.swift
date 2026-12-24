@@ -24,6 +24,8 @@ public final class Stage {
         var time: TemporalDirector.Mode
         var temporal: TemporalDirector
         var profile: RenderProfile.Kind?
+        /// By its name, which another version may not know.
+        var palette: String?
     }
 
     public let runner: SimulationRunner
@@ -36,6 +38,10 @@ public final class Stage {
     public var timeMode: TemporalDirector.Mode
     /// The quality that was in use when this was saved, if it was.
     public let savedProfile: RenderProfile.Kind?
+    /// The palette it is presented in, only to be saved with it. That it was saved with, if it comes from a save and that says one.
+    public var palette: Palette
+    /// The name of the palette it was saved with, if nobody here knows it.
+    public let unknownPalette: String?
     public var isPaused: Bool {
         get { clock.isPaused }
         set { clock.isPaused = newValue }
@@ -80,12 +86,25 @@ public final class Stage {
         runner = arrival.runner
         world = arrival.world
         director = Director(seed: runner.seed, restoring: camera)
-        let saved = render.flatMap { try? JSONDecoder().decode(Presentation.self, from: $0) }.flatMap { $0.version == 1 && (0.1...20).contains($0.temporal.rate) ? $0 : nil }
+        let saved = Self.presentation(in: render)
         temporal = saved?.temporal ?? TemporalDirector()
         timeMode = saved?.time ?? time
         savedProfile = saved?.profile
+        let (known, name) = Self.palette(in: render)
+        (palette, unknownPalette) = (known ?? .usual, known == nil ? name : nil)
         clock = LifeClock(tick: arrival.scene.to, timeStep: runner.timeStep)
         (waiting, latest) = ([arrival.scene], arrival.scene.to)
+    }
+
+    private static func presentation(in render: Data?) -> Presentation? {
+        render.flatMap { try? JSONDecoder().decode(Presentation.self, from: $0) }.flatMap { $0.version == 1 && (0.1...20).contains($0.temporal.rate) ? $0 : nil }
+    }
+
+    /// The palette that a life was saved in, by what its save says of its presentation: nil if there is none, or none that is known here. Then the
+    /// name says which.
+    public static func palette(in render: Data?) -> (known: Palette?, name: String?) {
+        let name = presentation(in: render)?.palette
+        return (name.flatMap(Palette.init(rawValue:)), name)
     }
 
     // MARK: Every frame
@@ -187,6 +206,6 @@ public final class Stage {
             heir.take(over: body)
             camera = heir.saved()
         }
-        return (camera, try? JSONEncoder().encode(Presentation(time: timeMode, temporal: temporal, profile: profile)))
+        return (camera, try? JSONEncoder().encode(Presentation(time: timeMode, temporal: temporal, profile: profile, palette: palette.rawValue)))
     }
 }

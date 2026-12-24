@@ -2,6 +2,7 @@ import Foundation
 import MorphoCamera
 import MorphoRender
 import Testing
+import simd
 @testable import MorphoCore
 @testable import MorphoLive
 
@@ -79,6 +80,65 @@ import Testing
         fader.goal = LookConfig()
         for _ in 0..<200 { fader.advance(by: 1.0 / 60) }
         #expect(fader.look == LookConfig(), "exactly as it was")
+    }
+
+    /// What is usual is what the palette has. A dial that is turned changes it by the same share in each.
+    @Test(arguments: Palette.allCases) func dialsActOnTopOfAPalette(palette: Palette) {
+        let own = palette.look
+        #expect(DialPositions().look(on: palette) == own)
+        for dial in LookDial.all {
+            var positions = DialPositions()
+            for end in [dial.range.lowerBound, dial.range.upperBound] {
+                positions.set(end, for: dial)
+                let look = positions.look(on: palette), value = look[keyPath: dial.path]
+                #expect(look != own && value >= Float(dial.range.lowerBound) && value <= Float(dial.range.upperBound), "\(dial.id) \(end): \(value)")
+                #expect(end == dial.range.lowerBound ? value < own[keyPath: dial.path] : value > 1.2 * own[keyPath: dial.path], "\(dial.id) \(end): \(value) of \(own[keyPath: dial.path])")
+                var rest = look
+                rest[keyPath: dial.path] = own[keyPath: dial.path]
+                #expect(rest == own, "\(dial.id)")
+            }
+            positions.set(dial.usual, for: dial)
+            #expect(positions.look(on: palette) == own)
+        }
+        #expect(["glow": 1.5].look(on: palette).glow.strength == 1.5 * own.glow.strength)
+        #expect(["glow": 1.5].look(on: .ivoryAmber) == ["glow": 1.5].look)
+    }
+
+    /// From any palette to any other every colour stays between the two in brightness, and never turns greyer than the greyer of them.
+    @Test(arguments: Palette.allCases) func palettesGoOverWithoutAnOddColor(from: Palette) {
+        for to in Palette.allCases where to != from {
+            var fader = LookFader(from.look), steps = 0
+            fader.goal = to.look
+            let ends = LookConfig.colors.map { (Oklab(from.look[keyPath: $0]), Oklab(to.look[keyPath: $0])) }
+            while fader.look != fader.goal, steps < 1000 {
+                let before = fader.look
+                fader.advance(by: 1.0 / 60)
+                steps += 1
+                for (path, (a, b)) in zip(LookConfig.colors, ends) {
+                    let color = fader.look[keyPath: path], now = Oklab(color), last = Oklab(before[keyPath: path])
+                    func richness(_ c: Oklab) -> Float { simd_length(c.cast) / max(c.light, 1e-3) }
+                    let isWell = color.min() >= 0 && now.light > 0.97 * min(a.light, b.light) - 1e-3 && now.light < 1.05 * max(a.light, b.light) + 1e-3
+                        && richness(now) > 0.85 * min(richness(a), richness(b)) - 5e-3 && abs(now.light - last.light) < 0.05
+                    if !isWell { Issue.record("\(from) to \(to), step \(steps), \(path): \(a) \(b) \(now)"); return }
+                }
+                for path in LookConfig.strengths {
+                    let ends = [from.look[keyPath: path], to.look[keyPath: path]], value = fader.look[keyPath: path]
+                    if value < ends.min()! || value > ends.max()! { Issue.record("\(path) \(value) is not between \(ends)"); return }
+                }
+            }
+            #expect(fader.look == to.look && steps > 60 && steps < 360, "\(steps) steps to \(to)")
+        }
+    }
+
+    /// The other way before it has got there, with a dial turned besides.
+    @Test func aFadeCanTurnBack() {
+        var fader = LookFader()
+        fader.goal = Palette.livingOpal.look
+        for _ in 0..<20 { fader.advance(by: 1.0 / 60) }
+        #expect(fader.look != LookConfig() && fader.look != fader.goal)
+        fader.goal = ["glow": 0].look
+        for _ in 0..<400 { fader.advance(by: 1.0 / 60) }
+        #expect(fader.look == ["glow": 0].look)
     }
 
     struct Extreme: CustomTestStringConvertible, Sendable {

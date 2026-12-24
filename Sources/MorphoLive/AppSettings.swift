@@ -24,11 +24,16 @@ public struct AppSettings: Codable, Equatable {
     /// Saves that could not be loaded and of which the user has been told.
     public var toldOf: [String] = []
 
+    /// The palette in use, whoever chose it: the user, or the life that was loaded.
+    public var palette = Palette.usual
     /// Only what stands elsewhere than usual. That of a life is for the next one.
     public var look: DialPositions = [:], nextLife: DialPositions = [:], speeds: DialPositions = [:]
     /// Of captured pictures, along the longer side.
     public var pictureLength = 5120
     public var film = FilmPlan()
+
+    /// All in all, how lives are to be presented.
+    public var presentation: LookConfig { look.look(on: palette) }
 
     public static let autosaveIntervals = [60.0, 180, 600, 1800]
 
@@ -48,6 +53,7 @@ public struct AppSettings: Codable, Equatable {
         autosaveInterval = interval.isFinite ? min(max(interval, 10), 86_400) : 180
         catchesUp = read(.catchesUp, catchesUp)
         toldOf = read(.toldOf, toldOf)
+        palette = read(.palette, palette)
         // One by one: what is not known, or is no number, is left out.
         func positions(_ key: CodingKeys, _ dials: [any Dial]) -> DialPositions {
             let given = read(key, [:] as [String: Double])

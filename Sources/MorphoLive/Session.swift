@@ -62,7 +62,9 @@ public final class Session {
     /// The newest save that was found at the start, until a life is shown.
     private var former: URL?
     /// What the user has chosen while a life was on its way, which then counts more than what was saved with it.
-    private var hasChosenQuality = false, hasChosenTime = false
+    private var hasChosenQuality = false, hasChosenTime = false, hasChosenPalette = false
+
+    private var presented: LookConfig
 
     /// When this began, and when the first life was shown.
     public let begun = Date()
@@ -73,8 +75,10 @@ public final class Session {
         (self.options, self.keeper, self.theatre, self.dialogue, self.queue) = (options, keeper, theatre, dialogue, queue)
         quality = options.profile ?? keeper.settings.value.profile
         timeMode = options.time ?? keeper.settings.value.time
+        if let palette = options.palette { keeper.settings.change { $0.palette = palette } }
+        presented = keeper.settings.value.presentation
         theatre.choose(quality)
-        theatre.tune(keeper.settings.value.look.look)
+        theatre.tune(presented)
     }
 
     private func tell(_ title: String, _ text: String, then: @escaping () -> Void = {}) { dialogue.speak(title, text, ["OK"]) { _ in then() } }
@@ -131,7 +135,8 @@ public final class Session {
         switch opening {
         case .begin: beginNew()
         case .goOn(let found, let doubts):
-            arrive(from: found.file, catchesUp: keeper.settings.value.catchesUp)
+            // What is remembered of the same life is at least as new as its last save.
+            arrive(from: found.file, catchesUp: keeper.settings.value.catchesUp, bringsPalette: keeper.settings.value.knownLife == nil)
             tell(of: doubts, goesOn: true) {}
         case .ask(let reason): ask(reason)
         }
@@ -211,7 +216,7 @@ public final class Session {
     }
 
     /// Makes a loaded life ready and shows it.
-    private func arrive(from file: SaveFile, catchesUp: Bool) {
+    private func arrive(from file: SaveFile, catchesUp: Bool, bringsPalette: Bool = true) {
         let time = timeMode
         isChanging = true
         DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -222,12 +227,12 @@ public final class Session {
                 guard !ending.isSet else { return }
             }
             let grown = Date(), stage = Stage(SimulationRunner(organism: file.organism, life: file.life).arrive(), camera: file.camera, render: file.render, time: time)
-            show(stage, [("catching up", grown.timeIntervalSince(start)), ("scene and first look", Date().timeIntervalSince(grown))])
+            show(stage, bringsPalette: bringsPalette, [("catching up", grown.timeIntervalSince(start)), ("scene and first look", Date().timeIntervalSince(grown))])
         }
     }
 
-    /// From any thread.
-    private func show(_ stage: Stage, _ times: [(String, Double)]) {
+    /// From any thread. `bringsPalette` if it is to be seen in the palette that it was saved with.
+    private func show(_ stage: Stage, bringsPalette: Bool = false, _ times: [(String, Double)]) {
         queue.async { [self] in
             guard !ending.isSet else { return }
             arrivalTimes = times
@@ -239,15 +244,31 @@ public final class Session {
                 quality = saved
                 theatre.choose(saved)
             }
-            (hasChosenQuality, hasChosenTime) = (false, false)
+            if bringsPalette, !hasChosenPalette, !isFirst || options.palette == nil { keeper.settings.change { $0.palette = stage.palette } }
+            stage.palette = keeper.settings.value.palette
+            present()
+            forgetChoices()
             (isChanging, isPaused, isManual) = (false, false, isFirst && options.mode == .manual)
             schedule = SaveSchedule(interval: keeper.settings.value.autosaveInterval, age: Double(stage.runner.tick) * stage.runner.timeStep)
             if isFirst { shown = Date() }
             former = nil
             setSpeeds(of: stage)
             theatre.show(stage, byHand: isManual)
+            if let name = stage.unknownPalette {
+                tell("The palette of this life is not known here", "It was saved in “\(name)”, and is shown in \(stage.palette.title). Nothing else about it is different.")
+            }
         }
     }
+
+    /// Has everything look as it is set, if it does not yet.
+    private func present() {
+        let look = keeper.settings.value.presentation
+        guard look != presented else { return }
+        presented = look
+        theatre.tune(look)
+    }
+
+    private func forgetChoices() { (hasChosenQuality, hasChosenTime, hasChosenPalette) = (false, false, false) }
 
     // MARK: Another life
 
@@ -259,7 +280,7 @@ public final class Session {
         func give(up title: String, _ error: Error) {
             queue.async { [self] in
                 isChanging = false
-                (hasChosenQuality, hasChosenTime) = (false, false)
+                forgetChoices()
                 tell(title, "\(url.lastPathComponent): \(error)." + (runner == nil ? "" : " The present life goes on."), then: orElse)
             }
         }
@@ -309,7 +330,7 @@ public final class Session {
             isChanging = true
             leave(orElse: { [self] error in
                 isChanging = false
-                (hasChosenQuality, hasChosenTime) = (false, false)
+                forgetChoices()
                 tell("The present life could not be saved, so it was not left", "\(error). It goes on, and nothing new has begun.")
             }) { self.beginNew(seed: seed, beginning) }
         }
@@ -437,7 +458,11 @@ public final class Session {
         let before = keeper.settings.value
         keeper.settings.change(change)
         let now = keeper.settings.value
-        if now.look != before.look { theatre.tune(now.look.look) }
+        if now.palette != before.palette {
+            hasChosenPalette = isChanging
+            theatre.change { $0.palette = now.palette }
+        }
+        present()
         if now.speeds != before.speeds { theatre.change { self.setSpeeds(of: $0) } }
     }
 

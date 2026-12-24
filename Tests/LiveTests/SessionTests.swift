@@ -512,4 +512,94 @@ import Testing
             #expect(next.end())
         }
     }
+
+    // MARK: Palettes
+
+    private func palette(in entry: SaveStore.Entry) throws -> String? {
+        let render = try #require(try SaveStore.load(entry.url).render)
+        return (try JSONSerialization.jsonObject(with: render) as? [String: Any])?["palette"] as? String
+    }
+
+    private func waitForLook(_ app: App, _ look: LookConfig) -> Bool { app.stagehand.queue.sync { app.stagehand.looks.last == look } }
+
+    /// Chosen, it acts at once, is remembered, and goes into the save. The organism has no part in it.
+    @Test func aPaletteIsChosenRememberedAndSaved() throws {
+        try withFolder { folder in
+            let app = try App(folder)
+            app.waitForLife()
+            #expect(waitForLook(app, LookConfig()))
+            app.now { $0.session.adjust { $0.palette = .deepSea; $0.look.set(1.5, for: LookDial.all.first { $0.id == "glow" }!) } }
+            #expect(waitForLook(app, ["glow": 1.5].look(on: .deepSea)))
+            app.autosave()
+            #expect(try palette(in: #require(app.saves([.autosave]).first)) == "deepSea")
+            #expect(app.end())
+            let next = try App(folder)
+            next.waitForLife()
+            #expect(next.heard.isEmpty && next.now { $0.session.keeper.settings.value.palette } == .deepSea && waitForLook(next, ["glow": 1.5].look(on: .deepSea)))
+            #expect(next.end())
+            // What was asked for at the start comes first, and is what is remembered from then on.
+            let asked = try App(folder, ["--palette", "roseCopper"])
+            asked.waitForLife()
+            #expect(asked.now { $0.session.keeper.settings.value.palette } == .roseCopper && waitForLook(asked, ["glow": 1.5].look(on: .roseCopper)))
+            #expect(asked.end() && SettingsKeeper.beside(folder).value.palette == .roseCopper)
+        }
+    }
+
+    private func file(_ folder: URL, _ name: String, render: String?) throws -> URL {
+        let url = folder.deletingLastPathComponent().appendingPathComponent(name + ".morpho")
+        try SaveFile(organism: grown(seed: 1, ticks: 200), life: UUID(), render: render.map { Data($0.utf8) }).encode().write(to: url)
+        return url
+    }
+
+    /// A life brings its palette with it. One from before there were palettes is Ivory and Amber.
+    @Test func aLoadedLifeBringsItsPalette() throws {
+        try withFolder { folder in
+            let temporal = String(decoding: try JSONEncoder().encode(TemporalDirector()), as: UTF8.self)
+            func saved(_ palette: String) -> String { #"{"version":1,"time":"realTime","temporal":\#(temporal)\#(palette)}"# }
+            let pearl = try file(folder, "pearl", render: saved(#","palette":"moonlitPearl""#)), old = try file(folder, "old", render: saved("")), bare = try file(folder, "bare", render: nil)
+            let strange = try file(folder, "strange", render: saved(#","palette":"Sunken Neon""#))
+            let app = try App(folder, ["--palette", "livingOpal"])
+            app.waitForLife()
+            func go(_ url: URL) { app.now { $0.session.go(to: url) }; app.waitForLife() }
+            func isIn(_ palette: Palette) -> Bool { app.now { $0.session.keeper.settings.value.palette } == palette && waitForLook(app, palette.look) && app.stagehand.queue.sync { app.stagehand.stage?.palette } == palette }
+            #expect(isIn(.livingOpal))
+            go(pearl)
+            #expect(isIn(.moonlitPearl))
+            go(old)
+            #expect(isIn(.ivoryAmber))
+            app.now { $0.session.adjust { $0.palette = .deepSea } }
+            #expect(isIn(.deepSea))
+            go(bare)
+            #expect(isIn(.ivoryAmber) && app.heard.isEmpty)
+            // One that nobody knows: the life is there all the same, with everything else that was saved, and it is said.
+            app.now { $0.session.adjust { $0.palette = .deepSea }; $0.session.choose(.cinematic) }
+            go(strange)
+            #expect(isIn(.ivoryAmber) && app.now { $0.session.timeMode } == .realTime)
+            #expect(app.heard.contains("Sunken Neon") && app.heard.contains("Ivory and Amber"))
+            // Another life begins in what is in use.
+            app.now { $0.session.adjust { $0.palette = .roseCopper }; $0.user.answers = [1]; $0.session.beginAnother(seed: 5, .genesis) }
+            app.wait("the new one") { $0.session.runner?.seed == 5 }
+            #expect(isIn(.roseCopper))
+            #expect(app.end())
+        }
+    }
+
+    /// The organism is the same whatever it is seen in.
+    @Test func noPaletteBearsOnTheOrganism() {
+        var digests: Set<UInt64> = []
+        for palette in Palette.allCases {
+            let stage = Stage(SimulationRunner(organism: grown(seed: 1, ticks: 600), life: UUID()).arrive())
+            stage.palette = palette
+            for _ in 0..<60 {
+                _ = stage.advance(by: 1.0 / 30)
+                _ = stage.takeDue()
+                while stage.runner.tick < stage.clock.goal(rate: stage.temporal.rate) { usleep(500) }
+            }
+            stage.runner.stop()
+            let end = stage.runner.digestNow()
+            #expect(end.tick > 600)
+            digests.insert(end.digest)
+        }
+        #expect(digests.count == 1)
+    }
 }

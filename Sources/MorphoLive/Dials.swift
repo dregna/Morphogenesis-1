@@ -1,6 +1,7 @@
 import Foundation
 import MorphoCore
 import MorphoRender
+import simd
 
 /// One value that the user can set, within bounds in which it does no harm, and its way back to what it usually is.
 public protocol Dial {
@@ -44,6 +45,9 @@ extension Dial {
 }
 
 /// How the organism is presented. Acts at once, and never on the organism.
+///
+/// A dial acts on top of the palette. What is usual is the palette's own value, and what is remembered is measured by the usual palette: 150% there
+/// is 150% in all of them.
 public struct LookDial: Dial {
     public enum Part: String, CaseIterable, Sendable {
         case surface = "Surface", material = "Material", light = "Inner Light", air = "Air", webs = "Webs and Fans", picture = "Picture"
@@ -53,6 +57,15 @@ public struct LookDial: Dial {
     public let range: ClosedRange<Double>
     let path: WritableKeyPath<LookConfig, Float>
     public var usual: Double { Double(LookConfig()[keyPath: path]) }
+
+    /// The value for a look that has `own` where this dial is not turned.
+    func value(_ position: Double, on own: Float) -> Float {
+        // Bounds that are the ends of a scale stay such. Next to nothing is changed by a dial that stands as usual.
+        let share = sound(position) / usual, high = range.upperBound, wanted = Double(own) * share
+        // Where a palette stands higher than usual, the rest of the dial leads as far as its end.
+        guard share > 1, Double(own) * high / usual > high else { return Float(max(wanted, range.lowerBound)) }
+        return own + Float((share - 1) / (high / usual - 1)) * max(Float(high) - own, 0)
+    }
 
     private init(_ id: String, _ part: Part, _ title: String, _ range: ClosedRange<Double>, _ path: WritableKeyPath<LookConfig, Float>, _ help: String) {
         (self.id, self.part, self.title, self.range, self.path, self.help) = (id, part, title, range, path, help)
@@ -146,12 +159,15 @@ extension Dictionary where Key == String, Value == Double {
         self[dial.id] = value == dial.usual ? nil : value
     }
 
-    /// The presentation that these make.
-    public var look: LookConfig {
-        var look = LookConfig()
-        for dial in LookDial.all where self[dial.id] != nil { look[keyPath: dial.path] = Float(value(of: dial)) }
+    /// The presentation that these make of a palette.
+    public func look(on palette: Palette) -> LookConfig {
+        var look = palette.look
+        for dial in LookDial.all { if let position = self[dial.id] { look[keyPath: dial.path] = dial.value(position, on: look[keyPath: dial.path]) } }
         return look
     }
+
+    /// The same of the usual one.
+    public var look: LookConfig { look(on: .usual) }
 
     /// What a life is born with by these, without its seed.
     public var config: SimConfig {
@@ -161,20 +177,34 @@ extension Dictionary where Key == String, Value == Double {
     }
 }
 
-/// Goes from one presentation to another without a jump.
+/// Goes from one presentation to another without a jump. Everything that dials and palettes differ in goes over; the rest is as it is wanted at once.
 public struct LookFader: Equatable {
     public private(set) var look: LookConfig
     public var goal: LookConfig
-    private static let ease = 0.15
+    /// Seconds: for a dial, which is to follow the hand, and for another palette, which is to be seen coming.
+    private static let ease = 0.15, colorEase = 0.45
+
+    /// With how far each goes at most, by which it is measured whether it has arrived.
+    private static let numbers: [(path: WritableKeyPath<LookConfig, Float>, span: Float)] = {
+        let dials = LookDial.all.map { (path: $0.path, span: Float($0.range.upperBound - $0.range.lowerBound)) }, looks = Palette.allCases.map(\.look)
+        return dials + LookConfig.strengths.filter { path in !dials.contains { $0.path == path } }.map { path in (path: path, span: looks.map { abs($0[keyPath: path]) }.max()!) }
+    }()
 
     public init(_ look: LookConfig = LookConfig()) { (self.look, goal) = (look, look) }
 
     public mutating func advance(by dt: Double) {
         guard look != goal, dt > 0 else { return }
-        let share = Float(1 - exp(-min(dt, 1) / Self.ease))
-        for dial in LookDial.all {
-            let from = look[keyPath: dial.path], to = goal[keyPath: dial.path], near = Float(dial.range.upperBound - dial.range.lowerBound) * 0.002
-            look[keyPath: dial.path] = abs(to - from) <= near ? to : from + share * (to - from)
+        let isAnotherPalette = LookConfig.colors.contains { look[keyPath: $0] != goal[keyPath: $0] }
+        let share = Float(1 - exp(-min(dt, 1) / (isAnotherPalette ? Self.colorEase : Self.ease)))
+        var next = goal
+        for (path, span) in Self.numbers {
+            let from = look[keyPath: path], to = goal[keyPath: path]
+            next[keyPath: path] = abs(to - from) <= span * 0.002 ? to : from + share * (to - from)
         }
+        for path in LookConfig.colors where look[keyPath: path] != goal[keyPath: path] {
+            let from = Oklab(look[keyPath: path]), to = Oklab(goal[keyPath: path])
+            if simd_length(SIMD3(to.light - from.light, to.cast.x - from.cast.x, to.cast.y - from.cast.y)) > 0.003 { next[keyPath: path] = from.mixed(with: to, share).color }
+        }
+        look = next
     }
 }

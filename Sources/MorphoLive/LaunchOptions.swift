@@ -47,6 +47,8 @@ public struct LaunchOptions: Equatable {
     public var beginning: Beginning?
     public var profile: RenderProfile.Kind?
     public var time: TemporalDirector.Mode?
+    /// If none is asked for, that of the life, and for a new one the one that was in use last.
+    public var palette: Palette?
     public var isWindowed = false
     /// Of the window, in points.
     public var size: SIMD2<Int>?
@@ -71,10 +73,13 @@ public struct LaunchOptions: Equatable {
 
     public static let usage = """
         Morphogenesis [--mode observer|manual|research] [--seed N] [--begin genesis|continuum] [--windowed] [--size WxH]
-                      [--profile development|interactive|exhibition] [--time cinematic|realTime] [--folder FOLDER] [--load FILE]
+                      [--profile development|interactive|exhibition] [--time cinematic|realTime]
+                      [--palette \(Palette.names)] [--folder FOLDER] [--load FILE]
                       [--autotest SECONDS [--fault \(Fault.allCases.map(\.rawValue).joined(separator: "|"))]]
                       [--measure SECONDS [--every SECONDS]] [--output FOLDER]
         --seed and --begin are for a new life; one that is there goes on. --load copies a life in and goes to it.
+        --palette is how it is presented, and never bears on the organism:
+        \(Palette.allCases.map { "  \($0.rawValue): \($0.title). \($0.help)." }.joined(separator: "\n        "))
         --autotest and --measure use a folder of their own if they are given none.
         """
 
@@ -107,6 +112,9 @@ public struct LaunchOptions: Equatable {
             case "--begin": beginning = try choice(Beginning.self)
             case "--profile": profile = try choice(RenderProfile.Kind.self)
             case "--time": time = try choice(TemporalDirector.Mode.self)
+            case "--palette":
+                guard let found = Palette(named: value) else { throw InvalidArgument(description: "there is no palette \(value), only \(Palette.names)") }
+                palette = found
             case "--fault": fault = try choice(Fault.self)
             case "--seed":
                 guard let number = UInt64(value) else { throw InvalidArgument(description: "invalid value \(value) for \(option)") }

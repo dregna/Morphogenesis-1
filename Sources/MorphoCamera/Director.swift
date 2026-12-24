@@ -610,7 +610,7 @@ extension Director.State {
     /// Whether every number is one that it could have come to by itself, so that all can be reckoned with.
     var isSound: Bool {
         let times = -1e12...1e12, shares = -1e-6...1.000001, spans = 0...1e6
-        return (body?.isSound ?? true) && (shot?.isSound ?? true) && (plan?.isSound ?? true) && memory.isSound && grammar.isSound
+        return (body?.isSound ?? true) && (shot?.isSound ?? true) && (plan?.isSound ?? true) && memory.isSound && grammar.isSound && (growth?.isSound ?? true)
             && (0...1e12).contains(time) && [seenAt, insideUntil, insideSince].allSatisfy(times.contains) && (0.05...4).contains(speed) && (0.5...1e5).contains(radius)
             && [hidden, front, filled, clear, sway].allSatisfy(shares.contains) && [dull, stuck, sinceMemory].allSatisfy(spans.contains) && (0...4).contains(thought)
             && (0...1e4).contains(goalSpeed) && abs(frontDepth) < 20 && abs(depth) < 20 && (0...4096).contains(rays) && (0...10).contains(tended) && (0...100).contains(pace) && (0...7).contains(swayAngle)

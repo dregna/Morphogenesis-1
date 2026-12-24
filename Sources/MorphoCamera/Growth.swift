@@ -28,6 +28,11 @@ struct Growth: Codable, Equatable, Sendable {
         (tick, age, center, radius) = (world.tick, 0, world.center, world.radius)
     }
 
+    /// Whether every number is one that it could have come to by itself.
+    var isSound: Bool {
+        tick >= -1 && (0...1e12).contains(age) && isPlace(center) && (0.5...1e5).contains(radius) && simd_length(centerRate) < 1e4 && abs(radiusRate) < 1e4
+    }
+
     /// By how much it will be larger than when it was last seen, and moved, so many seconds from now. Never smaller.
     func ahead(by seconds: Double) -> (factor: Double, shift: SIMD3<Double>) {
         let span = min(age, 2) + seconds

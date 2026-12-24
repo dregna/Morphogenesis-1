@@ -60,6 +60,144 @@ import Testing
         }
     }
 
+    /// What came of it when the hand drags and flies: how far from the middle of the picture the body was at worst and at last, and how many
+    /// seconds after the last touch the eye was at rest, by a hundredth of the distance and of a radian.
+    private struct Outcome {
+        var worst = 0.0, last = 0.0, rest = 0.0, frames: [CameraPose] = []
+    }
+
+    /// From five radii off, 20 degrees up. `act` is asked before each of the frames, 30 a second, and `touch` is the last in which it does something.
+    private static func led(_ world: WorldView, touch: Int, frames: Int = 750, _ act: (Int, inout ManualCamera) -> Void) -> Outcome {
+        let away = SIMD3(0.28, 0.34, 0.9), forward = -simd_normalize(away), distance = 5 * world.radius
+        var manual = ManualCamera(taking: CameraBody(position: world.center - distance * forward, forward: forward, focusDistance: distance)), outcome = Outcome()
+        for frame in 0..<frames {
+            act(frame, &manual)
+            let pose = manual.update(world: world, dt: 1.0 / 30), place = place(world.center, in: pose)
+            outcome.last = max(abs(place.x), abs(place.y))
+            outcome.worst = max(outcome.worst, outcome.last)
+            outcome.frames.append(pose)
+        }
+        let end = outcome.frames.last!
+        let moving = outcome.frames.lastIndex { simd_distance($0.position, end.position) > 0.01 * distance || simd_dot($0.forward, end.forward) < cos(0.01) } ?? 0
+        outcome.rest = Double(moving - touch) / 30
+        return outcome
+    }
+
+    private static func bodies() async -> [WorldView] { [await grown.value[25], await grownNow.value[59], newborn(seconds: 20), newborn(seconds: 90)] }
+
+    /// The quick drag of the trial, 2.33 radians in two thirds of a second, and a flight of a second: a while after it, at once, and during it.
+    @Test(arguments: [("a while after", 65, 1.0), ("at once", 20, 1.0), ("at once, back", 20, -1.0), ("meanwhile", 0, 1.0), ("meanwhile, slowly", 0, 0.5)])
+    func draggingAndFlyingKeepsTheBodyInThePicture(when: String, start: Int, ahead: Double) async {
+        for (index, world) in await Self.bodies().enumerated() {
+            for up in [0.0, 0.02, -0.03] {
+                let found = Self.led(world, touch: max(start + 30, 20)) { frame, manual in
+                    if frame == start { manual.fly(right: 0, up: 0, ahead: ahead) }
+                    if frame < 20 { manual.orbit(right: 0.1165, up: up) }
+                    if frame == start + 30 { manual.fly(right: 0, up: 0, ahead: 0) }
+                }
+                let what: Comment = "body \(index), \(when), up \(up): worst \(found.worst), at last \(found.last), rest after \(found.rest) s"
+                #expect(found.worst < 0.35, what)
+                #expect(found.last < 0.05, what)
+                #expect(found.rest < 3.8, what)
+                // It has taken one somewhere, and that is not given back.
+                let distance = simd_distance(found.frames.last!.position, world.center) / (5 * world.radius)
+                #expect(ahead > 0 ? distance < (ahead < 1 ? 0.85 : 0.7) : distance > 1.4, "\(distance) of the way")
+                let motion = Motion(found.frames.map { ($0, 1.0 / 30) })
+                #expect(motion.speed < 6 * CameraBody.Limits.speed && motion.acceleration < 14 * CameraBody.Limits.speed && motion.spin < 6.5 * CameraBody.Limits.spin, "\(motion)")
+            }
+        }
+    }
+
+    /// The key held on during and after a drag leads past the body, as it does without one.
+    @Test func aFlightGoesOnAfterADrag() async {
+        for (index, world) in await Self.bodies().enumerated() {
+            let found = Self.led(world, touch: 260) { frame, manual in
+                if frame < 20 { manual.orbit(right: 0.1165, up: 0) }
+                if frame == 20 { manual.fly(right: 0, up: 0.3, ahead: 0.9) }
+                if frame == 260 { manual.fly(right: 0, up: 0, ahead: 0) }
+            }
+            // The last frame in which it flew.
+            let letGo = found.frames[259], end = found.frames.last!, distance = 5 * world.radius
+            // Still under way in the last second of it, and nothing of that is given back.
+            #expect(simd_distance(found.frames[230].position, letGo.position) > 0.2 * distance, "body \(index)")
+            #expect(simd_dot(end.position - letGo.position, letGo.forward) > -0.01 * distance, "body \(index)")
+            #expect(simd_dot(world.center - end.position, end.forward) < 0, "body \(index) is behind")
+        }
+    }
+
+    /// However far the hand has drawn, the eye is there soon after. The limits are what it reached, and somewhat more.
+    @Test(arguments: [(0.3, 0.9), (0.8, 2.1), (2.33, 3.4), (6.0, 3.4)])
+    func aDragIsSoonOver(size: Double, limit: Double) async {
+        for (index, world) in await Self.bodies().enumerated() {
+            for way in [SIMD2(1.0, 0), SIMD2(-1, 0), SIMD2(0, 1), SIMD2(0, -1), SIMD2(0.8, 0.6)] {
+                for isReversed in [false, true] {
+                    let step = size / 20 * way
+                    let found = Self.led(world, touch: isReversed ? 40 : 20) { frame, manual in
+                        if frame < 20 { manual.orbit(right: step.x, up: step.y) } else if isReversed, frame < 40 { manual.orbit(right: -step.x, up: -step.y) }
+                    }
+                    let what: Comment = "body \(index), \(way), reversed \(isReversed): rest after \(found.rest) s, worst \(found.worst), at last \(found.last)"
+                    #expect(found.rest < limit + (isReversed ? 0.4 : 0), what)
+                    #expect(found.worst < 0.35 && found.last < 0.02, what)
+                }
+            }
+        }
+    }
+
+    /// A look aside while the eye still goes around: it arrives where it would have, and the body stands aside by as much as was asked.
+    @Test func lookingAsideDuringADragKeepsTheArc() async {
+        for (index, world) in await Self.bodies().enumerated() {
+            func run(_ look: Double) -> Outcome {
+                Self.led(world, touch: 30) { frame, manual in
+                    if frame < 20 { manual.orbit(right: 0.1165, up: 0) }
+                    if frame == 30 { manual.look(right: look, up: 0) }
+                }
+            }
+            let found = run(0.1), plain = run(0), aside = acos(simd_dot(found.frames.last!.forward, plain.frames.last!.forward))
+            #expect(found.worst < 0.4, "body \(index): \(found.worst)")
+            #expect(simd_distance(found.frames.last!.position, plain.frames.last!.position) < 0.05 * world.radius, "body \(index)")
+            #expect(abs(aside - 0.1 * cos(asin(plain.frames.last!.forward.y))) < 0.01, "body \(index): \(aside)")
+        }
+    }
+
+    /// W while the eye still goes around.
+    @Test func showingTheWholeBodyDuringADragDoesNotLoseIt() async {
+        for (index, world) in await Self.bodies().enumerated() {
+            let found = Self.led(world, touch: 30) { frame, manual in
+                if frame < 20 { manual.orbit(right: 0.1165, up: 0) }
+                if frame == 30 { manual.frameWholeBody(in: world) }
+            }
+            #expect(found.worst < 0.5, "body \(index): \(found.worst)")
+            #expect(world.reach(in: found.frames.last!, aspect: 16.0 / 9) < 0.95, "body \(index)")
+        }
+    }
+
+    /// Among limbs, where one of them often bars the way around: it is never touched, what is in the middle stays in the picture, and the eye comes to rest.
+    @Test func draggingAmongLimbsTouchesNone() async {
+        let world = await grownNow.value[59]
+        var random = RandomStream(seed: 3, label: "test"), tried = 0, moving = 0
+        for _ in 0..<250 {
+            let around = random.range(0, 2 * .pi), height = random.range(-1, 1), distance = random.range(0.25, 0.85) * world.radius
+            let away = SIMD3(sin(around) * cos(height), sin(height), cos(around) * cos(height)), eye = world.center + distance * away
+            let step = SIMD2(random.range(-0.2, 0.2), random.range(-0.05, 0.05))
+            guard world.distance(to: eye, within: 5) ?? 5 > 1 else { continue }
+            tried += 1
+            var manual = ManualCamera(taking: CameraBody(position: eye, forward: -away, focusDistance: 0.7 * distance))
+            let middle = eye - 0.7 * distance * away
+            var least = 5.0, worst = 0.0, last = eye, way = 0.0
+            for frame in 0..<900 {
+                if frame < 20 { manual.orbit(right: step.x, up: step.y) }
+                let pose = manual.update(world: world, dt: 1.0 / 30), place = Self.place(middle, in: pose)
+                (least, worst) = (min(least, world.distance(to: pose.position, within: 5) ?? 5), max(worst, abs(place.x), abs(place.y)))
+                if frame > 750 { way += simd_distance(last, pose.position) }
+                last = pose.position
+            }
+            #expect(least > 0, "\(around), \(height), \(distance), \(step): \(least)")
+            #expect(worst < 1, "\(around), \(height), \(distance), \(step): \(worst)")
+            if way > 0.02 * distance { moving += 1 }
+        }
+        #expect(tried > 150 && moving == 0, "\(moving) of \(tried) still move after 25 s")
+    }
+
     /// Taken over from the director wherever it is: what was in the middle stays there, or at least in the picture.
     @Test(arguments: [false, true])
     func whatWasInTheMiddleStaysThere(isNow: Bool) async {

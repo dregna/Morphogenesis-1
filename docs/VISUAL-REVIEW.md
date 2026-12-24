@@ -74,3 +74,21 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 **GPU, all rounds so far:** stills +2.0 %, watched lives +2.0 %.
 
 **Still short:** old skin is an even brown, which is its colour and was left. Where a fan ends a limb its neck is still pinched; its place and size are grown, not drawn. A bud can still be cut in half by a limb that it touches.
+
+## Round 4: from afar, and breathing
+
+**Weakest:** seen whole, the body was bleached plaster with orange spots, and as one came nearer it turned into warm brown fibre. To find out whether that was its colour or a fault, the same view was drawn at four times the size and shrunk. The shrunk picture was brown and fibrous: what the shaders took for the average of the strands, once they are finer than a pixel, was wrong.
+
+**Changed, from afar:** the average was measured over 20,000 places on limbs of several girths. Skin from close by leaves 0.39 of its light open, from afar it was 0.64; a quarter of it is gap, from afar it was an eighth, and gaps counted as shallow. The far skin now has the measured values, and a test holds the two together. No colour was changed.
+
+**Changed, breathing:** the folds of sheets already filled as a crest of energy passed, limbs did nothing. Now a limb swells by up to about 1 % of its girth (`skin.swell`) and its pores open a little as a crest goes by. It is still where it leaves its host, at its end, and all along if it is dormant. The radii are written anew in one small step before all else, so that shadows, occlusion, collars, sheets and the picture go by the same form; the organism does not change.
+
+**First try:** the swelling worked out for every vertex. It looked the same and cost 8 % of GPU time, four times as much as all before it. It was thrown out for the step above.
+
+![From afar, before and after](review/4-from-afar.jpg)
+
+**Scores that moved:** Material realism 7.5 → 8.5, Monumental scale 7 → 8, Visual coherence 8 → 8.5, Spatial depth 7 → 7.5.
+
+**GPU, all rounds so far:** stills +4.4 %, watched lives +2.6 %.
+
+**Still short:** at a distance where strands are just finer than a pixel, their bundles look brushed. Breathing is meant to be felt and not seen, and in a still picture it cannot be told at all.

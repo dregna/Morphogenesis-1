@@ -39,6 +39,8 @@ struct Weave {
     float round;
     /// How much of the inside is seen between the strands, and how deep within a pore the place is.
     float inside, deep;
+    /// The height of what is seen between the strands.
+    float floor;
     /// A strand's own shade, from -1 to 1.
     float tone;
     /// Nearness of a pore with an ember in it.
@@ -257,8 +259,9 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         result.round = heap.round / heap.total;
         result.tone = heap.tone / heap.total;
         result.inside = heap.inside / heap.total;
+        result.floor = result.height;
     } else {
-        result.height = result.slope = result.round = result.tone = result.inside = 0;
+        result.floor = result.height = result.slope = result.round = result.tone = result.inside = 0;
     }
 
     // Too far off for single strands: what these are on average, and bundles of them as streaks that
@@ -279,9 +282,10 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             streak *= streaks;
             sway.gathered *= streaks;
         }
-        result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
-        result.inside = mix(mix(0.12f, 0.5f, hollow), result.inside, result.relief);
-        result.round = mix(0.6f, result.round, result.relief);
+        result.height = mix(mix(0.02f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
+        result.inside = mix(mix(0.23f - 0.1f * streak, 0.5f, hollow), result.inside, result.relief);
+        result.floor = mix(mix(-0.7f, -1.4f, hollow), result.floor, result.relief);
+        result.round = mix(0.55f, result.round, result.relief);
         result.tone += far * streak;
     }
     return result;

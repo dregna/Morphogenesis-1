@@ -172,6 +172,26 @@ float crestAt(float path, int beat, float beatPart, constant LookUniforms &look)
         * smoothstep(0.0f, 0.2f, 1 - phase + whole);
 }
 
+/// How much stouter a limb is while a crest of energy passes, 1 where none does. It holds still where it leaves its host and at its end, and
+/// all along if it is dormant, for it has no energy of its own.
+float swellAt(constant FrameUniforms &frame, const device LimbRecord &limb, const device LimbFlow &flow, float along, constant LookUniforms &look) {
+    if (flow.stir <= 0) return 1;
+    float tip = mix(limb.lengthBefore, limb.length, progress(frame, limb.lengthTick, limb.lengthTicks));
+    float held = smoothstep(0.0f, 3 * limb.scale, along - flow.exit) * smoothstep(0.0f, 3 * limb.scale, tip - along);
+    Flow here = flowAt(flow, along);
+    return 1 + flow.stir * held * min(here.power, flow.own * flow.fade) * crestAt(here.path, frame.beat, frame.beatPart, look);
+}
+
+/// The radii of one limb as they are drawn.
+kernel void swellGirths(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]], const device LimbRecord *records [[buffer(1)]],
+                        const device LimbFlow *flows [[buffer(2)]], constant LookUniforms &look [[buffer(3)]],
+                        const device NodeGirth *girths [[buffer(4)]], device NodeGirth *swollen [[buffer(5)]], constant uint &index [[buffer(6)]]) {
+    const device LimbRecord &limb = records[index];
+    NodeGirth girth = girths[limb.firstNode + id];
+    float swell = swellAt(frame, limb, flows[index], (float(id) - 1) * limb.spacing, look);
+    swollen[limb.firstNode + id] = { girth.before * swell, girth.now * swell };
+}
+
 /// What is left at a place of the light of a tip that is `tip` along its limb. `reach` is how far it goes at most.
 float tipLight(float tip, float along, float reach, constant LookUniforms &look) {
     return exp(-max(tip - along, 0.0f) / min(reach, look.tipShare * tip + 1e-4f));
@@ -201,7 +221,7 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     outer = mix(outer, mix(look.champagne.rgb, look.bronze.rgb, 0.12f), old);
     outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying);
     float3 strand = mix(mix(look.champagne.rgb, look.gold.rgb, 0.12f), outer, crest) * (1 + look.strandContrast * weave.tone);
-    float down = saturate(-0.6f * weave.height);
+    float down = saturate(-0.6f * weave.floor);
     float3 inner = mix(mix(look.gold.rgb, look.amber.rgb, saturate(2.5f * down)), look.bronze.rgb, saturate(1.6f * down - 0.8f));
     // Fine limbs are closed: what lies between their strands is only a little deeper.
     inner = mix(inner, look.champagne.rgb * 0.7f, fine);

@@ -379,6 +379,15 @@ extension RenderTests {
             let limb = organism.branch(id: growing[index / 3].id)!
             #expect(simd_distance(hair.first!.place.vector, limb.sample(at: limb.length).position) < 0.5 * limb.scale + limb.radius)
         }
+        // The curl begins in the tip and winds itself up, and reaches no farther out than a hair may.
+        let curls = try reader.strands(growing.map { StrandItem(owner: UInt32($0.index), kind: StrandItem.curl, index: 0, share: 1) }, points: 64), look = LookUniforms(LookConfig())
+        for (limb, curl) in zip(growing, curls) {
+            let branch = organism.branch(id: limb.id)!, tip = branch.sample(at: branch.length).position, line = curl.map { $0.place.vector }
+            #expect(simd_distance(line[0], tip) < 0.25 * branch.scale)
+            #expect(line.allSatisfy { simd_distance($0, tip) < 1.1 * Double(look.sprayLength) * branch.scale + branch.radius }, "a curl of a limb of scale \(branch.scale)")
+            guard limb.record.life.growing > 0.9, limb.record.life.glow > 0.7 else { continue }
+            #expect(simd_distance(line[48], line[64]) < 0.6 * zip(line[48...], line[49...]).reduce(0) { $0 + simd_distance($1.0, $1.1) })
+        }
     }
 
     /// Nothing is chosen for drawing of a sheet without life, nor of its strands.
@@ -518,6 +527,45 @@ extension RenderTests {
             }
         }
         #expect(most > 0.005, "\(most) of their size")
+    }
+
+    /// The curl at a tip rides along as this grows, and does not leap to another side from one tick to the next.
+    @Test(.enabled(if: hasGPU, noGPU)) func curlsGoWithTheirTips() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 300)
+        var before: [BranchID: [SIMD3<Double>]] = [:], compared = 0
+        for _ in 0..<60 {
+            organism.advance(ticks: 1)
+            try reader.take(organism)
+            let growing = reader.renderer.store.limbs.filter { min($0.record.life.growing, $0.record.life.glow) > 0.7 }
+            let curls = try reader.strands(growing.map { StrandItem(owner: UInt32($0.index), kind: StrandItem.curl, index: 0, share: 1) }, points: 64)
+            var now: [BranchID: [SIMD3<Double>]] = [:]
+            for (limb, curl) in zip(growing, curls) {
+                // By its own length, which follows how awake the limb is.
+                let form = curl.map { ($0.place.vector - curl.first!.place.vector) / max(Double(curl.last!.along), 1e-6) }
+                now[limb.id] = form
+                guard let old = before[limb.id] else { continue }
+                compared += 1
+                let leap = zip(old, form).map { simd_distance($0, $1) }.max()!
+                #expect(leap < 0.12, "\(limb.id), \(limb.record.nodeCount) nodes, awake \(limb.record.life)")
+            }
+            before = now
+        }
+        #expect(compared > 300)
+    }
+
+    /// Threads end in curls, not in corners: from one stretch to the next they turn a little, and at the end the more the shorter these are.
+    @Test(.enabled(if: hasGPU, noGPU)) func threadsCurlWithoutCorners() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
+        try reader.take(organism)
+        let fans = reader.renderer.sheetStore.sheets.filter { $0.key.isFan && $0.record.now.vitality > 0.5 }
+        let threads = try reader.strands(fans.flatMap { fan in (0..<13).map { StrandItem(owner: UInt32(fan.index), kind: StrandItem.thread, index: $0, share: 1) } }, points: 16)
+            .filter { $0.contains { $0.radius > 0 } }
+        #expect(threads.count > 20)
+        for thread in threads {
+            let line = thread.map { $0.place.vector }, steps: [SIMD3<Double>] = zip(line, line.dropFirst()).map { $1 - $0 }
+            let turns = zip(steps, steps.dropFirst()).map { a, b in acos(min(max(simd_dot(simd_normalize(a), simd_normalize(b)), -1), 1)) }
+            #expect(turns.max()! < 0.9, "\(turns)")
+        }
     }
 
     /// A margin is a row of soft uneven scallops: nowhere does it run on as straight as if it had been cut.

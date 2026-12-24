@@ -172,6 +172,11 @@ float crestAt(float path, int beat, float beatPart, constant LookUniforms &look)
         * smoothstep(0.0f, 0.2f, 1 - phase + whole);
 }
 
+/// What is left at a place of the light of a tip that is `tip` along its limb. `reach` is how far it goes at most.
+float tipLight(float tip, float along, float reach, constant LookUniforms &look) {
+    return exp(-max(tip - along, 0.0f) / min(reach, look.tipShare * tip + 1e-4f));
+}
+
 /// How strongly a limb glows inside at a place along it. It follows from what the limb does: it is
 /// brightest at a tip that works and where a young limb has broken through, and
 /// crests of energy run through what is awake.
@@ -179,9 +184,9 @@ float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float
     float reach = look.glowReach * limb.scale;
     float awake = smoothstep(0.12f, 0.7f, life.glow);
     // Only while it grows: what rests has ends that are no tips.
-    float atTip = look.tipGlow * life.growing * exp(-max(tip - along, 0.0f) / min(reach, 0.22f * tip + 1e-4f)) * (0.3f + 0.7f * awake);
+    float atTip = look.tipGlow * life.growing * tipLight(tip, along, reach, look) * (0.3f + 0.7f * awake);
     float young = exp(-ticksSince(frame, limb.bornTick) * frame.timeStep / look.birthGlowTime);
-    float atBase = exp(-along / reach) * young * look.birthGlow;
+    float atBase = exp(-along / min(reach, 0.3f * tip + 1e-4f)) * young * look.birthGlow;
     float crest = crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power;
     return look.glow * (0.8f * atTip * (1 + 0.5f * crest) + atBase + look.pulseGlow * crest);
 }

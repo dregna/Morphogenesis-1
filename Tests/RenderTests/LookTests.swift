@@ -450,6 +450,13 @@ extension RenderTests {
         for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
     }
 
+    /// The light of a growing tip belongs to the tip: a fifth of the way down its limb next to nothing is left of it, however short the limb is.
+    @Test(.enabled(if: hasGPU, noGPU)) func tipsDoNotLightTheirWholeLimb() throws {
+        let tips: [Float] = [0.3, 1, 3, 12, 40]
+        let found = try work(out: "found = float2(tipLight(p.x, p.x, 1, look), tipLight(p.x, 0.8f * p.x, 1, look));", for: tips.map { SIMD4($0, 0, 0, 0) })
+        for (tip, light) in zip(tips, found) { #expect(light.x > 0.9 && light.y < 0.12 * light.x, "a limb of \(tip): \(light)") }
+    }
+
     /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.
     @Test func livingLightDoesNotLeap() throws {
         let organism = grown(seed: 1, to: 200), builder = SceneBuilder()

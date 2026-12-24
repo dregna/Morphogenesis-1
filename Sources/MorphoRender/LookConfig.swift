@@ -192,6 +192,8 @@ public struct LookConfig: Codable, Equatable {
         public var tip: Float = 2.2
         /// How far it reaches from there, at scale 1.
         public var reach: Float = 3
+        /// Nor farther than this share of the limb. A small limb would glow as a whole.
+        public var tipShare: Float = 0.09
         /// How strongly it comes through strands, compared with the gaps between them.
         public var through: Float = 0.03
         /// Strength where a limb has just emerged.
@@ -322,6 +324,10 @@ public struct LookConfig: Codable, Equatable {
         public var sprayLength: Float = 1.5
         /// Their radius at scale 1.
         public var sprayGirth: Float = 0.0045
+        /// Radius of the knot in which a growing tip ends, in radii of the tip.
+        public var knotSize: Float = 1.6
+        /// Length of the long thin curl that goes on from there, at scale 1.
+        public var curlLength: Float = 2.0
         /// Radius of the beads at their ends, in radii of the hair.
         public var beadSize: Float = 1.4
         /// How brightly the beads shine.
@@ -401,7 +407,7 @@ struct LookUniforms {
     var scallop, ribGirth, rimGirth, rootReach: Float
     var rimGlow, threadLength, sprayLength, sprayGirth: Float
     var beadSize, beadLight, budSize, budShare: Float
-    var iridescence, breath, wave, drape: Float
+    var iridescence, breath, wave, drape, tipShare, knotSize, curlLength: Float
     var variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
@@ -430,7 +436,7 @@ struct LookUniforms {
         shineWidth = max(shineWidth, 1)
         // Beyond these a sheet is a white patch, or its threads cross the whole picture.
         for (size, most) in [(\LookUniforms.filmDensity, 3), (\.fibreDensity, 5), (\.filmGlow, 4), (\.filmPearl, 5), (\.ribGirth, 0.25), (\.rimGirth, 0.2), (\.rimGlow, 12),
-                             (\.threadLength, 8), (\.sprayLength, 5), (\.sprayGirth, 0.03), (\.beadSize, 6), (\.beadLight, 12), (\.budSize, 0.5), (\.laceWear, 4), (\.wet, 4), (\.wetLayer, 2), (\.drape, 2), (\.wave, 1)]
+                             (\.threadLength, 8), (\.sprayLength, 5), (\.sprayGirth, 0.03), (\.beadSize, 6), (\.beadLight, 12), (\.budSize, 0.5), (\.laceWear, 4), (\.wet, 4), (\.wetLayer, 2), (\.curlLength, 5), (\.knotSize, 4), (\.tipShare, 1), (\.drape, 2), (\.wave, 1)]
             as [(WritableKeyPath<LookUniforms, Float>, Float)] {
             self[keyPath: size] = min(max(self[keyPath: size], 0), most)
         }
@@ -474,7 +480,7 @@ struct LookUniforms {
         (rimGlow, threadLength, sprayLength, sprayGirth) = (sheets.rimGlow, filaments.threadLength, filaments.sprayLength, filaments.sprayGirth)
         (beadSize, beadLight, budSize, budShare) = (filaments.beadSize, filaments.beadLight, filaments.budSize, filaments.budShare)
         bead = color(filaments.bead)
-        (iridescence, breath, wave, drape) = (sheets.iridescence, sheets.breath, sheets.wave, sheets.drape)
+        (iridescence, breath, wave, drape, tipShare, knotSize, curlLength) = (sheets.iridescence, sheets.breath, sheets.wave, sheets.drape, glow.tipShare, filaments.knotSize, filaments.curlLength)
         (shaft, thin, cast, stain) = (color(look.atmosphere.shaft), color(sheets.thin), color(sheets.cast), color(sheets.stain))
         let spectrum = look.spectrum
         (first, second, third, fourth) = (color(spectrum.first), color(spectrum.second), color(spectrum.third), color(spectrum.fourth))

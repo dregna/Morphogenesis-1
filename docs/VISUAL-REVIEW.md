@@ -40,3 +40,19 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 
 **Still short:** the longest straight stretch of any free margin fell from 23 % to 13 % of its length, but the typical one is what it was, about 5 %. Sheets are still flat compared with the draped ones of the references; deeper folds would have to be grown.
 
+## Round 2: growing tips
+
+**Weakest:** a growing tip was a blunt cone, evenly amber, and a small limb glowed from end to end. The spray of hairs began at nothing in particular. Threads ended in corners, not in curls.
+
+**Changed:** the tip swells to a small knot full of light (`filaments.knotSize`) and goes on from there as a long thin curl that winds ever closer (`filaments.curlLength`), ivory where it begins and clear as a hair at its end. It reaches no farther out than the hairs around it. The light of a tip stays with the tip (`glow.tipShare`): a fifth of the way down a limb at most an eighth of it is left, where it was two fifths. Threads of sheets end in the same kind of curl.
+
+**First try:** a knot so bright that it burned out to white, and a curl so thin, blue and short that it was lost among the hairs. Both were reworked.
+
+![Tips before and after](review/2-tips.jpg)
+
+**Scores that moved:** Golden illumination 6 → 7, Recursive detail 7 → 7.5, Organic curvature 7.5 → 8.
+
+**GPU, all rounds so far:** stills +1.9 %, watched lives +0.5 %.
+
+**Still short:** gaps between the strands of quite new tissue are still amber along the whole limb, which is the colour of the matter and not its light. The knot meets the limb with a slight collar.
+

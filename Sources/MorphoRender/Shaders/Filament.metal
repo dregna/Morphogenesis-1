@@ -2,7 +2,7 @@
 // fine hairs at growing tips. Each is a line of places that a kernel works out for every frame, and a
 // tube around it. Every one of them begins on a limb or a sheet, and its length and light follow theirs.
 
-constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7, strandRoot = 9;
+constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7, strandRoot = 9, strandCurl = 10;
 constant int mostPoints = 64, mostKnots = 24;
 
 struct StrandItem {
@@ -215,6 +215,13 @@ float3 turnedBy(float3 v, float3 axis, float angle) {
     return v * cos(angle) + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1 - cos(angle));
 }
 
+/// How far a strand that ends in a curl goes in a step at `t`, as a multiple of its even share, and how much of the whole turn of the curl
+/// falls on it, if that begins at `from`. Steps grow shorter toward the end and turn alike, so it winds ever closer, as a fern does.
+float2 curling(float t, float from) {
+    float coil = smoothstep(from, from + 0.3f, t);
+    return { mix(1.0f, 0.12f, smoothstep(from, 1.0f, t)) / (1 - 0.44f * (1 - from)), coil / (0.85f - from) };
+}
+
 kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
                          const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
                          const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
@@ -230,7 +237,45 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
     // Only what crosses a web from limb to limb goes over from hue to hue.
     bool isManyHued = false;
 
-    if (item.kind == strandHair) {
+    if (item.kind == strandCurl) {
+        // The tip swells to a knot full of light, and goes on from there as a long thin curl.
+        Limb limb = limbAt(limbs, item.owner);
+        const device LimbRecord &record = limb.record;
+        LimbLife life = lifeOf(record, frame);
+        float awake = life.growing * smoothstep(0.1f, 0.7f, life.glow), scale = record.scale;
+        Station here = station(limbs, limb, limb.tip);
+        float4 h = fractions(scatter(record.seed, 27));
+        float girth = min(here.radius, 0.2f * scale), thin = 2.2f * look.sprayGirth * scale;
+        // It goes on as the last stretch of the limb does, and curls up the way that this has bent. Told from the tip alone, both would leap
+        // with every new node.
+        float3 last = here.place - station(limbs, limb, max(limb.tip - 0.8f * scale / record.spacing, 0.0f)).place;
+        float3 longer = here.place - station(limbs, limb, max(limb.tip - 3 * scale / record.spacing, 0.0f)).place;
+        float3 way = unit(last, normalize(here.first)), normal = bearing(limbs, limb, limb.tip, way), bend = way - unit(longer, way);
+        float3 axis = unit(cross(way, bend + (0.1f + 0.2f * h.y) * normal), normal);
+        float whole = look.curlLength * scale * (0.7f + 0.5f * h.w) * awake, turn = 2 * M_PI_F * (1.1f + 0.7f * h.x);
+        int knot = count / 4;
+        float3 place = here.place - 0.9f * girth * way;
+        for (int i = 0; i <= count; i++) {
+            float t = saturate(float(i - knot) / (count - knot)), s = min(float(i) / knot, 1.0f) * 3.4f, off = (s - 1.0f) / (s < 1.0f ? 0.9f : 1.25f), round = exp(-off * off);
+            places[i] = place;
+            // Of the matter of the limb, and clear as a hair only toward its end.
+            cools[i] = 0.55f + 0.45f * t * t;
+            float stem = mix(thin + 0.4f * girth * exp(-9 * t), 0.35f * thin, t);
+            radii[i] = max(stem, look.knotSize * girth * round) * awake;
+            heats[i] = look.glow * awake * (1.7f * round + 1.0f * exp(-7 * t));
+            if (i < knot) {
+                place += way * 3.4f * girth / knot;
+                continue;
+            }
+            float2 step = curling(t, 0.2f);
+            // A little to the other side first.
+            way = turnedBy(way, axis, (1.9f * (t - 0.22f) * exp(-3 * t) * 3 + turn * step.y) / (count - knot));
+            axis = normalize(axis + 0.5f / count * (h.yzw - 0.5f));
+            place += way * whole * step.x / (count - knot);
+        }
+        light = awake;
+        hue = hueAt(flows[item.owner], limb.tip * record.spacing, flowAt(flows[item.owner], limb.tip * record.spacing).path, look);
+    } else if (item.kind == strandHair) {
         // Hairs come in groups that part twice on the way out, like the arms of a plume.
         Limb limb = limbAt(limbs, item.owner);
         const device LimbRecord &record = limb.record;
@@ -291,10 +336,11 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
                 radii[i] = min(0.026f * sheet.state.size * mix(1.0f, 0.22f, pow(t, 0.5f)), 0.05f * whole) * grown;
                 heats[i] = 0.5f * rimHeat(sheet, look) * exp(-6 * t);
                 // First one way, then the other, and at the end round and round.
-                float bend = sign * (2.2f * sin(2.6f * t + h.z) - 0.7f + 26 * pow(t, 6.0f) * (0.4f + h.w));
+                float2 step = curling(t, 0.5f);
+                float bend = sign * (2.2f * sin(2.6f * t + h.z) - 0.7f + (1.5f + 3.0f * h.w) * step.y);
                 way = turnedBy(way, axis, bend / count);
                 axis = normalize(axis + 0.8f / count * (h.zwx - 0.5f));
-                place += way * whole / count;
+                place += way * whole * step.x / count;
             }
         } else {
             bool isRib = item.kind == strandRib || item.kind == strandFork || item.kind == strandRoot;
@@ -410,7 +456,8 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
     float3 normal = smooth;
     if (in.cool > 0.5f) {
         // Hairs are clear as glass, warm where they begin and cool at their ends.
-        tissue = { mix(look.pearl.rgb, beadColor(in.hue, look), 0.45f + 0.5f * in.part), emberColor(in.heat, in.hue, look) + beadColor(in.hue, look) * look.beadLight * 0.09f * in.light * in.part, 1, 1.3f, 0.1f, 1 };
+        float clear = saturate(2 * in.cool - 1);
+        tissue = { mix(look.pearl.rgb, beadColor(in.hue, look), (0.45f + 0.5f * in.part) * clear), emberColor(in.heat, in.hue, look) + beadColor(in.hue, look) * look.beadLight * 0.09f * in.light * in.part * clear, 1, 1.3f, 0.1f, 1 };
     } else {
         Sheet sheet = sheetAt(sheets[in.owner], frame);
         tissue = sheetTissue(sheet, frame, look);

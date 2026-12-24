@@ -109,7 +109,7 @@ extension RenderTests {
         }
     }
 
-    /// The very bytes that the program drew before there were palettes (3277d9f). They hold for one kind of GPU and one version of its driver, so
+    /// The very bytes that the program draws. They hold for one kind of GPU and one version of its driver, so
     /// elsewhere this says nothing.
     ///
     /// After an update of the system take them again from what is known to draw alike: check out the last commit that changed the prints (or a
@@ -128,7 +128,7 @@ extension RenderTests {
         let prints = try pictures(of: organism, [.ivoryAmber], RenderProfile.Kind.allCases)[0].map { picture in
             String(picture.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)
         }
-        #expect(prints == ["c46aa2d52d3f7015", "5be712bdd1229a67", "95789d6e99992f92", "329360960201fdfa", "e138fa1aa700b6bb", "dcd84e9528b17c73"])
+        #expect(prints == ["6604fd6a43b048a4", "341e6d8db21b8f64", "7c61d78a6ada6b77", "51c6865c3a655cf6", "b64d5ad65edb4faa", "ecbdd9fc33244414"])
     }
 
     /// At a glance: over the whole picture, and in what is not background.

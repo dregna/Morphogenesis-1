@@ -217,7 +217,7 @@ struct StrandItem: Equatable {
     var share: Float
 
     static let rib: UInt32 = 0, fork: UInt32 = 1, rim: UInt32 = 2, thread: UInt32 = 3
-    static let arc: UInt32 = 4, webRim: UInt32 = 5, webThread: UInt32 = 6, hair: UInt32 = 7, bud: UInt32 = 8, root: UInt32 = 9
+    static let arc: UInt32 = 4, webRim: UInt32 = 5, webThread: UInt32 = 6, hair: UInt32 = 7, bud: UInt32 = 8, root: UInt32 = 9, curl: UInt32 = 10
 }
 
 /// Intervals along a strand, and corners around it.

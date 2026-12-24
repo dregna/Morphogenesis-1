@@ -14,11 +14,13 @@ struct Tissue {
     float sheen;
     /// 1 for tissue so new that it shimmers like pearl, 0 for grown tissue, down to -1 for old.
     float freshness;
+    /// How thick the film of moisture on it is, in thousandths of a millimetre; 0 where it is dry.
+    float moisture;
 };
 
 Tissue mix(Tissue a, Tissue b, float t) {
     return { mix(a.albedo, b.albedo, t), mix(a.emission, b.emission, t), mix(a.openness, b.openness, t),
-             mix(a.translucency, b.translucency, t), mix(a.sheen, b.sheen, t), mix(a.freshness, b.freshness, t) };
+             mix(a.translucency, b.translucency, t), mix(a.sheen, b.sheen, t), mix(a.freshness, b.freshness, t), mix(a.moisture, b.moisture, t) };
 }
 
 // MARK: Air
@@ -33,7 +35,7 @@ float3 airColor(float3 ray, constant LookUniforms &look) {
     float around = atan2(ray.x, ray.z), level = length(ray.xz);
     float shaft = 0.5f + 0.3f * sin(19 * around + 3 * sin(3 * around)) + 0.2f * sin(43 * around + 2.4f + 4 * ray.y);
     float cone = saturate(0.35f + 0.4f * sin(2 * around + 0.6f) + 0.35f * sin(5 * around + 2)) * smoothstep(0.25f, 0.8f, level);
-    return color + look.haze.rgb * look.shafts * 0.26f * cone * shaft * smoothstep(-0.7f, 0.7f, ray.y);
+    return color + look.shaft.rgb * look.shafts * 0.26f * cone * shaft * smoothstep(-0.7f, 0.7f, ray.y);
 }
 
 /// `color` as it looks from the eye, through the air in between. Distances count by that of the focus.
@@ -44,6 +46,24 @@ float3 throughAir(float3 color, float3 place, constant FrameUniforms &frame, con
 }
 
 // MARK: Light
+
+/// Which part of white light a film throws back at most, by colour: light from its two faces meets again, and what is left of it depends on how thick
+/// the film is, in thousandths of a millimetre, and on the angle. `facing` is 1 for who looks straight at it.
+float3 interference(float layer, float facing) {
+    float way = 2 * 1.38f * layer * sqrt(1 - (1 - facing * facing) / (1.38f * 1.38f));
+    return 0.5f - 0.5f * cos(2 * M_PI_F * way / float3(0.61f, 0.54f, 0.46f));
+}
+
+/// The shimmer of the moisture on strands: most of it where one looks along them, some where the lamp is mirrored, and next to none elsewhere.
+float3 moistLight(Tissue tissue, float3 normal, float3 smooth, float3 view, float share, float3 around, constant FrameUniforms &frame, constant LookUniforms &look) {
+    float3 bent = normalize(normal + smooth);
+    float facing = saturate(dot(bent, view)), edge = 1 - facing;
+    // It has drained from what is above.
+    float3 colors = interference(tissue.moisture * (1 - 0.28f * smooth.y), facing);
+    colors = mix(float3(dot(colors, 0.333f)), colors, look.iridescence);
+    float mirrored = pow(saturate(dot(bent, normalize(frame.light.xyz + view))), 9.0f);
+    return look.wet * colors * (dot(around, 0.333f) * (0.24f + 1.0f * edge * edge) + share * dot(look.key.rgb, 0.333f) * (0.05f + 0.14f * edge * edge * edge + 0.16f * mirrored));
+}
 
 /// Tissue in the light of the scene. `normal` includes the relief and `smooth` does not; `ambient`
 /// is the share of the surroundings that neighbouring limbs leave open.
@@ -75,14 +95,52 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
     float3 between = normalize(light + view);
     float shine = pow(saturate(dot(normal, between)), look.shineWidth * exp2(1.3f * tissue.freshness));
     color += tissue.sheen * shine * key.share * tissue.openness * look.key.rgb;
+    if (look.wet > 0 && tissue.moisture > 0) color += moistLight(tissue, normal, smooth, view, key.share, look.ambientHigh.rgb * ambient, frame, look) * tissue.openness;
     return color + tissue.emission;
 }
 
 // MARK: Living light
 
+/// Where a place stands between the first and the last of the colours of living light, from 0 to 1. It follows from how far the light has come through the
+/// body, `path`, from the family of the limb, since each takes after its host, and from how well the limb is. It has no steps: a limb begins with what
+/// its host has, as with the flow of energy.
+float hueAt(const device LimbRecord *records, uint index, float along, float path, float vigor, constant LookUniforms &look) {
+    if (look.variety <= 0) return 0;
+    const device LimbRecord &limb = records[index];
+    float own = fractions(scatter(limb.seed, 61)).x - 0.5f, inherited = 0, share = 1;
+    uint host = limb.host;
+    for (int i = 0; i < 4 && host != noLimb; i++) {
+        inherited += share * (fractions(scatter(records[host].seed, 61)).x - 0.5f);
+        share *= 0.618f;
+        host = records[host].host;
+    }
+    float family = mix(own + 0.618f * inherited, inherited, limb.host == noLimb ? 0 : exp(-max(along, 0.0f) / (4 * limb.scale + 1e-3f)));
+    return 1 - exp(-max(path, 0.0f) / look.hueWay) + look.hueLineage * family + look.hueVigor * (vigor - 0.5f);
+}
+
+/// The colour of living light there.
+float3 livingColor(float hue, constant LookUniforms &look) {
+    float x = 3 * saturate(hue);
+    return x < 1 ? mix(look.first.rgb, look.second.rgb, x) : x < 2 ? mix(look.second.rgb, look.third.rgb, x - 1) : mix(look.third.rgb, look.fourth.rgb, x - 2);
+}
+
+float3 faintEmber(float hue, constant LookUniforms &look) {
+    return look.variety > 0 ? mix(look.ember.rgb, livingColor(hue, look), look.variety) : look.ember.rgb;
+}
+
 /// The colour of light from inside: the stronger the paler.
-float3 emberColor(float strength, constant LookUniforms &look) {
-    return strength * mix(look.ember.rgb, look.emberCore.rgb, saturate(0.35f * strength));
+float3 emberColor(float strength, float hue, constant LookUniforms &look) {
+    float3 faint = look.ember.rgb, strong = look.emberCore.rgb;
+    if (look.variety > 0) {
+        float3 own = livingColor(hue, look);
+        faint = mix(faint, own, look.variety);
+        strong = mix(strong, mix(own, float3(max3(own.r, own.g, own.b)), 0.22f), look.variety);
+    }
+    return strength * mix(faint, strong, saturate(0.35f * strength));
+}
+
+float3 beadColor(float hue, constant LookUniforms &look) {
+    return look.variety > 0 ? mix(look.bead.rgb, livingColor(hue + 0.15f, look), 0.6f * look.variety) : look.bead.rgb;
 }
 
 /// Energy on its way out from the root at a place of a limb.
@@ -137,7 +195,7 @@ float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float
 }
 
 /// Turns the weave of a limb into tissue. `age` is that of the place, in seconds.
-Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float along, float radius, float age, Flow flow, constant FrameUniforms &frame,
+Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float along, float radius, float age, Flow flow, float hue, constant FrameUniforms &frame,
                   constant LookUniforms &look) {
     LimbLife life = lifeOf(limb, frame);
     float mature = 1 - exp(-age / look.matureAge), old = look.aging * (1 - exp(-age / look.oldAge)), dying = saturate(2 * life.decay + 0.3f * (1 - smoothstep(0.0f, 0.1f, life.vigor)));
@@ -158,6 +216,8 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     tissue.translucency = mix(mix(1.0f, 0.5f, mature) * (1 - 0.5f * old), 1.3f, fine) * (1 + weave.inside);
     tissue.sheen = look.sheen * mix(2.0f, 0.9f, mature) * (1 - 0.4f * old) * crest * (1 + 0.5f * weave.tone);
     tissue.freshness = 1 - mature - old;
+    // Moisture gathers between strands, stands deeper on some than on others, and is thin on what is fine or new.
+    tissue.moisture = look.wetLayer * (1.22f - 0.36f * crest + 0.27f * weave.tone) * (1 - 0.30f * fine) * mix(0.7f, 1.0f, mature) * (1 + 0.25f * old);
 
     float inside = livingLight(limb, life, tip, along, flow, frame, look);
     // Embers smoulder deep in what is alive, each limb at its own time.
@@ -168,8 +228,12 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     float strength = inside + ember + healing;
     // Mostly between the strands, and a little through them.
     float shown = weave.inside * (1 - 0.35f * down) + (1 - weave.inside) * mix(look.glowThrough, 0.8f, fine) * (1.4f - 0.4f * crest);
-    tissue.emission = emberColor(strength, look) * shown;
+    // What comes from deep below has lost the most of what tissue swallows.
+    hue -= look.hueDepth * down * weave.inside;
+    tissue.emission = emberColor(strength, hue, look) * shown;
     // Even where nothing glows, light that got in elsewhere comes back warm.
-    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
+    float3 stray = mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
+    if (look.variety > 0) stray = mix(stray, livingColor(hue, look), 0.6f * look.variety);
+    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
     return tissue;
 }

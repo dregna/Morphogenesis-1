@@ -29,7 +29,7 @@ struct SheetRecord {
 
 struct SheetVertex {
     packed_float3 place, normal, rest;
-    float across, out, edge, spread, skin, heat, along;
+    float across, out, edge, spread, skin, heat, along, hue;
 };
 
 /// What all lines of a sheet have to know of its neighbours: how far apart the ends of its ribs are, or
@@ -323,6 +323,12 @@ float sheetHeat(Limbs limbs, Sheet sheet, RestPoint rest, float out, const devic
     return look.glow * look.pulseGlow * crest * (0.4f + 0.6f * life.vigor);
 }
 
+/// Where the light in a sheet stands between the colours of living light. It goes on outward from the limb.
+float sheetHue(Limbs limbs, Sheet sheet, RestPoint rest, float out, const device LimbFlow *flows, constant LookUniforms &look) {
+    uint index = rest.isB ? sheet.record.limbB : sheet.record.limbA;
+    return hueAt(limbs.records, index, rest.arc, flowAt(flows[index], rest.arc).path + 3 * max(out, 0.0f), lifeOf(limbs.records[index], limbs.frame).vigor, look);
+}
+
 // MARK: Work before drawing
 
 struct SheetGrid {
@@ -417,6 +423,7 @@ kernel void sheetPlaces(uint3 id [[thread_position_in_grid]], constant FrameUnif
     v.skin = point.rest.skin;
     v.heat = sheetHeat(limbs, sheet, point.rest, out, flows, look);
     v.along = point.rest.arc;
+    v.hue = sheetHue(limbs, sheet, point.rest, out, flows, look);
 }
 
 /// Then normals, from where the neighbours have come to lie.
@@ -437,7 +444,7 @@ kernel void sheetNormals(uint3 id [[thread_position_in_grid]], constant SheetGri
 struct SheetFragment {
     float4 position [[position, invariant]];
     float3 place, normal, rest;
-    float across, out, edge, spread, skin, heat;
+    float across, out, edge, spread, skin, heat, hue;
     uint sheet [[flat]];
 };
 
@@ -457,6 +464,7 @@ vertex SheetFragment sheetVertex(uint index [[vertex_id]], uint instance [[insta
     out.spread = v.spread;
     out.skin = v.skin;
     out.heat = v.heat;
+    out.hue = v.hue;
     out.sheet = items[instance].sheet;
     return out;
 }
@@ -476,11 +484,12 @@ Tissue sheetTissue(Sheet sheet, constant FrameUniforms &frame, constant LookUnif
     tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.45f, 0.6f * fading);
     tissue.emission = 0;
     // Thin tissue lets through much of the light that falls on it.
-    tissue.albedo *= float3(0.72f, 0.68f, 0.62f);
+    tissue.albedo *= look.thin.rgb;
     tissue.openness = 1;
     tissue.translucency = 1.3f;
     tissue.sheen = look.sheen * mix(2.0f, 1.0f, mature);
     tissue.freshness = 1 - mature - old;
+    tissue.moisture = 0.85f * look.wetLayer;
     return tissue;
 }
 
@@ -642,7 +651,7 @@ fragment float4 sheetFirmFragment(SheetFragment in [[stage_in]], constant FrameU
     Tissue tissue = sheetTissue(sheet, frame, look);
     tissue.albedo *= 0.86f + 0.28f * saturate(film.fibres);
     float amber = (0.12f + film.margin * film.margin) * rimHeat(sheet, look) * 0.5f + in.heat;
-    tissue.emission = emberColor(amber, look) * 0.6f;
+    tissue.emission = emberColor(amber, in.hue, look) * 0.6f;
     // What glows inside looks amber also in the light.
     tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.8f * amber));
     return litTissue(tissue, in.place, normal, smooth, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
@@ -696,16 +705,14 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     tissue.albedo *= 0.55f + 0.9f * fibres;
     float3 color = tissue.albedo * (look.key.rgb * key.share * (0.40f * front + 0.16f + look.filmGlow * through * (0.45f + ahead)) + 1.6f * around);
     // What so thin a tissue scatters is a little cooler than the tissue.
-    color *= mix(float3(0.80f, 1.0f, 1.10f), float3(1), saturate(film.wall + root));
+    color *= mix(look.cast.rgb, float3(1), saturate(film.wall + root));
     // Walls that are lost in a pixel are still as bright as firm tissue.
     color *= 1 + 1.6f * film.firm * film.lost;
-    // Pearl: light from the two faces of the film meets again, and which colours are left depends on how thick
-    // it is and on the angle. Young film and thin margins have it, and most where one looks along it.
+    // Pearl, as `interference` has it. Young film and thin margins have it, and most where one looks along it.
     float facingEye = abs(dot(normal, view)), edge = 1 - facingEye, grazing = edge * edge * (0.4f + 0.6f * edge);
     // In millionths of a metre, as in the wall of a bubble: this film is thinnest at its margin.
     float layer = mix(0.46f, 0.22f, smoothstep(0.2f, 1.0f, film.margin)) * (0.75f + 0.5f * film.cloud) * (0.92f + 0.16f * fibres);
-    float way = 2 * 1.38f * layer * sqrt(1 - (1 - facingEye * facingEye) / (1.38f * 1.38f));
-    float3 pearl = 0.5f - 0.5f * cos(2 * M_PI_F * way / float3(0.61f, 0.54f, 0.46f));
+    float3 pearl = interference(layer, facingEye);
     float young = 0.45f + 0.55f * tissue.freshness;
     color += look.pearl.rgb * mix(float3(dot(pearl, 0.333f)), pearl, look.iridescence) * look.filmPearl * (grazing + 0.10f * young + 0.12f * film.margin)
         * (0.35f * key.share * dot(look.key.rgb, 0.33f) + around.g);
@@ -713,10 +720,10 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.
     float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.10f * film.margin + 0.02f) * (0.3f + 1.4f * film.cloud);
-    color += look.ember.rgb * warm;
+    color += faintEmber(in.hue, look) * warm;
 
     float3 seen = throughAir(color, in.place, frame, look);
-    float3 kept = cover * mix(float3(0.86f, 0.93f, 1.0f), float3(1), cover);
+    float3 kept = cover * mix(look.stain.rgb, float3(1), cover);
     FilmColor out;
     out.light = float4(sound(seen) * cover, 1);
     // It is as sharp as it is itself, whatever is behind.

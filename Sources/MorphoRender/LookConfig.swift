@@ -4,6 +4,8 @@ import simd
 /// How the organism is presented: its material, its light, the air around it and the lens. None of
 /// it bears on the organism. Colours are linear; `LookConfig.color` turns the codes of SPEC section 11 into such.
 ///
+/// What stands here is `Palette.ivoryAmber`, the usual one. The other palettes are in `Palette.swift`.
+///
 /// Of a saved look, what is missing has its default. What is not known is an error.
 public struct LookConfig: Codable, Equatable {
     public var skin = Skin()
@@ -15,33 +17,43 @@ public struct LookConfig: Codable, Equatable {
     public var hairs = Hairs()
     public var sheets = Sheets()
     public var filaments = Filaments()
+    public var spectrum = Spectrum()
 
     public init() {}
 
     public init(from decoder: Decoder) throws {
-        let given = try decoder.singleValueContainer().decode([String: [String: Setting]].self)
-        var all = try JSONDecoder().decode([String: [String: Setting]].self, from: JSONEncoder().encode(LookConfig()))
+        self = try LookConfig().changed(by: decoder.singleValueContainer().decode([String: [String: Setting]].self), at: decoder.codingPath)
+    }
+
+    /// This look with what a file of a look says. What that leaves out stays as it is here.
+    public func changed(by file: Data) throws -> LookConfig { try changed(by: JSONDecoder().decode([String: [String: Setting]].self, from: file), at: []) }
+
+    private func changed(by given: [String: [String: Setting]], at codingPath: [CodingKey]) throws -> LookConfig {
+        var all = try JSONDecoder().decode([String: [String: Setting]].self, from: JSONEncoder().encode(self))
         for (part, settings) in given {
             for (name, setting) in settings where all[part]?[name] == nil || all[part]?[name]?.count != setting.count {
                 let problem = all[part] == nil ? "there is no \"\(part)\"" : all[part]?[name] == nil ? "there is no \"\(name)\" in \"\(part)\""
                     : "\"\(name)\" in \"\(part)\" takes \(all[part]![name]!.count == 1 ? "one number" : "three numbers")"
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: problem))
+                throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: problem))
             }
             if all[part] == nil {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "there is no \"\(part)\""))
+                throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: "there is no \"\(part)\""))
             }
             all[part]!.merge(settings) { $1 }
         }
         func part<Part: Decodable>(_ name: String) throws -> Part { try JSONDecoder().decode(Part.self, from: JSONEncoder().encode(all[name])) }
-        skin = try part("skin")
-        tissue = try part("tissue")
-        light = try part("light")
-        glow = try part("glow")
-        atmosphere = try part("atmosphere")
-        film = try part("film")
-        hairs = try part("hairs")
-        sheets = try part("sheets")
-        filaments = try part("filaments")
+        var look = self
+        look.skin = try part("skin")
+        look.tissue = try part("tissue")
+        look.light = try part("light")
+        look.glow = try part("glow")
+        look.atmosphere = try part("atmosphere")
+        look.film = try part("film")
+        look.hairs = try part("hairs")
+        look.sheets = try part("sheets")
+        look.filaments = try part("filaments")
+        look.spectrum = try part("spectrum")
+        return look
     }
 
     /// A number, or the three of a colour or direction.
@@ -220,6 +232,8 @@ public struct LookConfig: Codable, Equatable {
         public var hazeLimit: Float = 0.9
         /// Faint light that falls in from above.
         public var shafts: Float = 1.4
+        /// Its colour.
+        public var shaft = SIMD3<Float>(0.015, 0.078, 0.084)
 
         public init() {}
     }
@@ -286,6 +300,12 @@ public struct LookConfig: Codable, Equatable {
         public var rootReach: Float = 1.0
         /// Strength of the light in the margin.
         public var rimGlow: Float = 4.4
+        /// Share of the light that so thin a tissue throws back, by colour, compared with that of a limb.
+        public var thin = SIMD3<Float>(0.72, 0.68, 0.62)
+        /// The cast of what the film between the walls scatters.
+        public var cast = SIMD3<Float>(0.80, 1.0, 1.10)
+        /// Share of the light from behind that plain film keeps back, by colour, of what it covers.
+        public var stain = SIMD3<Float>(0.86, 0.93, 1.0)
 
         public init() {}
     }
@@ -312,6 +332,32 @@ public struct LookConfig: Codable, Equatable {
         public init() {}
     }
 
+    /// Colours that no pigment has: those of living light, which differ from place to place by what the body is there, and those of the
+    /// thin film of moisture on its strands. Without `variety` and `wet` there is nothing of either.
+    public struct Spectrum: Codable, Equatable {
+        /// How far living light has colours of its own instead of those of `Glow`: 0 not at all, 1 altogether.
+        public var variety: Float = 0
+        /// These colours, from where light has just set out from the root to where it has come farthest.
+        public var first = SIMD3<Float>(1.0, 0.31, 0.03)
+        public var second = SIMD3<Float>(1.0, 0.31, 0.03)
+        public var third = SIMD3<Float>(1.0, 0.31, 0.03)
+        public var fourth = SIMD3<Float>(1.0, 0.31, 0.03)
+        /// The way through the body on which most of the change from the first to the fourth takes place, in units of the world.
+        public var way: Float = 70
+        /// How much families of limbs differ in this. Children take after their parents.
+        public var lineage: Float = 0.5
+        /// How much further than a weak limb a strong one is on this way.
+        public var vigor: Float = 0.2
+        /// How much light from deep below falls back toward the first colour, since tissue lets that through most easily.
+        public var depth: Float = 0.25
+        /// How brightly the moisture on strands shimmers.
+        public var wet: Float = 0
+        /// How thick it is, in thousandths of a millimetre. It drains from what is above and gathers between strands.
+        public var layer: Float = 0.36
+
+        public init() {}
+    }
+
     /// A value that is used outside of `LookUniforms`; its default if it is no number.
     func sound(_ value: KeyPath<LookConfig, Float>) -> Float {
         self[keyPath: value].isFinite ? self[keyPath: value] : LookConfig()[keyPath: value]
@@ -332,6 +378,8 @@ struct LookUniforms {
     var pearl, ivory, champagne, gold, amber, bronze: SIMD4<Float>
     var key, rim, ambientLow, ambientHigh, scatter: SIMD4<Float>
     var ember, emberCore, deep, haze, bead: SIMD4<Float>
+    var shaft, thin, cast, stain: SIMD4<Float>
+    var first, second, third, fourth: SIMD4<Float>
     var strandCount, strandRadius, strandGrowth, swayStrands: Float
     var swayLength, gather, poreCount, poreLength: Float
     var poreGirth, poreAge, relief, streakPixels: Float
@@ -350,6 +398,7 @@ struct LookUniforms {
     var rimGlow, threadLength, sprayLength, sprayGirth: Float
     var beadSize, beadLight, budSize, budShare: Float
     var iridescence, breath: Float
+    var variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
     /// where there has to be some of a thing there is.
@@ -368,7 +417,7 @@ struct LookUniforms {
         poreCount = min(max(poreCount.rounded(), 1), strandCount)
         gather = min(max(gather, 0), 1)
         for divisor in [\LookUniforms.strandRadius, \.swayLength, \.poreLength, \.poreGirth, \.poreAge, \.matureAge, \.oldAge, \.scatterDepth,
-                        \.fineRadius, \.glowReach, \.birthGlowTime, \.crestLength, \.streakPixels, \.hairLength, \.bloomThreshold] {
+                        \.fineRadius, \.glowReach, \.birthGlowTime, \.crestLength, \.streakPixels, \.hairLength, \.bloomThreshold, \.hueWay] {
             self[keyPath: divisor] = max(self[keyPath: divisor], 1e-3)
         }
         strandGrowth = max(strandGrowth, 0.05)
@@ -377,11 +426,11 @@ struct LookUniforms {
         shineWidth = max(shineWidth, 1)
         // Beyond these a sheet is a white patch, or its threads cross the whole picture.
         for (size, most) in [(\LookUniforms.filmDensity, 3), (\.fibreDensity, 5), (\.filmGlow, 4), (\.filmPearl, 5), (\.ribGirth, 0.25), (\.rimGirth, 0.2), (\.rimGlow, 12),
-                             (\.threadLength, 8), (\.sprayLength, 5), (\.sprayGirth, 0.03), (\.beadSize, 6), (\.beadLight, 12), (\.budSize, 0.5), (\.laceWear, 4)]
+                             (\.threadLength, 8), (\.sprayLength, 5), (\.sprayGirth, 0.03), (\.beadSize, 6), (\.beadLight, 12), (\.budSize, 0.5), (\.laceWear, 4), (\.wet, 4), (\.wetLayer, 2)]
             as [(WritableKeyPath<LookUniforms, Float>, Float)] {
             self[keyPath: size] = min(max(self[keyPath: size], 0), most)
         }
-        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth, \.iridescence] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
+        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth, \.iridescence, \.variety] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
         laceCell = min(max(laceCell, 0.02), 2)
         rootReach = min(max(rootReach, 0.05), 5)
         // More than that would tear a sheet from what it lies against.
@@ -390,7 +439,8 @@ struct LookUniforms {
         scallop = min(max(scallop, 0), 1)
     }
 
-    private init(raw look: LookConfig) {
+    /// Just what it says.
+    init(raw look: LookConfig) {
         func color(_ value: SIMD3<Float>) -> SIMD4<Float> { SIMD4(value, 1) }
         let (skin, tissue, light, glow) = (look.skin, look.tissue, look.light, look.glow)
         (pearl, ivory, champagne) = (color(tissue.pearl), color(tissue.ivory), color(tissue.champagne))
@@ -421,6 +471,11 @@ struct LookUniforms {
         (beadSize, beadLight, budSize, budShare) = (filaments.beadSize, filaments.beadLight, filaments.budSize, filaments.budShare)
         bead = color(filaments.bead)
         (iridescence, breath) = (sheets.iridescence, sheets.breath)
+        (shaft, thin, cast, stain) = (color(look.atmosphere.shaft), color(sheets.thin), color(sheets.cast), color(sheets.stain))
+        let spectrum = look.spectrum
+        (first, second, third, fourth) = (color(spectrum.first), color(spectrum.second), color(spectrum.third), color(spectrum.fourth))
+        (variety, hueWay, hueLineage, hueVigor, hueDepth) = (spectrum.variety, spectrum.way, spectrum.lineage, spectrum.vigor, spectrum.depth)
+        (wet, wetLayer) = (spectrum.wet, spectrum.layer)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
     }
 }

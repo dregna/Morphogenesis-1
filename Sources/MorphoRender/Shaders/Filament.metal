@@ -23,7 +23,7 @@ struct StrandPoint {
     float along;
     packed_float3 side;
     float heat;
-    float share, tone, cool, light;
+    float share, tone, cool, light, hue;
 };
 
 /// A place on a strand: where, how stout, and how brightly it glows inside.
@@ -232,7 +232,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
     int count = min(int(grid.points), mostPoints);
     float3 places[mostPoints + 1];
     float radii[mostPoints + 1], heats[mostPoints + 1], cools[mostPoints + 1];
-    float share = item.share, light = 1, tone = 0;
+    float share = item.share, light = 1, tone = 0, hue = 0;
 
     if (item.kind == strandHair) {
         // Hairs come in groups that part twice on the way out, like the arms of a plume.
@@ -267,11 +267,14 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             place += way * step;
         }
         light = awake;
+        hue = hueAt(records, item.owner, u * record.spacing, flowAt(flows[item.owner], u * record.spacing).path, life.vigor, look);
     } else {
         Sheet sheet = sheetAt(sheets[item.owner], frame, posts + item.owner);
         tone = chanceOf(sheet, int(item.index), item.kind).x - 0.5f;
         float grown = smoothstep(0.0f, 0.5f, sheet.shown);
         light = sheet.shown;
+        float middle = sheet.record.startA + 0.5f * sheet.record.length;
+        hue = hueAt(records, sheet.record.limbA, middle, flowAt(flows[sheet.record.limbA], middle).path, lifeOf(records[sheet.record.limbA], frame).vigor, look);
         if (item.kind == strandThread || item.kind == strandWebThread) {
             ThreadRoot root = threadRoot(limbs, sheet, item.index, look);
             float4 h = chanceOf(sheet, int(item.index), 14);
@@ -350,6 +353,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         p.tone = tone;
         p.cool = cools[i];
         p.light = light;
+        p.hue = hue;
     }
 }
 
@@ -359,7 +363,7 @@ struct StrandVertex {
     float2 around;
     float along, radius, heat, coverage, part;
     float cool;
-    float tone [[flat]], light [[flat]];
+    float tone [[flat]], light [[flat]], hue [[flat]];
     uint owner [[flat]];
 };
 
@@ -388,6 +392,7 @@ vertex StrandVertex strandVertex(uint index [[vertex_id]], uint instance [[insta
     v.tone = p.tone;
     v.cool = p.cool;
     v.light = p.light;
+    v.hue = p.hue;
     v.owner = items[instance].owner;
     return v;
 }
@@ -405,7 +410,7 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
     float3 normal = smooth;
     if (in.cool > 0.5f) {
         // Hairs are clear as glass, warm where they begin and cool at their ends.
-        tissue = { mix(look.pearl.rgb, look.bead.rgb, 0.45f + 0.5f * in.part), emberColor(in.heat, look) + look.bead.rgb * look.beadLight * 0.09f * in.light * in.part, 1, 1.3f, 0.1f, 1 };
+        tissue = { mix(look.pearl.rgb, beadColor(in.hue, look), 0.45f + 0.5f * in.part), emberColor(in.heat, in.hue, look) + beadColor(in.hue, look) * look.beadLight * 0.09f * in.light * in.part, 1, 1.3f, 0.1f, 1 };
     } else {
         Sheet sheet = sheetAt(sheets[in.owner], frame);
         tissue = sheetTissue(sheet, frame, look);
@@ -418,7 +423,7 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
         tissue.albedo = mix(mix(tissue.albedo, look.gold.rgb * 0.8f, 0.45f + 0.3f * root), tissue.albedo, high) * (1 + 0.25f * in.tone + 0.1f * weave.tone);
         tissue.openness = mix(0.5f, 1.0f, high);
         tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.5f * in.heat));
-        tissue.emission = emberColor(in.heat, look) * mix(1.0f, 0.55f, high) * 0.8f;
+        tissue.emission = emberColor(in.heat, in.hue, look) * mix(1.0f, 0.55f, high) * 0.8f;
     }
     return litTissue(tissue, in.place, normal, smooth, pixel, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }
@@ -432,7 +437,7 @@ struct BeadVertex {
     float3 axis [[flat]];
     float2 spot;
     float radius, coverage, heat [[flat]];
-    float cool [[flat]], light [[flat]];
+    float cool [[flat]], light [[flat]], hue [[flat]];
     uint limb [[flat]];
 };
 
@@ -463,6 +468,7 @@ vertex BeadVertex beadVertex(uint index [[vertex_id]], uint instance [[instance_
     v.heat = 0;
     v.cool = p.cool;
     v.light = p.light * (0.4f + 0.6f * chance);
+    v.hue = p.hue + 0.12f * (chance - 0.5f);
     v.limb = noLimb;
     return v;
 }
@@ -489,6 +495,7 @@ vertex BeadVertex budVertex(uint index [[vertex_id]], uint instance [[instance_i
     v.heat = 0.25f * look.glow * smoothstep(0.2f, 0.9f, life.glow) * h.z;
     v.cool = 0;
     v.light = 1;
+    v.hue = hueAt(records, item.owner, u * limb.record.spacing, limb.record.pathDistance + u * limb.record.spacing, life.vigor, look);
     v.limb = item.owner;
     return v;
 }
@@ -506,8 +513,8 @@ fragment float4 beadFragment(BeadVertex in [[stage_in]], constant FrameUniforms 
     float3 normal = normalize(spot.x * right + spot.y * up + sqrt(max(1 - dot(spot, spot), 0.0f)) * toward);
     Tissue tissue = { look.pearl.rgb, 0, 1, 1.3f, 3 * look.sheen, 0.6f };
     if (in.cool > 0.5f) {
-        tissue.albedo = look.bead.rgb;
-        tissue.emission = look.bead.rgb * look.beadLight * in.light * (0.35f + 0.65f * (1 - dot(spot, spot)));
+        tissue.albedo = beadColor(in.hue, look);
+        tissue.emission = beadColor(in.hue, look) * look.beadLight * in.light * (0.35f + 0.65f * (1 - dot(spot, spot)));
     } else if (in.limb != noLimb) {
         // A few leaves close over each other in a spiral toward its tip. Warmth shows between them.
         float3 first = normalize(cross(in.axis, abs(in.axis.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0))), second = cross(in.axis, first);
@@ -517,7 +524,7 @@ fragment float4 beadFragment(BeadVertex in [[stage_in]], constant FrameUniforms 
         seam = mix(seam, 0.7f, smoothstep(0.9f, 1.0f, abs(high)));
         tissue.albedo = mix(mix(look.champagne.rgb, look.gold.rgb, 0.35f), mix(look.ivory.rgb, look.pearl.rgb, 0.5f + 0.5f * high), seam);
         tissue.openness = 0.55f + 0.45f * seam;
-        tissue.emission = emberColor(in.heat, look) * (1.25f - seam) * (0.5f + 0.5f * smoothstep(-0.4f, 1.0f, high));
+        tissue.emission = emberColor(in.heat, in.hue, look) * (1.25f - seam) * (0.5f + 0.5f * smoothstep(-0.4f, 1.0f, high));
     }
     return litTissue(tissue, in.place, normal, normal, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }

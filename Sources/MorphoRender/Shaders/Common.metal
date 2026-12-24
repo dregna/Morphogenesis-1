@@ -123,6 +123,8 @@ struct LookUniforms {
     float4 pearl, ivory, champagne, gold, amber, bronze;
     float4 key, rim, ambientLow, ambientHigh, scatter;
     float4 ember, emberCore, deep, haze, bead;
+    float4 shaft, thin, cast, stain;
+    float4 first, second, third, fourth;
     float strandCount, strandRadius, strandGrowth, swayStrands;
     float swayLength, gather, poreCount, poreLength;
     float poreGirth, poreAge, relief, streakPixels;
@@ -141,6 +143,7 @@ struct LookUniforms {
     float rimGlow, threadLength, sprayLength, sprayGirth;
     float beadSize, beadLight, budSize, budShare;
     float iridescence, breath;
+    float variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.

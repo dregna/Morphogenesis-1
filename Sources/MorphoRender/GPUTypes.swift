@@ -181,7 +181,7 @@ struct SheetRecord: Equatable {
 /// A corner of a sheet as the GPU works it out for every frame, see `Membrane.metal`.
 struct SheetVertex {
     var place: PackedVector, normal: PackedVector, rest: PackedVector
-    var across: Float, out: Float, edge: Float, spread: Float, skin: Float, heat: Float, along: Float
+    var across: Float, out: Float, edge: Float, spread: Float, skin: Float, heat: Float, along: Float, hue: Float
 }
 
 /// See `Membrane.metal`, where alone these are used.
@@ -236,7 +236,7 @@ struct StrandPoint {
     var along: Float
     var side: PackedVector
     var heat: Float
-    var share: Float, tone: Float, cool: Float, light: Float
+    var share: Float, tone: Float, cool: Float, light: Float, hue: Float
 }
 
 /// One line of a collar, from its upper ring down to the host's skin, as the GPU works it out for

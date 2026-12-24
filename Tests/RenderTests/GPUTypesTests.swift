@@ -75,19 +75,19 @@ struct GPUTypesTests {
                 ("radius", \.radius), ("whole", \.whole), ("arc", \.arc), ("edge", \.edge),
             ]),
             Layout(SheetVertex.self, [
-                ("place", \.place), ("normal", \.normal), ("rest", \.rest), ("across", \.across), ("out", \.out), ("edge", \.edge), ("spread", \.spread), ("skin", \.skin), ("heat", \.heat), ("along", \.along),
+                ("place", \.place), ("normal", \.normal), ("rest", \.rest), ("across", \.across), ("out", \.out), ("edge", \.edge), ("spread", \.spread), ("skin", \.skin), ("heat", \.heat), ("along", \.along), ("hue", \.hue),
             ]),
             Layout(SheetItem.self, [("sheet", \.sheet)]),
             Layout(SheetGrid.self, [("columns", \.columns), ("rows", \.rows)]),
             Layout(StrandItem.self, [("owner", \.owner), ("kind", \.kind), ("index", \.index), ("share", \.share)]),
             Layout(StrandGrid.self, [("points", \.points), ("sides", \.sides), ("knots", \.knots)]),
             Layout(StrandPoint.self, [
-                ("place", \.place), ("radius", \.radius), ("forth", \.forth), ("along", \.along), ("side", \.side), ("heat", \.heat), ("share", \.share), ("tone", \.tone), ("cool", \.cool), ("light", \.light),
+                ("place", \.place), ("radius", \.radius), ("forth", \.forth), ("along", \.along), ("side", \.side), ("heat", \.heat), ("share", \.share), ("tone", \.tone), ("cool", \.cool), ("light", \.light), ("hue", \.hue),
             ]),
             Layout(LookUniforms.self, [
                 ("pearl", \.pearl), ("ivory", \.ivory), ("champagne", \.champagne), ("gold", \.gold), ("amber", \.amber), ("bronze", \.bronze), ("key", \.key),
                 ("rim", \.rim), ("ambientLow", \.ambientLow), ("ambientHigh", \.ambientHigh), ("scatter", \.scatter), ("ember", \.ember),
-                ("emberCore", \.emberCore), ("deep", \.deep), ("haze", \.haze), ("bead", \.bead), ("strandCount", \.strandCount), ("strandRadius", \.strandRadius),
+                ("emberCore", \.emberCore), ("deep", \.deep), ("haze", \.haze), ("bead", \.bead), ("shaft", \.shaft), ("thin", \.thin), ("cast", \.cast), ("stain", \.stain), ("first", \.first), ("second", \.second), ("third", \.third), ("fourth", \.fourth), ("strandCount", \.strandCount), ("strandRadius", \.strandRadius),
                 ("strandGrowth", \.strandGrowth), ("swayStrands", \.swayStrands), ("swayLength", \.swayLength), ("gather", \.gather),
                 ("poreCount", \.poreCount), ("poreLength", \.poreLength), ("poreGirth", \.poreGirth), ("poreAge", \.poreAge), ("relief", \.relief),
                 ("streakPixels", \.streakPixels), ("strandContrast", \.strandContrast), ("gapOpenness", \.gapOpenness),
@@ -101,6 +101,7 @@ struct GPUTypesTests {
                 ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
                 ("filmDensity", \.filmDensity), ("fibreDensity", \.fibreDensity), ("filmGlow", \.filmGlow), ("filmPearl", \.filmPearl), ("filmShadow", \.filmShadow), ("laceCell", \.laceCell), ("laceWidth", \.laceWidth), ("laceWear", \.laceWear), ("scallop", \.scallop), ("ribGirth", \.ribGirth),
                 ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath),
+                ("variety", \.variety), ("hueWay", \.hueWay), ("hueLineage", \.hueLineage), ("hueVigor", \.hueVigor), ("hueDepth", \.hueDepth), ("wet", \.wet), ("wetLayer", \.wetLayer),
             ]),
         ]
     }

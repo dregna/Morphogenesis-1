@@ -50,8 +50,8 @@ struct SurfaceVertex {
     /// `SkinPlace`: bearing, along, radius.
     float4 skin, hostSkin;
     float hostAge, hostShare;
-    /// `Flow` of the limb and of the host.
-    float2 flow, hostFlow;
+    /// `Flow` of the limb and of the host, and `hueAt`.
+    float3 flow, hostFlow;
     uint limb [[flat]];
 };
 
@@ -65,7 +65,7 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
                                    const device CollarPlace *places [[buffer(8)]],
-                                   const device LimbFlow *flows [[buffer(9)]]) {
+                                   const device LimbFlow *flows [[buffer(9)]], constant LookUniforms &look [[buffer(10)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
@@ -84,10 +84,11 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.hostShare = point.hostShare;
     out.limb = piece.limb;
     Flow flow = flowAt(flows[piece.limb], point.skin.along);
-    out.flow = float2(flow.path, flow.power);
+    out.flow = float3(flow.path, flow.power, hueAt(records, piece.limb, point.skin.along, flow.path, lifeOf(records[piece.limb], frame).vigor, look));
     if (point.hostShare > 0 && records[piece.limb].host != noLimb) {
-        flow = flowAt(flows[records[piece.limb].host], point.hostSkin.along);
-        out.hostFlow = float2(flow.path, flow.power);
+        uint host = records[piece.limb].host;
+        flow = flowAt(flows[host], point.hostSkin.along);
+        out.hostFlow = float3(flow.path, flow.power, hueAt(records, host, point.hostSkin.along, flow.path, lifeOf(records[host], frame).vigor, look));
     } else {
         // So that nothing leaps where this begins.
         out.hostFlow = out.flow;
@@ -200,7 +201,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     Weave own, other;
     if (in.hostShare < 1) {
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, frame, look), limb.seed, look);
-        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, frame, look);
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
         rise = own.slope * across;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -211,7 +212,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       poreAperture(host, hostSkin.radius, in.hostAge, frame, look), host.seed, look);
-        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, frame, look);
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.

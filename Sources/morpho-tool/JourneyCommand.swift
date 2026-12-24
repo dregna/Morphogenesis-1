@@ -17,15 +17,18 @@ struct JourneyCommand {
     private var sheet: URL?, film: URL?, stills: URL?
     private var every = 10.0, columns = 6
     private var codec = FilmFile.Codec.hevc
+    /// Nil for that of the life, and for one that has none the usual one.
+    private var palette: Palette?
     private var isTold = true
 
     static let usage = """
         morpho-tool journey [--seed N] [--age SECONDS] [--load FILE] [--camera N] [--seconds N] [--skip N] [--fps N]
                             [--time cinematic|realTime] [--speed FACTOR] [--camera-speed FACTOR] [--log yes|no]
-                            [--profile development|interactive|exhibition] [--size WxH]
+                            [--profile development|interactive|exhibition] [--size WxH] [--palette NAME]
                             [--sheet FILE.jpg] [--stills FOLDER] [--every SECONDS] [--columns N] [--film FILE.mov] [--codec hevc|h264]
         Without --sheet, --stills and --film nothing is drawn, and only statistics are printed. --camera is the
         seed of the camera, that of the organism if it is not given. --skip lets time pass before anything is drawn.
+        --palette is one of \(Palette.names). Without it a loaded life is shown in its own.
         A film never takes the place of another: if there is one of that name, the new one is given a number.
         """
 
@@ -68,6 +71,9 @@ struct JourneyCommand {
                 let numbers = value.split(separator: "x").compactMap { Int($0) }
                 guard numbers.count == 2, numbers.allSatisfy({ 16...5120 ~= $0 && $0 % 2 == 0 }) else { throw fail() }
                 (profile.width, profile.height) = (numbers[0], numbers[1])
+            case "--palette":
+                guard let found = Palette(named: value) else { throw fail() }
+                palette = found
             case "--sheet": sheet = URL(fileURLWithPath: value)
             case "--film":
                 film = URL(fileURLWithPath: value)
@@ -86,8 +92,11 @@ struct JourneyCommand {
 
     func run() throws {
         let organism: Organism
+        var palette = palette ?? .usual
         if let file {
-            organism = try SaveFile.decode(Data(contentsOf: file)).organism
+            let save = try SaveFile.decode(Data(contentsOf: file))
+            organism = save.organism
+            if self.palette == nil { palette = Palette(of: save) }
         } else {
             organism = Organism(seed: seed, config: .standard)
             organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
@@ -105,6 +114,7 @@ struct JourneyCommand {
             guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
             renderer = try Renderer(device: device)
             renderer?.profile = profile
+            renderer?.look = palette.look
             if let stills { try FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true) }
             if let film {
                 writer = try FilmFile(in: film.deletingLastPathComponent(), named: film.deletingPathExtension().lastPathComponent, size: SIMD2(profile.width, profile.height), framesPerSecond: framesPerSecond, only: codec)

@@ -106,6 +106,7 @@ extension Trial {
         testKeyboard()
         testNumbers()
         testDials()
+        testPalettes()
         for part in [nil, "Life"] as [String?] {
             main { bench.panel?.open(part) }
             settle()
@@ -159,6 +160,22 @@ extension Trial {
             if let start = event(.leftMouseDown) { view.window?.sendEvent(start) }
         }
         sleep(0.1)
+    }
+
+    /// Every palette can be chosen, and the picture goes over to it.
+    private func testPalettes() {
+        let former = main { session.keeper.settings.value.palette }
+        main { bench.panel?.open("Palette") }
+        settle()
+        for palette in Palette.allCases {
+            guard let button = main({ bench.panel?.choice(palette.title) }) else { return check("there is a button for \(palette.title)", false) }
+            click(button)
+            sleep(3)
+            let (chosen, shown) = (main { session.keeper.settings.value.presentation }, loop.ask { $0.fader.look })
+            check("\(palette.title) is chosen by a click and reached", main { session.keeper.settings.value.palette == palette && button.isOn } && shown == chosen)
+            photographWindow("palette \(palette.rawValue).png")
+        }
+        main { session.adjust { $0.palette = former }; bench.panel?.refresh() }
     }
 
     /// SPACE holds the life and lets it go on, whatever was used last, unless the keyboard has gone to a button.

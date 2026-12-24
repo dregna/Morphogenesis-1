@@ -1,6 +1,17 @@
 import CoreGraphics
 import Foundation
+import MorphoCore
+import MorphoLive
 import MorphoRender
+
+extension Palette {
+    /// The one that a life was saved in. If nobody knows it any more this is said, and it is the usual one.
+    init(of save: SaveFile) {
+        let (known, name) = Stage.palette(in: save.render)
+        self = known ?? .usual
+        if known == nil, let name { print("the life was saved in the palette \"\(name)\", which is not known here; it is shown in \(title)") }
+    }
+}
 
 /// Many small pictures in rows on one, in the order of time.
 func contactSheet(_ images: [CGImage], columns: Int, width: Int) throws -> CGImage {

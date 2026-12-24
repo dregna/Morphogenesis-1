@@ -14,7 +14,10 @@ struct StillCommand {
     /// Every `--out` belongs to the latest `--pose`.
     private var pictures: [(pose: StillPose, name: String, out: URL)] = []
     private var repeats = 0
-    private var look = LookConfig()
+    /// Nil for that of the life, and for one that has none the usual one.
+    private var palette: Palette?
+    /// A file with what is to be different from the palette.
+    private var look: Data?
     /// Nil for what suits the pose.
     private var light: SIMD3<Double>?
     private var timesPasses = false
@@ -24,8 +27,10 @@ struct StillCommand {
     static let usage = """
         morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
                           [--size WxH] [--time FRAMES] [--passes yes|no]
-                          [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs|sheets|filaments]
+                          [--palette NAME] [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs|sheets|filaments]
                           [--frames N] [--turn DEGREES] [--step TICKS] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
+        --palette is one of \(Palette.names). Without it a loaded life is shown in its own.
+        --look is a file such as {"film":{"bloom":1},"glow":{"ember":[1,0.3,0.03]}}, which acts on top of the palette.
         With --frames, each picture is a film: its files are numbered, and from frame to frame the eye turns about
         what it looks at, and the organism lives on by some ticks. --light is the direction toward the key light in the world.
         """
@@ -68,7 +73,11 @@ struct StillCommand {
                 guard let number = Int(value), number >= 0 else { throw fail() }
                 step = number
             case "--look":
-                look = try JSONDecoder().decode(LookConfig.self, from: Data(contentsOf: URL(fileURLWithPath: value)))
+                look = try Data(contentsOf: URL(fileURLWithPath: value))
+                _ = try LookConfig().changed(by: look!)
+            case "--palette":
+                guard let found = Palette(named: value) else { throw fail() }
+                palette = found
             case "--light":
                 let numbers = value.split(separator: ",").compactMap { Double($0) }
                 guard numbers.count == 3, numbers.allSatisfy(\.isFinite), numbers != [0, 0, 0] else { throw fail() }
@@ -99,15 +108,18 @@ struct StillCommand {
     func run() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
         let organism: Organism
+        var palette = palette ?? .usual
         if let file {
-            organism = try SaveFile.decode(Data(contentsOf: file)).organism
+            let save = try SaveFile.decode(Data(contentsOf: file))
+            organism = save.organism
+            if self.palette == nil { palette = Palette(of: save) }
         } else {
             organism = Organism(seed: seed, config: .standard)
             organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
         }
         let renderer = try Renderer(device: device)
         renderer.profile = profile
-        renderer.look = look
+        renderer.look = try look.map { try palette.look.changed(by: $0) } ?? palette.look
         renderer.timesPasses = timesPasses
         let start = Date(), builder = SceneBuilder()
         let delta = builder.delta(from: organism)

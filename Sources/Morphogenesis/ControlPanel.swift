@@ -58,8 +58,9 @@ final class ControlPanel: NSView {
         return button
     }
 
-    private func choice(_ title: String, help: String? = nil, isOn: @escaping (AppSettings) -> Bool, _ change: @escaping (inout AppSettings) -> Void) -> QuietButton {
+    private func choice(_ title: String, help: String? = nil, swatch: [NSColor] = [], isOn: @escaping (AppSettings) -> Bool, _ change: @escaping (inout AppSettings) -> Void) -> QuietButton {
         let button = QuietButton(title, isChoice: true, help: help) { [unowned self] in session.adjust(change); refresh() }
+        button.swatch = swatch
         choices.append((button, isOn))
         return button
     }
@@ -108,6 +109,9 @@ final class ControlPanel: NSView {
                 news,
             ]),
         ]
+        sections.append(Section("Palette", Palette.allCases.map { palette in
+            choice(palette.title, help: palette.help, swatch: palette.swatch.map(Style.color), isOn: { $0.palette == palette }) { $0.palette = palette }
+        } + [note("Only how it looks. A saved life keeps its palette. The dials below act on top of it, and their usual is what the palette has.")]))
         for part in parts { sections.append(Section(part.rawValue, isOpen: part == .surface, look(part))) }
         sections.append(Section("The Next Life", isOpen: false, [
             note("What a life is born with stays with it for as long as it lives. So these shape the next one, and nothing here changes the present one. They are kept in its saves."),
@@ -118,7 +122,7 @@ final class ControlPanel: NSView {
             seed,
             key(.newLife, help: "The present life is saved first, and you are asked before"),
         ]))
-        let all = QuietButton("All of the Picture as Usual", help: "Takes back every dial from Surface to Picture, and both speeds") { [unowned self] in session.adjust { ($0.look, $0.speeds) = ([:], [:]) }; refresh() }
+        let all = QuietButton("All of the Picture as Usual", help: "Takes back every dial from Surface to Picture, and both speeds. The palette stays") { [unowned self] in session.adjust { ($0.look, $0.speeds) = ([:], [:]) }; refresh() }
         for part in [Words(Style.text("Morphogenesis", Style.title)), note("H hides all of this. Tab goes from one to the next, Esc back to the picture.")] + sections + [all] as [Piece] { column.addSubview(part) }
     }
 
@@ -181,6 +185,8 @@ final class ControlPanel: NSView {
     var seedField: SeedField { seed }
 
     func button(_ command: Command) -> QuietButton? { buttons.first { $0.command == command }?.button }
+
+    func choice(_ title: String) -> QuietButton? { choices.first { $0.button.title == title }?.button }
 
     func dialView(_ id: String) -> DialView? { dials.first { $0.view.dial.id == id }?.view }
 }

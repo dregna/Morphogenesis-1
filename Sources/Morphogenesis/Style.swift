@@ -10,6 +10,12 @@ enum Style {
     static let label = NSFont.systemFont(ofSize: 12), number = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     static let small = NSFont.systemFont(ofSize: 11), title = NSFont.systemFont(ofSize: 12, weight: .semibold), code = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
 
+    /// One of a look, as the screen has it.
+    static func color(_ linear: SIMD3<Float>) -> NSColor {
+        func coded(_ value: Float) -> CGFloat { CGFloat(value <= 0.0031308 ? 12.92 * value : 1.055 * pow(min(value, 1), 1 / 2.4) - 0.055) }
+        return NSColor(srgbRed: coded(linear.x), green: coded(linear.y), blue: coded(linear.z), alpha: 1)
+    }
+
     static func text(_ words: String, _ font: NSFont = label, _ color: NSColor = ivory, _ alignment: NSTextAlignment = .left, wraps: Bool = false) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         (style.alignment, style.lineBreakMode) = (alignment, wraps ? .byWordWrapping : .byTruncatingTail)
@@ -69,6 +75,8 @@ final class QuietButton: NSButton, Piece {
     required init?(coder: NSCoder) { fatalError("made in code only") }
 
     @objc private func run() { action_() }
+    /// Colors that say in small what it chooses.
+    var swatch: [NSColor] = [] { didSet { needsDisplay = true } }
     override var title: String { didSet { if title != oldValue { needsDisplay = true } } }
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
@@ -99,13 +107,21 @@ final class QuietButton: NSButton, Piece {
             Style.amber.withAlphaComponent(hasFocus ? 1 : 0.5).setStroke()
             shape.stroke()
         }
+        for (index, color) in swatch.enumerated() {
+            let spot = NSBezierPath(ovalIn: NSRect(x: 9 + 11 * CGFloat(index), y: bounds.midY - 4, width: 8, height: 8))
+            color.withAlphaComponent(isEnabled ? 1 : 0.4).setFill()
+            spot.fill()
+            // The darkest would not be seen on this ground.
+            Style.line.setStroke()
+            spot.stroke()
+        }
         let words = words, size = words.size()
         words.draw(in: NSRect(x: 2, y: ((bounds.height - size.height) / 2).rounded(), width: bounds.width - 4, height: size.height))
     }
 
     private var words: NSAttributedString { Style.text(title, Style.label, !isEnabled ? Style.quiet.withAlphaComponent(0.55) : isOn ? Style.amber : Style.ivory, .center) }
     func height(for width: CGFloat) -> CGFloat { 26 }
-    var clipped: [String] { words.size().width > bounds.width - 4 ? [title] : [] }
+    var clipped: [String] { words.size().width > bounds.width - 4 - (swatch.isEmpty ? 0 : 2 * (9 + 11 * CGFloat(swatch.count))) ? [title] : [] }
 }
 
 extension NSView {

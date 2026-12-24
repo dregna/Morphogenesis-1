@@ -523,7 +523,7 @@ extension FrameLoop: Theatre {
     func darken(over seconds: Double, then: @escaping () -> Void) { perform { $0.goDark(over: seconds) { _ in then() } } }
     func lighten() { perform { $0.curtain.open(over: 1.5) } }
     func choose(_ quality: RenderProfile.Kind) { perform { $0.change(to: quality) } }
-    func tune(_ look: LookConfig) { perform { if $0.stage == nil { $0.fader = LookFader(look) } else { $0.fader.goal = look } } }
+    func tune(_ look: LookConfig) { perform { if $0.stage == nil || $0.curtain.isDark { $0.fader = LookFader(look) } else { $0.fader.goal = look } } }
     func change(_ body: @escaping (Stage) -> Void) { perform { $0.stage.map(body) } }
 
     func presentation(then: @escaping (Data?, Data?) -> Void) {

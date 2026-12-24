@@ -141,7 +141,7 @@ final class Studio {
         let settings = session.keeper.settings.value, (aspect, device) = loop.ask { (Double($0.windowSize.x) / Double($0.windowSize.y), $0.renderer.device) }
         loop.presentation { [self] camera, render in
             session.keeper.copy(runner, camera: camera, render: render) { [self] copy in
-                let maker = Result { try FilmMaker(of: copy.get(), plan: settings.film, aspect: aspect, look: settings.look.look, speeds: settings.speeds, folder: films, name: name + ", what came next", device: device) }
+                let maker = Result { try FilmMaker(of: copy.get(), plan: settings.film, aspect: aspect, look: settings.presentation, speeds: settings.speeds, folder: films, name: name + ", what came next", device: device) }
                 DispatchQueue.main.async { [self] in
                     switch maker {
                     case .failure(let error): give(up: error)

@@ -200,7 +200,9 @@ What stops growth without end is the organism's own: where limbs in want have bo
 
 \* At the end of each 500 s only.
 
-So there were at most 5,691 living, of 6,000, and 10,243 present, of 12,000. With budgets much smaller than usual buds can pile up for a while: with 700 limbs, first threshold 3 and eight seeds there were up to 1,950 living in the first burst and 1,394 later, but never more than 707 that were not resting buds (`bench/limit-small-budgets.txt`). A bud is counted among the living and has a little upkeep.
+So there were at most 5,691 living, of 6,000, and 10,243 present, of 12,000. So at the usual budgets the total stayed below them in all six.
+
+**Resting buds count among the living, and among those present.** With a small budget they can bring the total to twice the budget and more: with 700 limbs, first threshold 3 and eight seeds there were up to 1,950 living in the first burst (2.8 times the budget) and up to 1,394 after 900 s (twice). In six of the eight more than the 1,500 allowed were present for 1 to 2 % of the time after 800 s, 1,727 at most. Without the buds there were never more than 707 living, nor after 800 s more than 1,348 present (`bench/limit-small-budgets.txt`). A bud has not grown and has a little upkeep. If it is not fed it withers.
 
 ## What was made faster
 

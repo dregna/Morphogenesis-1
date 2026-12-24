@@ -31,3 +31,29 @@ Living but for resting buds, looked at once for every second, most of all and mo
 firstThresholdIndex 3   691 697 699 693 697 693 700 707   624 611 644 636 637 630 648 611
 firstThresholdIndex 4   635 650 646 637 644 644 635 641   612 622 606 637 611 642 621 615
 fibonacciUnit 0.6       632 648 637 647 644 645 638 641   612 621 615 626 590 606 624 641
+
+After 800 s, looked at once for every second, by the same program: most present, most present but for resting buds, share of the time with 1,500 present or more.
+firstThresholdIndex 3        1 |  1641  1299  1.8 %
+firstThresholdIndex 3        2 |  1469  1271  0.0 %
+firstThresholdIndex 3        3 |  1727  1348  1.6 %
+firstThresholdIndex 3        4 |  1665  1309  1.1 %
+firstThresholdIndex 3        5 |  1707  1326  1.4 %
+firstThresholdIndex 3        6 |  1686  1274  2.1 %
+firstThresholdIndex 3        7 |  1578  1212  1.2 %
+firstThresholdIndex 3        8 |  1373  1256  0.0 %
+firstThresholdIndex 4        1 |  1278  1170  0.0 %
+firstThresholdIndex 4        2 |  1264  1125  0.0 %
+firstThresholdIndex 4        3 |  1161  1039  0.0 %
+firstThresholdIndex 4        4 |  1165  1076  0.0 %
+firstThresholdIndex 4        5 |  1243  1236  0.0 %
+firstThresholdIndex 4        6 |  1310  1091  0.0 %
+firstThresholdIndex 4        7 |  1163  1145  0.0 %
+firstThresholdIndex 4        8 |  1224  1220  0.0 %
+fibonacciUnit 0.6            1 |  1177  1152  0.0 %
+fibonacciUnit 0.6            2 |  1233  1108  0.0 %
+fibonacciUnit 0.6            3 |  1261  1200  0.0 %
+fibonacciUnit 0.6            4 |  1268  1151  0.0 %
+fibonacciUnit 0.6            5 |  1130  1105  0.0 %
+fibonacciUnit 0.6            6 |  1193  1113  0.0 %
+fibonacciUnit 0.6            7 |  1251  1142  0.0 %
+fibonacciUnit 0.6            8 |  1372  1116  0.0 %

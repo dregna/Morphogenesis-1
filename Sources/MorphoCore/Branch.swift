@@ -120,6 +120,8 @@ public final class Branch {
     /// Has stopped for good, after its closing spiral or by joining another limb.
     var isAtRest = false
     let metabolism: Metabolism
+    /// How many times its lifespan it lives, see `SimConfig.endurance`.
+    let endurance: Double
     /// Membranes attached to this branch, ascending. The record is `Organism.membranes`.
     var membranes: [Int] = []
     /// How many it has ever had, and until when it forms no other.
@@ -228,6 +230,7 @@ public final class Branch {
         clock = FibonacciClock(unit: config.fibonacciUnit * origin.scale,
                                firstIndex: config.firstThresholdIndex)
         metabolism = Metabolism(scale: origin.scale, identity: origin.identity, config: config)
+        endurance = generation == 1 ? config.endurance(bornAt: origin.time) : 1
         membraneAffinity = Self.membraneAffinity(identity: origin.identity, mother: origin.mother)
         let youth = config.substance(atAge: origin.time * config.growthVelocity, isFounder: origin.parent == nil)
         taper = Taper(scale: origin.scale, config: config, consolidation: youth, reach: origin.parent == nil ? config.founderReach : nil)
@@ -283,6 +286,7 @@ public final class Branch {
         let own = config.expressed(by: genome)
         fullVelocity = own.growthVelocity * scale
         metabolism = Metabolism(scale: scale, identity: identity, config: own)
+        endurance = generation == 1 ? own.endurance(bornAt: bornAt) : 1
         membraneAffinity = Self.membraneAffinity(identity: identity, mother: self.mother)
         taper = try Taper(reading: &reader, scale: scale, length: length, config: own, reach: parent == nil ? own.founderReach : nil)
         mass = try reader.double(in: 0...ByteReader.largest, "mass")

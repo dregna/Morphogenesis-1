@@ -81,6 +81,8 @@ extension SimConfig {
         try require(founderReach.map((1e-3...1e9).contains) ?? true, "founderReach")
         try require(youthfulSubstance.map((0.01...1).contains) ?? true, "youthfulSubstance")
         try require(youth.map((1e-6...1e9).contains) ?? true, "youth")
+        // Neither says anything without the other.
+        try require((youthfulSubstance == nil) == (youth == nil), "youth")
         try require((1...Self.lastThresholdIndex).contains(firstThresholdIndex), "firstThresholdIndex")
         try require((1...1_000_000).contains(structureInterval), "structureInterval")
         try require((1...1_000_000).contains(economyInterval), "economyInterval")

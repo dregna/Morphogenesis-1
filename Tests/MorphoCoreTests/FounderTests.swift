@@ -39,7 +39,9 @@ import simd
 
     /// Lives of 20,000 s, in a small organism.
     private struct Life {
-        var clock: [(time: Double, length: Double)] = [], borne: [Double] = [], isGrowing = false, farthest = 0.0, outermost = 0.0, thickness = 0.0
+        /// Limbs borne at milestones, by their ordinals; the others came by regeneration.
+        var lawful: [Int: Double] = [:], milestones = 0
+        var clock: [(time: Double, length: Double)] = [], isGrowing = false, farthest = 0.0, outermost = 0.0, thickness = 0.0
     }
 
     private static let long = Shared {
@@ -50,13 +52,16 @@ import simd
             let organism = Organism(seed: UInt64(index + 1), config: config)
             var life = Life()
             while organism.tick < 200_000 {
-                organism.advance(ticks: 5000)
+                for _ in 0..<50 {
+                    organism.advance(ticks: 100)
+                    for branch in organism.branches where branch.parent == 0 && !branch.isRegeneration { life.lawful[branch.childOrdinal] = branch.attachS }
+                }
                 let root = organism.root
                 life.clock.append((organism.time, root.length))
                 life.farthest = max(life.farthest, simd_length(root.sample(at: root.length).position))
                 for branch in organism.branches where branch.parent == root.id && branch.isLiving { life.outermost = max(life.outermost, branch.attachS) }
             }
-            life.borne = organism.root.taper.supports.map(\.attachS)
+            life.milestones = organism.root.milestoneCount
             life.isGrowing = organism.root.isGrowing
             life.thickness = 2 * organism.root.radius
             return life
@@ -68,12 +73,49 @@ import simd
         #expect(last.time >= 20_000 && life.isGrowing)
         #expect(last.length > 144)
         for (a, b) in zip(life.clock, life.clock.dropFirst()) { #expect(b.length > a.length, "at \(a.time)") }
-        // Its limbs of the lengths 89 and 144, each at its lawful place.
-        for milestone in [89.0, 144] { #expect(life.borne.contains { abs($0 - milestone) < 0.3 }, "\(milestone) in \(life.borne)") }
+        // A limb for every milestone, each at its lawful place, none left out and none twice.
+        let lawful: [Double] = [5, 8, 13, 21, 34, 55, 89, 144]
+        #expect(life.milestones == lawful.count && life.lawful.keys.sorted() == Array(lawful.indices))
+        for (ordinal, place) in lawful.enumerated() { #expect(abs((life.lawful[ordinal] ?? .nan) - place) < 1e-9, "\(ordinal): \(life.lawful[ordinal] ?? .nan)") }
         // It bears life far out, and stays with its body.
         #expect(life.outermost > 89)
         #expect(life.farthest < 95)
         #expect(last.length / life.thickness > 8)
+    }
+
+    /// The trunk at one time: how many times as stout as its stoutest limb, its share of all volume, and its longest bare stretch.
+    private struct Age { var time, ratio, share, length, bare: Double }
+
+    /// Seeds 1 and 4 at full size from 1000 s to 6000 s, by the rules of now and then by those of before.
+    private static let ages = Shared {
+        await parallel(4) { index -> [Age] in
+            let organism = Organism(seed: index % 2 == 0 ? 1 : 4, config: index < 2 ? .standard : SimConfig())
+            organism.advance(ticks: 10_000)
+            return (0...20).map { look in
+                if look > 0 { organism.advance(ticks: 2500) }
+                let root = organism.root, limbs = organism.branches.filter { $0.parent == root.id && $0.isLiving }
+                func volume(_ branch: Branch) -> Double { branch.radius * branch.radius * branch.length }
+                let stoutest = root.nodeRadii.max()!, places = [0] + limbs.map(\.attachS).sorted() + [root.length]
+                return Age(time: organism.time, ratio: stoutest / (limbs.map(\.radius).max() ?? .nan), share: volume(root) / organism.branches.reduce(0) { $0 + volume($1) },
+                           length: root.length, bare: zip(places, places.dropFirst()).map { $1 - $0 }.max()!)
+            }
+        }
+    }
+
+    private func mean(_ values: [Double]) -> Double { values.reduce(0, +) / Double(values.count) }
+
+    /// The old trunk is on the whole less than φ times as stout as its stoutest limb and never near twice, and has less of all volume than by
+    /// the rules of before.
+    @Test(arguments: 0..<2) func theOldTrunkIsInProportion(life: Int) async {
+        let ages = await Self.ages.value[life], before = await Self.ages.value[life + 2]
+        for age in ages { #expect(age.ratio < 1.8 && age.ratio > 0.9, "\(age)") }
+        #expect(mean(ages.map(\.ratio)) < Golden.phi)
+        #expect(mean(ages.map(\.share)) < 0.9 * mean(before.map(\.share)), "before \(mean(before.map(\.share)))")
+    }
+
+    /// No long stretch of it is without limbs.
+    @Test(arguments: 0..<2) func theTrunkIsNeverABarePole(life: Int) async {
+        for age in await Self.ages.value[life] { #expect(age.bare < 30, "\(age)") }
     }
 
     /// dL/dt = v (reach / L)³ at best.

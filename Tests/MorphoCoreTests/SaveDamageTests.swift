@@ -213,6 +213,7 @@ import Testing
         #expect(refuses { $0.structureInterval = 0 } && refuses { $0.economyInterval = 0 } && refuses { $0.maxLiving = 0 })
         #expect(refuses { $0.minimumScale = 0 } && refuses { $0.torsion = .nan } && refuses { $0.sectionRoll = .infinity })
         #expect(refuses { $0.maxFans = -1 })
+        #expect(refuses { $0.youth = nil } && refuses { $0.youthfulSubstance = nil } && !refuses { ($0.youth, $0.youthfulSubstance) = (nil, nil) })
     }
 
     @Test func aClockThatWouldNeverEndIsRefused() throws {

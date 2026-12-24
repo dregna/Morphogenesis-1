@@ -121,8 +121,8 @@ struct Taper: Equatable {
         var areas = supports.map { support in support.child.map(area) ?? 0 }
         if let reach {
             // Its limbs come and go, and the longer it is the more seldom all of them are at their greatest together. It is
-            // always fit for the greatest one, and for a share of the others.
-            let share = length > reach ? (reach / length).squareRoot() : 1
+            // always fit for the greatest one, and from φ reaches on for a share of the others that soon hardly counts.
+            let share = length > Golden.phi * reach ? pow(Golden.phi * reach / length, 8) : 1
             // From the tip inward, each place adds only what is still missing of all that has to be carried there.
             var sum = 0.0, greatest = 0.0, present = 0.0
             for index in areas.indices.reversed() {

@@ -500,7 +500,8 @@ private typealias GeneticTrait = MorphoCore.Trait
         // Without membranes, which have no part in this law, but shift the few fusions about.
         var config = Self.small
         config.maxMembranes = 0
-        let organism = Self.grown(seconds: 1000, config)
+        // Fusions are rare: the first life that has one at that age.
+        let organism = try #require((1...8).lazy.map { Self.grown(seconds: 1000, seed: $0, config) }.first { $0.branches.contains { $0.fusedTo != nil } })
         let limb = organism.branches.filter { $0.generation == 1 && $0.isAtRest && $0.ledger.livingChildren > 3 }.first!
         let carried = organism.branches.filter { $0.mother === limb && $0.isLiving }
         limb.isCollapsing = true
@@ -536,7 +537,8 @@ private typealias GeneticTrait = MorphoCore.Trait
                 #expect(branch.generation == mother.generation + 1)
                 #expect(mother.children.filter { $0 == branch.id }.count == 1)
                 #expect(simd_distance(branch.base.position, mother.sample(at: branch.attachS).position) < 1e-9)
-                #expect(mother.taper.supports.count <= 16)
+                // The founder has more places the longer it is, and no other limb has.
+                #expect(mother.taper.supports.count <= 16 + mother.furtherSites(organism.config))
                 let ordinals = mother.children.map { organism.branch(id: $0)!.childOrdinal }
                 #expect(Set(ordinals).count == ordinals.count)
             }

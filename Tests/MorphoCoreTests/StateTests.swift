@@ -45,10 +45,8 @@ import simd
         }
     }
 
-    @Test func everyEventIsReportedInTheStepInWhichItHappens() {
-        let organism = Self.grown(seed: 5)
+    private func watch(_ organism: Organism, _ seen: inout [String: Int], _ missed: inout [String: Int]) {
         var known = Dictionary(uniqueKeysWithValues: organism.branches.map { ($0.id, Snapshot($0)) })
-        var seen: [String: Int] = [:], missed: [String: Int] = [:]
         for _ in 0..<3000 {
             let revision = organism.revision
             organism.step()
@@ -64,8 +62,15 @@ import simd
                 known[branch.id] = now
             }
         }
+    }
+
+    @Test func everyEventIsReportedInTheStepInWhichItHappens() {
+        // Some events are rare, and no one life can be counted on to have them all.
+        var seen: [String: Int] = [:], missed: [String: Int] = [:]
+        let names = ["children", "scars", "supports", "state", "diedAt", "fusedTo", "isEngulfed", "closingLength"]
+        for seed in 1...8 as ClosedRange<UInt64> where !names.allSatisfy({ seen[$0] != nil }) { watch(Self.grown(seed: seed), &seen, &missed) }
         #expect(missed.isEmpty, "\(missed) of \(seen)")
-        for name in ["children", "scars", "supports", "state", "diedAt", "fusedTo", "isEngulfed", "closingLength"] {
+        for name in names {
             #expect(seen[name, default: 0] > 0, "\(name)")
         }
     }

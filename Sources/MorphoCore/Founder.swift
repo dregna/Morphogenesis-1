@@ -17,6 +17,15 @@ extension SimConfig {
         return share * share * share
     }
 
+    /// How many times the usual lifespan a limb of the founder has that is born at `time`: the square of the reaches that the
+    /// founder in full vigour would then be long, which goes with the square root of its age. The longer it is, the more slowly
+    /// everything about it goes, and the longer last the boughs that it bears. So they become stout with it, and an old trunk is not
+    /// left as the one great limb. But all of them give way to others in the end, and the first ones as soon as ever.
+    func endurance(bornAt time: Double) -> Double {
+        guard let founderReach else { return 1 }
+        return (1 + 4 * max(growthVelocity * time / founderReach - 1, 0)).squareRoot()
+    }
+
     /// How much a limb widens behind its tip while the organism is young, as a share of what it does later. The seedling is
     /// slender, and its body comes with age and with what it bears. Its first limbs have half as far to go: they are the
     /// younger, and would otherwise be mere threads on their trunk. `age` is the organism's, in lengths grown at the standard
@@ -55,10 +64,41 @@ extension Branch {
         return max(length / reach, 1)
     }
 
-    /// Places for limbs that an enduring founder has gained since it began to slow down, one for every F(7) = 13 lengths.
+    /// The stretches between limbs that an enduring founder bears at `places`, where there is room for another. Its horn and its
+    /// youngest tissue are left out.
+    func bareStretches(between places: [Double]) -> [ClosedRange<Double>] {
+        let inner = (0.05 * length)...(0.97 * length)
+        let ends = [inner.lowerBound] + places.filter(inner.contains).sorted() + [inner.upperBound]
+        return zip(ends, ends.dropFirst()).filter { $1 - $0 > 5 }.map { $0...$1 }
+    }
+
+    /// Picks a place well inside one of them by `share`, 0 to 1, by the square of their lengths: the long ones first.
+    static func place(at share: Double, in stretches: [ClosedRange<Double>]) -> Double {
+        let weights = stretches.map { ($0.upperBound - $0.lowerBound) * ($0.upperBound - $0.lowerBound) }
+        var rest = share * weights.reduce(0, +)
+        for (stretch, weight) in zip(stretches, weights) {
+            if rest < weight { return stretch.lowerBound + (0.2 + 0.6 * rest / weight) * (stretch.upperBound - stretch.lowerBound) }
+            rest -= weight
+        }
+        return stretches.last!.upperBound
+    }
+
+    /// Where it bears limbs at present.
+    var limbPlaces: [Double] { taper.supports.compactMap { $0.child == nil ? nil : $0.attachS } }
+
+    /// How much more readily than another limb an enduring founder opens growth centres: by its length, and by its longest bare
+    /// stretch once that is more than F(7) = 13 lengths.
+    func readiness(_ config: SimConfig) -> Double {
+        let ampleness = self.ampleness(config)
+        guard ampleness > 1 else { return 1 }
+        let longest = bareStretches(between: limbPlaces).reduce(0) { max($0, $1.upperBound - $1.lowerBound) }
+        return ampleness * max(longest / (13 * config.fibonacciUnit), 1)
+    }
+
+    /// Places for limbs that an enduring founder has gained since it began to slow down, one for every F(5) = 5 lengths.
     func furtherSites(_ config: SimConfig) -> Int {
         guard endures(config), let reach = config.founderReach else { return 0 }
-        return Int(max(length - reach, 0) / (13 * config.fibonacciUnit))
+        return Int(max(length - reach, 0) / (5 * config.fibonacciUnit))
     }
 }
 

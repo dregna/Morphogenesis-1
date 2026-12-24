@@ -26,7 +26,7 @@ extension Organism {
             // Where the tip lies is no matter: `openCentre` looks for a place with room.
             guard isMature, !branch.isCollapsing, branch.state != .senescent,
                   branch.vigor > 0.6, branch.senescence(at: time) < 0.7,
-                  economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release * branch.ampleness(config)
+                  economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release * branch.readiness(config)
                     * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need) else { continue }
             openCentre(on: branch)
         }
@@ -42,11 +42,13 @@ extension Organism {
 
         var best: (s: Double, azimuth: Double, value: Double)?
         // An enduring founder leaves its older limbs behind. What it bears besides goes to where it is bare, so that it does not end as a pole.
-        let borne = branch.endures(config) ? branch.taper.supports.compactMap { $0.child == nil ? nil : $0.attachS } : []
+        let borne = branch.endures(config) ? branch.limbPlaces : []
+        let bare = branch.endures(config) ? branch.bareStretches(between: borne) : []
         var entries: [SpatialHash.Entry] = []
-        for _ in 0..<6 {
+        for _ in 0..<(bare.isEmpty ? 6 : 16) {
             let place = economy.random.unit(), azimuth = economy.random.range(0, 2 * .pi)
-            let s = mayAddSite ? branch.length * (0.1 + 0.85 * place) : vacant[Int(place * Double(vacant.count))]
+            let s = !mayAddSite ? vacant[Int(place * Double(vacant.count))]
+                : bare.isEmpty ? branch.length * (0.1 + 0.85 * place) : Branch.place(at: place, in: bare)
             let base = branch.sample(at: s)
             let away = cos(azimuth) * base.frame.normal + sin(azimuth) * base.frame.binormal
             let outside = base.position + away * (base.radius + 3 * childScale)

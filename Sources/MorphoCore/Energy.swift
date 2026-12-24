@@ -139,7 +139,7 @@ extension Branch {
 
     /// Age in lifespans. The founder does not age: it is what everything else grows from.
     func senescence(at time: Double) -> Double {
-        parent == nil ? 0 : (time - bornAt) / metabolism.lifespan
+        parent == nil ? 0 : (time - bornAt) / (metabolism.lifespan * endurance)
     }
 }
 

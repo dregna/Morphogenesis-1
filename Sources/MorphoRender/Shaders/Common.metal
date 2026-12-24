@@ -142,7 +142,7 @@ struct LookUniforms {
     float scallop, ribGirth, rimGirth, rootReach;
     float rimGlow, threadLength, sprayLength, sprayGirth;
     float beadSize, beadLight, budSize, budShare;
-    float iridescence, breath;
+    float iridescence, breath, wave, drape;
     float variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer;
 };
 

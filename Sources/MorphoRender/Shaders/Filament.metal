@@ -41,17 +41,6 @@ template <typename T> T curved(T a, T b, T c, T d, float t) {
     return b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
 }
 
-/// Where a rib lies in its sheet at a distance from the limb. It comes out of the limb slantwise, sways on its
-/// way, and ends at its place on the margin. Neighbours sway alike, so they never cross.
-float ribAcross(Sheet sheet, float post, float d, float end) {
-    float gauge = sheet.record.gauge, far = max(d, 0.0f) / gauge, sweep = sheet.record.kind == sheetEnd ? 0.0f : 1.9f;
-    float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 12));
-    float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.2f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
-    // It comes to its place on the margin gradually.
-    float free = smoothstep(0.0f, min(5.5f * gauge, 0.8f * end), end - d);
-    return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * min(sin(M_PI_F * saturate(post)) * 1.5f, 1.0f) / (ribCount - 1));
-}
-
 /// Half the width of a strand on a limb as stout as this.
 float strandGirth(float radius, constant LookUniforms &look) { return 0.6f * weaveLevel(max(radius, 1e-5f), look).width.x; }
 
@@ -116,7 +105,8 @@ StrandSpot ribSpot(Limbs limbs, Limb limb, Sheet sheet, RibWay way, float end, u
     if (kind == strandFork) {
         float to = (float(index) + 0.5f) / last, begin = max(forkOf(sheet, int(index)).x, 2.1f * way.leave);
         float grown = smoothstep(0.0f, 1.0f, (end - begin) / (1.2f * sheet.record.gauge)), d = mix(min(begin, end), end, t);
-        float y = smoothstep(0.0f, 1.0f, (d - begin) / max(min(0.7f * (end - begin), 4 * sheet.record.gauge), 1e-6f));
+        // It parts from the rib as a vein does, at a narrow angle, and takes most of its way to bend into its own.
+        float y = smoothstep(0.0f, 1.0f, (d - begin) / max(0.85f * (end - begin), 1e-6f));
         StrandSpot spot = ribAt(limbs, limb, sheet, way, k, min(d, way.end), 0, 0);
         SheetPoint point = sheetPoint(limbs, sheet, ribAcross(sheet, to, d, end), d, end);
         spot.place = mix(spot.place, point.place, y);

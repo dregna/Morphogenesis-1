@@ -520,6 +520,47 @@ extension RenderTests {
         #expect(most > 0.005, "\(most) of their size")
     }
 
+    /// A margin is a row of soft uneven scallops: nowhere does it run on as straight as if it had been cut.
+    @Test(.enabled(if: hasGPU, noGPU)) func marginsAreNowhereStraight() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
+        try reader.take(organism)
+        let fans = reader.renderer.sheetStore.sheets.filter { sheet in
+            let record = sheet.record, reach: Float = (0..<13).reduce(0) { max($0, record.reaches[$1].y) }
+            return sheet.key.isFan && record.now.vitality > 0.5 && reach > 2.5 * record.gauge
+        }
+        #expect(fans.count > 15)
+        let rims = try reader.strands(fans.flatMap { fan in (0..<12).map { StrandItem(owner: UInt32(fan.index), kind: StrandItem.rim, index: UInt32($0), share: 1) } })
+        var longest: [Double] = []
+        for index in fans.indices {
+            let record = fans[index].record, isFree = (0..<13).map { record.reaches[$0].y > 1.2 * record.gauge }
+            var line: [SIMD3<Double>] = [], pieces: [Int] = []
+            // The first and the last place of each piece are its round ends.
+            for piece in 0..<12 {
+                line += rims[12 * index + piece].dropFirst().dropLast(2).map { $0.place.vector }
+                pieces += Array(repeating: piece, count: line.count - pieces.count)
+            }
+            var along = [0.0]
+            for (a, b) in zip(line, line.dropFirst()) { along.append(along.last! + simd_distance(a, b)) }
+            // The longest stretch that keeps within a fiftieth of its length of the straight way. Where no film stands off, the margin
+            // lies along the limb and has no form of its own.
+            var best = 0.0
+            for start in stride(from: 0, to: line.count, by: 4) {
+                for end in stride(from: line.count - 1, to: start + 4, by: -4) where along[end] - along[start] > best {
+                    guard isFree[pieces[start]...(pieces[end] + 1)].allSatisfy({ $0 }) else { continue }
+                    let chord: SIMD3<Double> = line[end] - line[start], width = simd_length(chord)
+                    let isStraight = (start...end).allSatisfy { (place: Int) -> Bool in
+                        let off: SIMD3<Double> = line[place] - line[start]
+                        return simd_length(simd_cross(off, chord)) < 0.02 * width * width
+                    }
+                    if isStraight { best = along[end] - along[start] }
+                }
+            }
+            longest.append(best / along.last!)
+        }
+        longest.sort()
+        #expect(longest.last! < 0.16, "\(longest.suffix(5)) of the whole margin")
+    }
+
     /// When a builder starts over, the margins of sheets are where they were, on their way or not.
     @Test(.enabled(if: hasGPU, noGPU)) func sheetsGoOnWhenABuilderStartsOver() throws {
         let organism = grown(seed: 1, to: 200), one = SceneBuilder(), other = SceneBuilder(), device = try #require(MTLCreateSystemDefaultDevice())

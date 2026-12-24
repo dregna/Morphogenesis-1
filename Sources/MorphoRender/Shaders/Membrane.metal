@@ -226,13 +226,25 @@ bool isPost(Sheet sheet, int k) {
     return k <= 0 || k >= ribCount - 1 || place % 3 == int(2 * chanceOf(sheet, place / 3, 5).x);
 }
 
-/// Whether the margin runs out into a point there, with a thread. At most posts it is round.
-float pointAt(Sheet sheet, int k) { return chanceOf(sheet, k, 6).x < 0.3f ? 1.0f : 0.0f; }
+/// Whether the margin runs out into a point there, with a thread. At most posts it is round, and so it is all along a young sheet.
+float pointAt(Sheet sheet, int k) {
+    if (chanceOf(sheet, k, 6).x >= 0.3f) return 0;
+    float reach = sheet.isFan ? fanLine(sheet, float(k) / (ribCount - 1)).reach : sheet.length;
+    return smoothstep(1.5f, 3.5f, reach / sheet.record.gauge);
+}
 
 /// How the margin hangs back between two posts, 1 in the middle: like a cord from a point, and from a round one evenly.
 float sagAt(float x, float from, float to) {
     float even = sin(M_PI_F * x);
     return mix(even * even, 4 * x * (1 - x), mix(from, to, smoothstep(0.0f, 1.0f, x)));
+}
+
+/// The long soft wave that a margin has besides, at a place counted in ribs: it swells and sinks in its own time, here more and there
+/// hardly at all, and keeps no step with the ribs. As a share of the distance between two ribs, 0 to 1.
+float waveAt(Sheet sheet, float place) {
+    float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 15));
+    float wave = 0.5f + 0.5f * sin(2 * M_PI_F * place / 1.618f + h.x + 0.9f * sin(0.7f * place + h.y));
+    return wave * (0.6f + 0.4f * sin(0.9f * place + h.z));
 }
 
 /// The posts on either side of a place, in ribs.
@@ -254,7 +266,8 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         // Not the same on both sides.
         float4 h = chanceOf(sheet, posts.x, 4);
         x = pow(x, exp2(0.7f * (h.y - 0.5f)));
-        float back = sagAt(x, pointAt(sheet, posts.x), pointAt(sheet, posts.y)) * (0.35f + 1.25f * h.x * h.x);
+        float back = sagAt(x, pointAt(sheet, posts.x), pointAt(sheet, posts.y)) * (0.6f + 1.0f * h.x * h.x);
+        int own = min(int(place), ribCount - 2);
         // The points lie on one long line, from which no rib stands out by itself. Where some have been held up
         // the line turns inward, as softly.
         float near = 0.22f * line.reach, side = 1.7f / (ribCount - 1), most = 1.12f * line.reach;
@@ -262,10 +275,10 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         near += 0.18f * (fanLine(sheet, across - 2 * side).reach + fanLine(sheet, across + 2 * side).reach);
         float soft = 0.4f * near + 1e-6f, both = max(soft - abs(most - near), 0.0f) / soft;
         float reach = max(min(most, near) - 0.25f * both * both * soft, 0.0f);
-        // At both ends of the sheet it turns back toward the limb in a bow.
-        float inner = 1 - saturate(min(across, 1 - across) / 0.15f);
-        reach *= 0.70f + 0.30f * sqrt(1 - inner * inner);
-        return reach - min(look.scallop * width * back, 0.4f * reach);
+        // At both ends of the sheet it turns back toward the limb in a wide bow, and leaves the outermost ribs short.
+        float inner = 1 - saturate(min(across, 1 - across) / 0.2f);
+        reach *= 0.55f + 0.45f * sqrt(1 - inner * inner);
+        return reach - min(look.scallop * width * back + look.wave * sheet.posts->widths[own] * waveAt(sheet, place), 0.45f * reach);
     }
     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F * webScallops;
     float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f;
@@ -273,6 +286,17 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
     float sag = sagAt(turn - k, pointAt(sheet, k), pointAt(sheet, k + 1)) * (0.4f + 1.2f * chanceOf(sheet, k, 4).x);
     float back = min(arch * gap, 0.6f * sheet.length) * sqrt(max(1 - x * x, 0.0f));
     return max(sheet.length - back - min(look.scallop * 0.5f * gap / webScallops, 0.15f * sheet.length) * sag, 0.05f * sheet.length);
+}
+
+/// Where a rib lies in its sheet at a distance from the limb. It comes out of the limb slantwise, sways on its
+/// way, and ends at its place on the margin. Neighbours sway alike, so they never cross.
+float ribAcross(Sheet sheet, float post, float d, float end) {
+    float gauge = sheet.record.gauge, far = max(d, 0.0f) / gauge, sweep = sheet.record.kind == sheetEnd ? 0.0f : 1.9f;
+    float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 12));
+    float sway = 0.9f * (sin(0.62f * far + h.x + 3.0f * post) - 0.2f * sin(1.4f * far + h.y + 5 * post)) * smoothstep(0.0f, 2.5f, far);
+    // It comes to its place on the margin gradually.
+    float free = smoothstep(0.0f, min(5.5f * gauge, 0.8f * end), end - d);
+    return saturate(post + (sway - sweep * exp(-0.5f * far)) * free * min(sin(M_PI_F * saturate(post)) * 1.5f, 1.0f) / (ribCount - 1));
 }
 
 /// How far the tissue stands off from its place at rest. The margin has more of it than room, and folds.
@@ -572,10 +596,11 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
     // It spreads from the margin inward, in tongues, so that all cords hang together.
     float open = 1 - smoothstep(0.1f, 1.25f, inward - 3.0f * (film.cloud - 0.45f) - 5 * worn * worn * (0.5f + v) - 6 * sheet.state.tear * smoothstep(0.35f, 0.6f, film.cloud));
     open = saturate(open) * smoothstep(0.3f, 1.6f, in.skin);
-    // Half the thickness of a wall, as a share of a cell.
-    float thick = 0.065f + 0.055f * film.margin * film.margin, firm = thick * smoothstep(0.05f, 0.9f, open);
+    // Half the thickness of a wall, as a share of a cell: stout toward the margin, and in some regions fine as a thread.
+    float thick = (0.065f + 0.055f * film.margin * film.margin) * mix(0.55f, 1.45f, smoothstep(0.32f, 0.60f, film.cloud)), firm = thick * smoothstep(0.05f, 0.9f, open);
     // Between them each cell opens by itself, from its middle.
-    float hole = mix(0.7f, 1.3f * thick, smoothstep(0.45f, 0.85f, open + 0.6f * (chance - 0.5f)));
+    // Many keep a collar of film for good, some a wide one, so that round windows lie beside angular ones.
+    float hole = mix(0.7f, 1.3f * thick + 0.30f * smoothstep(0.35f, 1.0f, fract(5.3f * chance)), smoothstep(0.45f, 0.85f, open + 0.6f * (chance - 0.5f)));
     film.wall = open * (1 - smoothstep(0.0f, 2.6f * thick, wall));
     float soft = max(0.7f * print, 0.02f);
     film.open = open > 0.02f ? smoothstep(hole - soft, hole + soft, wall) : 0;
@@ -616,6 +641,33 @@ Film filmAt(Sheet sheet, SheetFragment in, constant LookUniforms &look, texture3
 
     film.fibres = fibresAt(sheet, in.across, in.out, in.spread, tangle);
     return film;
+}
+
+/// How film hangs between the ribs that carry it: in long soft pleats, which run outward with these and deepen on the way.
+struct Drape {
+    /// Nearness of a rib, where film is thick, 0 to 1.
+    float held;
+    /// How high a pleat stands there, -1 to 1, and how steeply it rises across the sheet.
+    float high, slope;
+};
+
+Drape drapeAt(Sheet sheet, float across, float out, float edge, float spread) {
+    float v = saturate(out / max(edge, 1e-6f)), gauge = sheet.record.gauge;
+    float4 h = 2 * M_PI_F * fractions(scatter(sheet.record.seed, 16));
+    Drape drape = { 0, 0, 0 };
+    float x = across * (ribCount - 1);
+    if (sheet.isFan) {
+        // How far a rib that ends here sways aside on its way is nearly the same for its neighbours.
+        x += (across - ribAcross(sheet, across, out, edge)) * (ribCount - 1);
+        float off = abs(x - rint(x)) * spread / ((ribCount - 1) * gauge);
+        drape.held = exp(-3.2f * off) * smoothstep(0.0f, 0.12f, v);
+    }
+    // Two waves out of step, so that no two pleats are alike, and some places are nearly smooth.
+    float a = 2 * M_PI_F * 0.809f * x + h.x + 1.1f * sin(1.7f * v + h.y), b = 2 * M_PI_F * 1.309f * x + h.z - 1.4f * v;
+    float deep = smoothstep(0.0f, 0.7f, v) * (0.55f + 0.45f * sin(0.8f * x + h.w));
+    drape.high = deep * (0.62f * sin(a) + 0.38f * sin(b));
+    drape.slope = deep * (0.62f * 0.62f * cos(a) + 0.38f * cos(b));
+    return drape;
 }
 
 /// The same samples in every pass that asks.
@@ -682,14 +734,19 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float distance = dot(in.place, frame.forward.xyz), blur = abs(blurAt(distance, frame));
     float detail = 1 - smoothstep(1.5f, 5.0f, blur);
     float3 view = -normalize(in.place), normal = facing(unit(in.normal, view), view);
-    float slant = max(abs(dot(normal, view)), 0.18f);
+    Drape drape = drapeAt(sheet, in.across, in.out, in.edge, in.spread);
+    float3 flat = normal, rising = in.spread * gradientOf(dfdx(in.across), dfdy(in.across), dfdx(in.place), dfdy(in.place), normal, float3(0));
+    normal = facing(normalize(normal - look.drape * drape.slope * rising / max(length(rising), 1.0f)), view);
+    float slant = max(abs(dot(flat, view)), 0.18f);
     float fibres = mix(0.35f, film.fibres, detail);
 
     // The thicker and the more aslant, the less gets through.
     float body = look.filmDensity * (0.55f + 0.9f * film.cloud) * (0.6f + 8 * sheet.state.thickness / max(sheet.state.size, 1e-6f));
+    // Pleats that turn away are seen through more of it.
+    body *= mix(1.0f, 0.8f, min(look.drape, 1.0f)) * exp2(2.8f * look.drape * drape.high);
     // Next to the limb it is as dense as that, and thins out from there.
     float root = 1 - smoothstep(-0.1f, look.rootReach, in.skin);
-    body += look.fibreDensity * (1 + 2 * root) * fibres + 0.9f * root * root * root + 0.8f * film.wall;
+    body += look.fibreDensity * (1 + 2 * root) * fibres + 0.9f * root * root * root + 0.8f * film.wall + 0.45f * drape.held;
     // It clings to what it meets.
     float2 pixel = in.position.xy;
     float behind = near / max(scene.read(uint2(pixel)), 1e-12f) - distance;
@@ -711,7 +768,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y);
     // Fibres are paler than the film that holds them.
     tissue.albedo *= 0.55f + 0.9f * fibres;
-    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.40f * front + 0.16f + look.filmGlow * through * (0.45f + ahead)) + 1.6f * around);
+    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.62f * front * front + 0.10f + look.filmGlow * through * (0.45f + ahead)) + 1.6f * around);
     // What so thin a tissue scatters is a little cooler than the tissue.
     color *= mix(look.cast.rgb, float3(1), saturate(film.wall + root));
     // Walls that are lost in a pixel are still as bright as firm tissue.
@@ -727,7 +784,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 between = normalize(frame.light.xyz + view);
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.
-    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.10f * film.margin + 0.02f) * (0.3f + 1.4f * film.cloud);
+    float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.16f * film.margin + 0.02f + 0.05f * drape.held) * (0.3f + 1.4f * film.cloud);
     color += faintEmber(in.hue, look) * warm;
 
     float3 seen = throughAir(color, in.place, frame, look);

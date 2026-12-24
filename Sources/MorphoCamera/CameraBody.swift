@@ -188,10 +188,11 @@ public struct CameraBody: Codable, Equatable, Sendable {
             let lean = atan2(simd_dot(simd_cross(up, meant), forward), simd_dot(up, meant))
             let care = min(max((steepness - 0.15) / 0.35, 0), 1)
             // Turning aside while it looks up or down tilts the horizon, the more the steeper it looks. Once it leans, it turns
-            // aside no faster than it can be righted.
-            let around = simd_dot(wanted, level), slope = abs(forward.y) / steepness, most = max(0.9 * Limits.roll * aim.briskness / max(slope, 1e-6), 0.03)
+            // aside no faster than it can be righted, and the more it leans the more of the righting has to be left over.
+            let leaning = smooth((abs(lean) - 0.05) / 0.13), slope = abs(forward.y) / steepness
+            let around = simd_dot(wanted, level), most = max((0.9 - 0.6 * leaning) * Limits.roll * aim.briskness / max(slope, 1e-6), 0.03 - 0.02 * leaning)
             if around * forward.y * lean > 0, abs(around) > most {
-                wanted -= (around - (around < 0 ? -most : most)) * smooth((abs(lean) - 0.08) / 0.17) * level
+                wanted -= (around - (around < 0 ? -most : most)) * leaning * level
             }
             wanted += forward * (lean < 0 ? -1 : 1) * calm(abs(lean), 0.95 * Limits.roll) * care
         }

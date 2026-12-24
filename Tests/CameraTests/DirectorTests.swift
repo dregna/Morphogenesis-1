@@ -6,8 +6,12 @@ import simd
 
 @Suite struct DirectorTests {
     /// An hour of watching at 30 frames a second, by an organism that lives on meanwhile.
-    private static let hour: Task<(frames: [Frame], light: [SIMD3<Double>], nearest: [Double]), Never> = Task.detached {
-        let worlds = await grown.value, director = Director(seed: 11), dt = 1.0 / 30, count = 3600 * 30
+    private typealias Hour = (worlds: [WorldView], frames: [Frame], light: [SIMD3<Double>], nearest: [Double])
+    private static let hour = Task.detached { watch(await grown.value) }, hourNow = Task.detached { watch(await grownNow.value) }
+    private static func hour(isOfNow: Bool) async -> Hour { await (isOfNow ? hourNow : hour).value }
+
+    private static func watch(_ worlds: [WorldView]) -> Hour {
+        let director = Director(seed: 11), dt = 1.0 / 30, count = 3600 * 30
         var frames: [Frame] = [], light: [SIMD3<Double>] = [], nearest: [Double] = []
         frames.reserveCapacity(count)
         for index in 0..<count {
@@ -19,7 +23,7 @@ import simd
             // Bare tissue, not what the director keeps clear of.
             nearest.append(world.distance(to: pose.position, within: 3) ?? 3)
         }
-        return (frames, light, nearest)
+        return (worlds, frames, light, nearest)
     }
 
     private func expectWithinLimits(_ motion: Motion, faster: Double = 1) {
@@ -31,8 +35,8 @@ import simd
         #expect(motion.focus <= 1.001 * faster * CameraBody.Limits.focus)
     }
 
-    @Test func anHourKeepsWithinTheLimits() async {
-        let hour = await Self.hour.value
+    @Test(arguments: [false, true]) func anHourKeepsWithinTheLimits(isOfNow: Bool) async {
+        let hour = await Self.hour(isOfNow: isOfNow)
         expectWithinLimits(Motion(hour.frames.map { ($0.pose, $0.dt) }))
         let turned = zip(hour.light, hour.light.dropFirst()).map { atan2(simd_length(simd_cross($0, $1)), simd_dot($0, $1)) * 30 }
         #expect(turned.max()! <= CameraBody.Limits.light)
@@ -41,15 +45,15 @@ import simd
         #expect(leans.reduce(0, +) / Double(leans.count) < sin(8 * .pi / 180))
     }
 
-    @Test func anHourNeverTouchesTissue() async {
-        let hour = await Self.hour.value
+    @Test(arguments: [false, true]) func anHourNeverTouchesTissue(isOfNow: Bool) async {
+        let hour = await Self.hour(isOfNow: isOfNow)
         #expect(hour.nearest.min()! > 0)
         #expect(hour.frames.allSatisfy { simd_length($0.pose.position).isFinite && $0.pose.focusDistance > 0 })
     }
 
     /// Sheets have no inside. That none was pierced shows on the way from frame to frame.
-    @Test func anHourPiercesNoSheet() async {
-        let hour = await Self.hour.value, worlds = await grown.value
+    @Test(arguments: [false, true]) func anHourPiercesNoSheet(isOfNow: Bool) async {
+        let hour = await Self.hour(isOfNow: isOfNow), worlds = hour.worlds
         for (index, (a, b)) in zip(hour.frames, hour.frames.dropFirst()).enumerated() {
             let way = b.pose.position - a.pose.position, length = simd_length(way)
             guard length > 0 else { continue }
@@ -58,8 +62,8 @@ import simd
         }
     }
 
-    @Test func anHourIsVaried() async {
-        let hour = await Self.hour.value.frames
+    @Test(arguments: [false, true]) func anHourIsVaried(isOfNow: Bool) async {
+        let hour = await Self.hour(isOfNow: isOfNow).frames
         for behaviour in Behaviour.allCases { #expect(hour.contains { $0.behaviour == behaviour }, "never \(behaviour)") }
         // From nearly the finest detail to the whole.
         let scales = hour.map { $0.pose.focusDistance / $0.bodyRadius }
@@ -76,8 +80,8 @@ import simd
     }
 
     /// No run of four movements comes again and again.
-    @Test func anHourHasNoRepeatingOrder() async {
-        let hour = await Self.hour.value.frames
+    @Test(arguments: [false, true]) func anHourHasNoRepeatingOrder(isOfNow: Bool) async {
+        let hour = await Self.hour(isOfNow: isOfNow).frames
         var order: [Behaviour] = [], last: RegionKey?
         for frame in hour where order.isEmpty || frame.target != last || frame.movement != order.last {
             order.append(frame.movement)
@@ -308,8 +312,8 @@ import simd
     }
 
     /// Nothing blurred stands in the way for long, and it never looks long into the haze.
-    @Test func anHourShowsSomething() async {
-        let hour = await Self.hour.value.frames, worlds = await grown.value
+    @Test(arguments: [false, true]) func anHourShowsSomething(isOfNow: Bool) async {
+        let (worlds, hour, _, _) = await Self.hour(isOfNow: isOfNow)
         var blocked = 0, murky = 0, longest = (blocked: 0, murky: 0)
         for index in stride(from: 0, to: hour.count, by: 30) {
             let picture = worlds[index * worlds.count / hour.count].composition(of: hour[index].pose, aspect: 16.0 / 9)
@@ -335,8 +339,8 @@ import simd
     }
 
     /// The horizon stays where it is, on whole journeys too.
-    @Test(arguments: Array(1...16) as [UInt64]) func theHorizonDoesNotLeanForLong(seed: UInt64) async {
-        let worlds = await grown.value, director = Director(seed: seed), count = 600 * 30
+    @Test(arguments: Array(1...24) as [UInt64], [false, true]) func theHorizonDoesNotLeanForLong(seed: UInt64, isOfNow: Bool) async {
+        let worlds = await (isOfNow ? grownNow : grown).value, director = Director(seed: seed), count = 600 * 30
         let frames = (0..<count).map { (pose: director.update(world: worlds[$0 * worlds.count / count], dt: 1.0 / 30), dt: 1.0 / 30) }
         #expect(longestLean(frames) < 6, "seconds")
     }

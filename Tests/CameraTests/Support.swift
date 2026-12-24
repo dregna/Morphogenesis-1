@@ -40,10 +40,14 @@ struct Motion {
 }
 
 /// A living organism that several tests look at, and that none may change.
-let grown: Task<[WorldView], Never> = Task.detached(priority: .high) {
-    // A life in fast motion: every world is some seconds older than the one before.
-    // It lives by the rules of the first lives, as saved ones still do: some journeys below were chosen for what they meet in it.
-    let organism = Organism(seed: 4, config: SimConfig()), observer = WorldObserver()
+/// It lives by the rules of the first lives, as saved ones still do: some journeys were chosen for what they meet in it.
+let grown = Task.detached(priority: .high) { fastLife(SimConfig()) }
+/// The same by the rules that lives are born with now. What holds for every journey is asked of both.
+let grownNow = Task.detached(priority: .high) { fastLife(.standard) }
+
+/// A life in fast motion: every world is some seconds older than the one before.
+private func fastLife(_ config: SimConfig) -> [WorldView] {
+    let organism = Organism(seed: 4, config: config), observer = WorldObserver()
     organism.advance(ticks: 3000)
     var worlds: [WorldView] = []
     for _ in 0..<60 {

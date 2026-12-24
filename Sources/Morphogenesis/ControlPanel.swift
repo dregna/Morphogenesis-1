@@ -58,9 +58,12 @@ final class ControlPanel: NSView {
         return button
     }
 
-    private func choice(_ title: String, help: String? = nil, swatch: [NSColor] = [], isOn: @escaping (AppSettings) -> Bool, _ change: @escaping (inout AppSettings) -> Void) -> QuietButton {
-        let button = QuietButton(title, isChoice: true, help: help) { [unowned self] in session.adjust(change); refresh() }
-        button.swatch = swatch
+    private func choice(_ title: String, help: String? = nil, isOn: @escaping (AppSettings) -> Bool, _ change: @escaping (inout AppSettings) -> Void) -> QuietButton {
+        choice(title, help: help, isOn: isOn) { $0.adjust(change) }
+    }
+
+    private func choice(_ title: String, help: String?, isOn: @escaping (AppSettings) -> Bool, by choose: @escaping (Session) -> Void) -> QuietButton {
+        let button = QuietButton(title, isChoice: true, help: help) { [unowned self] in choose(session); refresh() }
         choices.append((button, isOn))
         return button
     }
@@ -110,7 +113,9 @@ final class ControlPanel: NSView {
             ]),
         ]
         sections.append(Section("Palette", Palette.allCases.map { palette in
-            choice(palette.title, help: palette.help, swatch: palette.swatch.map(Style.color), isOn: { $0.palette == palette }) { $0.palette = palette }
+            let button = choice(palette.title, help: palette.help, isOn: { $0.palette == palette }, by: { $0.choose(palette) })
+            button.swatch = palette.swatch.map(Style.color)
+            return button
         } + [note("Only how it looks. A saved life keeps its palette. The dials below act on top of it, and their usual is what the palette has.")]))
         for part in parts { sections.append(Section(part.rawValue, isOpen: part == .surface, look(part))) }
         sections.append(Section("The Next Life", isOpen: false, [

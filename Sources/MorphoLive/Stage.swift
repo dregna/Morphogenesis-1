@@ -25,7 +25,24 @@ public final class Stage {
         var temporal: TemporalDirector
         var profile: RenderProfile.Kind?
         /// By its name, which another version may not know.
-        var palette: String?
+        var palette: PaletteName?
+    }
+
+    /// Whatever stands there: nothing that may be wrong with it is to take the rest of the presentation with it.
+    struct PaletteName: Codable, Equatable {
+        var name: String
+
+        init(_ name: String) { self.name = name }
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            name = (try? value.decode(String.self)) ?? (try? value.decode(Double.self)).map { String(format: "%g", $0) } ?? "something that is no name"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            try value.encode(name)
+        }
     }
 
     public let runner: SimulationRunner
@@ -103,7 +120,7 @@ public final class Stage {
     /// The palette that a life was saved in, by what its save says of its presentation: nil if there is none, or none that is known here. Then the
     /// name says which.
     public static func palette(in render: Data?) -> (known: Palette?, name: String?) {
-        let name = presentation(in: render)?.palette
+        let name = presentation(in: render)?.palette?.name
         return (name.flatMap(Palette.init(rawValue:)), name)
     }
 
@@ -206,6 +223,6 @@ public final class Stage {
             heir.take(over: body)
             camera = heir.saved()
         }
-        return (camera, try? JSONEncoder().encode(Presentation(time: timeMode, temporal: temporal, profile: profile, palette: palette.rawValue)))
+        return (camera, try? JSONEncoder().encode(Presentation(time: timeMode, temporal: temporal, profile: profile, palette: PaletteName(palette.rawValue))))
     }
 }

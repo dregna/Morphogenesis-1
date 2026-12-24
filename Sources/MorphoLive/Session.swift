@@ -270,6 +270,14 @@ public final class Session {
 
     private func forgetChoices() { (hasChosenQuality, hasChosenTime, hasChosenPalette) = (false, false, false) }
 
+    /// No other life has come. What was chosen for it is for the present one.
+    private func stay() {
+        isChanging = false
+        forgetChoices()
+        let palette = keeper.settings.value.palette
+        theatre.change { $0.palette = palette }
+    }
+
     // MARK: Another life
 
     /// Goes to a saved life. The present one is saved first, as if the user had asked for it: snapshots thin out with time, and this may be all
@@ -279,8 +287,7 @@ public final class Session {
         isChanging = true
         func give(up title: String, _ error: Error) {
             queue.async { [self] in
-                isChanging = false
-                forgetChoices()
+                stay()
                 tell(title, "\(url.lastPathComponent): \(error)." + (runner == nil ? "" : " The present life goes on."), then: orElse)
             }
         }
@@ -329,8 +336,7 @@ public final class Session {
             guard answer == 1, !isChanging, self.runner === runner else { return }
             isChanging = true
             leave(orElse: { [self] error in
-                isChanging = false
-                forgetChoices()
+                stay()
                 tell("The present life could not be saved, so it was not left", "\(error). It goes on, and nothing new has begun.")
             }) { self.beginNew(seed: seed, beginning) }
         }
@@ -453,15 +459,21 @@ public final class Session {
         theatre.choose(quality)
     }
 
+    /// While another life is on its way it is for that one. The present one is saved in what it has been seen in.
+    public func choose(_ palette: Palette) {
+        hasChosenPalette = isChanging
+        keeper.settings.change { $0.palette = palette }
+        if !isChanging { theatre.change { $0.palette = palette } }
+        present()
+    }
+
     /// Changes what is remembered, and lets whatever of it can act at once do so: the presentation and the speeds. What a life is born with is for the next one.
+    /// A palette is chosen with `choose`.
     public func adjust(_ change: (inout AppSettings) -> Void) {
         let before = keeper.settings.value
         keeper.settings.change(change)
         let now = keeper.settings.value
-        if now.palette != before.palette {
-            hasChosenPalette = isChanging
-            theatre.change { $0.palette = now.palette }
-        }
+        assert(now.palette == before.palette)
         present()
         if now.speeds != before.speeds { theatre.change { self.setSpeeds(of: $0) } }
     }

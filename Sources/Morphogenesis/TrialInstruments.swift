@@ -175,7 +175,7 @@ extension Trial {
             check("\(palette.title) is chosen by a click and reached", main { session.keeper.settings.value.palette == palette && button.isOn } && shown == chosen)
             photographWindow("palette \(palette.rawValue).png")
         }
-        main { session.adjust { $0.palette = former }; bench.panel?.refresh() }
+        main { session.choose(former); bench.panel?.refresh() }
     }
 
     /// SPACE holds the life and lets it go on, whatever was used last, unless the keyboard has gone to a button.

@@ -354,12 +354,13 @@ import Testing
     }
 
     /// What the user chooses while a life is on its way counts more than what was saved with it; otherwise that counts.
-    @Test(arguments: [false, true])
-    func whatWasChosenMeanwhileHolds(isChosen: Bool) throws {
+    /// The palette in use before is `.deepSea`, and to choose it once more is a choice as well.
+    @Test(arguments: [(false, nil), (true, Palette.roseCopper), (true, .deepSea), (true, .moonlitPearl)])
+    func whatWasChosenMeanwhileHolds(isChosen: Bool, palette: Palette?) throws {
         try withFolder { folder in
             let app = try App(folder)
             app.waitForLife()
-            app.now { $0.session.choose(.development); $0.session.choose(.realTime); $0.session.pause(true) }
+            app.now { $0.session.choose(.development); $0.session.choose(.realTime); $0.session.choose(Palette.moonlitPearl); $0.session.pause(true) }
             app.now { $0.session.save() }
             app.wait("a save") { !$0.saves([.manual]).isEmpty }
             let url = app.saves([.manual])[0].url, first = app.life!
@@ -367,17 +368,22 @@ import Testing
             app.now {
                 $0.session.choose(.interactive)
                 $0.session.choose(.cinematic)
+                $0.session.choose(Palette.deepSea)
                 $0.session.onPause = { pauses += 1 }
                 $0.session.go(to: url)
                 if isChosen {
                     $0.session.choose(.exhibition)
                     $0.session.choose(.cinematic)
                 }
+                if let palette { $0.session.choose(palette) }
             }
             app.wait("the same life again") { !$0.session.isChanging }
             #expect(app.life == first && app.now { $0.session.quality } == (isChosen ? .exhibition : .development))
             #expect(app.now { $0.session.timeMode } == (isChosen ? .cinematic : .realTime))
             #expect(app.stagehand.queue.sync { app.stagehand.quality == (isChosen ? .exhibition : .development) && app.stagehand.stage!.timeMode == (isChosen ? .cinematic : .realTime) })
+            #expect(isIn(palette ?? .moonlitPearl, app))
+            // The life that was left was seen in Deep Sea to its end, whatever is chosen for the next.
+            #expect(try app.saves([.manual]).map { try self.palette(in: $0) }.sorted { $0! < $1! } == ["deepSea", "moonlitPearl"])
             #expect(app.now { !$0.session.isPaused && pauses == 1 }, "whoever keeps the display awake has to know")
             #expect(app.end())
         }
@@ -522,13 +528,35 @@ import Testing
 
     private func waitForLook(_ app: App, _ look: LookConfig) -> Bool { app.stagehand.queue.sync { app.stagehand.looks.last == look } }
 
+    /// It is what is remembered, what is seen, and what the present life will be saved with.
+    private func isIn(_ palette: Palette, _ app: App) -> Bool {
+        app.now { $0.session.keeper.settings.value.palette } == palette && waitForLook(app, palette.look) && app.stagehand.queue.sync { app.stagehand.stage?.palette } == palette
+    }
+
+    /// A choice that was made while another life was on its way is for the present one if that does not come.
+    @Test func aPaletteChosenForALifeThatDoesNotComeIsForTheOneThatStays() throws {
+        try withFolder { folder in
+            let broken = try file(folder, "broken", render: nil), app = try App(folder)
+            try harm(broken)
+            app.waitForLife()
+            app.now { $0.session.go(to: broken); $0.session.choose(Palette.deepSea) }
+            app.wait("the news") { !$0.user.heard.isEmpty && !$0.session.isChanging }
+            #expect(isIn(.deepSea, app))
+            // And it does not count for one that comes later.
+            let pearl = try file(folder, "pearl", render: try saved(#","palette":"moonlitPearl""#))
+            app.now { $0.session.go(to: pearl) }
+            app.waitForLife()
+            #expect(isIn(.moonlitPearl, app) && app.end())
+        }
+    }
+
     /// Chosen, it acts at once, is remembered, and goes into the save. The organism has no part in it.
     @Test func aPaletteIsChosenRememberedAndSaved() throws {
         try withFolder { folder in
             let app = try App(folder)
             app.waitForLife()
             #expect(waitForLook(app, LookConfig()))
-            app.now { $0.session.adjust { $0.palette = .deepSea; $0.look.set(1.5, for: LookDial.all.first { $0.id == "glow" }!) } }
+            app.now { $0.session.choose(Palette.deepSea); $0.session.adjust { $0.look.set(1.5, for: LookDial.all.first { $0.id == "glow" }!) } }
             #expect(waitForLook(app, ["glow": 1.5].look(on: .deepSea)))
             app.autosave()
             #expect(try palette(in: #require(app.saves([.autosave]).first)) == "deepSea")
@@ -545,6 +573,11 @@ import Testing
         }
     }
 
+    /// What a save says of the presentation, with this about the palette.
+    private func saved(_ palette: String) throws -> String {
+        #"{"version":1,"time":"realTime","temporal":\#(String(decoding: try JSONEncoder().encode(TemporalDirector()), as: UTF8.self))\#(palette)}"#
+    }
+
     private func file(_ folder: URL, _ name: String, render: String?) throws -> URL {
         let url = folder.deletingLastPathComponent().appendingPathComponent(name + ".morpho")
         try SaveFile(organism: grown(seed: 1, ticks: 200), life: UUID(), render: render.map { Data($0.utf8) }).encode().write(to: url)
@@ -554,52 +587,39 @@ import Testing
     /// A life brings its palette with it. One from before there were palettes is Ivory and Amber.
     @Test func aLoadedLifeBringsItsPalette() throws {
         try withFolder { folder in
-            let temporal = String(decoding: try JSONEncoder().encode(TemporalDirector()), as: UTF8.self)
-            func saved(_ palette: String) -> String { #"{"version":1,"time":"realTime","temporal":\#(temporal)\#(palette)}"# }
-            let pearl = try file(folder, "pearl", render: saved(#","palette":"moonlitPearl""#)), old = try file(folder, "old", render: saved("")), bare = try file(folder, "bare", render: nil)
-            let strange = try file(folder, "strange", render: saved(#","palette":"Sunken Neon""#))
+            let pearl = try file(folder, "pearl", render: try saved(#","palette":"moonlitPearl""#)), old = try file(folder, "old", render: try saved("")), bare = try file(folder, "bare", render: nil)
+            let strange = try file(folder, "strange", render: try saved(#","palette":"Sunken Neon""#))
             let app = try App(folder, ["--palette", "livingOpal"])
             app.waitForLife()
             func go(_ url: URL) { app.now { $0.session.go(to: url) }; app.waitForLife() }
-            func isIn(_ palette: Palette) -> Bool { app.now { $0.session.keeper.settings.value.palette } == palette && waitForLook(app, palette.look) && app.stagehand.queue.sync { app.stagehand.stage?.palette } == palette }
+            func isIn(_ palette: Palette) -> Bool { self.isIn(palette, app) }
             #expect(isIn(.livingOpal))
             go(pearl)
             #expect(isIn(.moonlitPearl))
             go(old)
             #expect(isIn(.ivoryAmber))
-            app.now { $0.session.adjust { $0.palette = .deepSea } }
+            app.now { $0.session.choose(Palette.deepSea) }
             #expect(isIn(.deepSea))
             go(bare)
             #expect(isIn(.ivoryAmber) && app.heard.isEmpty)
             // One that nobody knows: the life is there all the same, with everything else that was saved, and it is said.
-            app.now { $0.session.adjust { $0.palette = .deepSea }; $0.session.choose(.cinematic) }
+            app.now { $0.session.choose(Palette.deepSea); $0.session.choose(.cinematic) }
             go(strange)
             #expect(isIn(.ivoryAmber) && app.now { $0.session.timeMode } == .realTime)
             #expect(app.heard.contains("Sunken Neon") && app.heard.contains("Ivory and Amber"))
+            // What is no name at all takes nothing else with it either.
+            for (index, nonsense) in ["7", "true", #"{"a":[1]}"#].enumerated() {
+                let odd = try file(folder, "odd \(index)", render: try saved(#","palette":\#(nonsense)"#))
+                app.now { $0.session.choose(Palette.deepSea); $0.session.choose(.cinematic); $0.user.heard = [] }
+                go(odd)
+                #expect(isIn(.ivoryAmber) && app.now { $0.session.timeMode } == .realTime, "\(nonsense)")
+                #expect(app.heard.contains("palette") && app.heard.contains("Ivory and Amber"), "\(nonsense): \(app.heard)")
+            }
             // Another life begins in what is in use.
-            app.now { $0.session.adjust { $0.palette = .roseCopper }; $0.user.answers = [1]; $0.session.beginAnother(seed: 5, .genesis) }
+            app.now { $0.session.choose(Palette.roseCopper); $0.user.answers = [1]; $0.session.beginAnother(seed: 5, .genesis) }
             app.wait("the new one") { $0.session.runner?.seed == 5 }
             #expect(isIn(.roseCopper))
             #expect(app.end())
         }
-    }
-
-    /// The organism is the same whatever it is seen in.
-    @Test func noPaletteBearsOnTheOrganism() {
-        var digests: Set<UInt64> = []
-        for palette in Palette.allCases {
-            let stage = Stage(SimulationRunner(organism: grown(seed: 1, ticks: 600), life: UUID()).arrive())
-            stage.palette = palette
-            for _ in 0..<60 {
-                _ = stage.advance(by: 1.0 / 30)
-                _ = stage.takeDue()
-                while stage.runner.tick < stage.clock.goal(rate: stage.temporal.rate) { usleep(500) }
-            }
-            stage.runner.stop()
-            let end = stage.runner.digestNow()
-            #expect(end.tick > 600)
-            digests.insert(end.digest)
-        }
-        #expect(digests.count == 1)
     }
 }

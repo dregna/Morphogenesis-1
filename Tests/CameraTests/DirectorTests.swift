@@ -479,6 +479,32 @@ import simd
         }
     }
 
+    /// How fast the body grows is remembered as well. Older saves do not have it.
+    @Test func whatIsKnownOfGrowthMustBeSound() async throws {
+        let worlds = await grown.value, director = Director(seed: 5), world = worlds[10]
+        for index in 0..<400 { _ = director.update(world: worlds[index / 40], dt: 1.0 / 30) }
+        let save = director.saved(), usual = String(decoding: save, as: UTF8.self)
+        #expect(Director(seed: 1, restoring: save).state == director.state)
+        for (name, value) in [("radiusRate", "1e300"), ("radiusRate", "-1e9"), ("radius", "0"), ("radius", "1e300"), ("age", "-5"), ("age", "1e300"), ("tick", "-7"),
+                              ("center", "[1e300,0,0]"), ("centerRate", "[0,1e200,0]"), ("centerRate", "[0,1e9,0]")] {
+            var all = try #require(try JSONSerialization.jsonObject(with: save) as? [String: Any]), state = try #require(all["state"] as? [String: Any])
+            var growth = try #require(state["growth"] as? [String: Any])
+            #expect(growth[name] != nil, "\(name)")
+            growth[name] = try JSONSerialization.jsonObject(with: Data(value.utf8), options: .fragmentsAllowed)
+            state["growth"] = growth
+            all["state"] = state
+            let restored = Director(seed: 1, restoring: try JSONSerialization.data(withJSONObject: all))
+            #expect(restored.state == Director(seed: 1).state, "\(name) \(value)")
+            for _ in 0..<60 { #expect(restored.update(world: world, dt: 0.1).position.x.isFinite) }
+        }
+        #expect(usual.contains("\"growth\""))
+        var all = try #require(try JSONSerialization.jsonObject(with: save) as? [String: Any]), state = try #require(all["state"] as? [String: Any])
+        state["growth"] = nil
+        all["state"] = state
+        let older = Director(seed: 1, restoring: try JSONSerialization.data(withJSONObject: all))
+        #expect(older.state.growth == nil && older.state.body == director.state.body)
+    }
+
     @Test func theCameraDoesNotTouchTheOrganism() {
         func life(watched: Bool) -> UInt64 {
             let organism = Organism(seed: 9, config: .standard), observer = WorldObserver(), director = Director(seed: 1)

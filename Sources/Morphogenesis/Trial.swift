@@ -117,13 +117,20 @@ final class Trial {
     struct Sight { var pose: CameraPose, time: Double, tick: Int, rate: Double, isManual: Bool
         /// How far out in the picture the body reaches, 1 at its edge, and whether the director has the whole of it in mind.
         var reach: Double, isAtWhole: Bool
+        /// How far from the middle of the picture that of the body is, 1 at the edge: without limit if it is behind the eye.
+        var aside: Double
+        /// Whether the body is still too small to fill the picture, where in it that lies, how far off the eye is, and how far for all of it.
+        var isYoung: Bool, place: (low: SIMD2<Double>, high: SIMD2<Double>)?, distance: Double, wholeDistance: Double
     }
 
     var sight: Sight? {
         loop.ask { loop in
             guard let stage = loop.stage, let moment = loop.moment else { return nil }
             return Sight(pose: moment.pose, time: moment.time, tick: stage.runner.tick, rate: stage.temporal.rate, isManual: stage.isManual,
-                         reach: stage.world.reach(in: moment.pose, aspect: stage.aspect), isAtWhole: stage.director.isShowingWhole)
+                         reach: stage.world.reach(in: moment.pose, aspect: stage.aspect), isAtWhole: stage.director.isShowingWhole,
+                         aside: stage.world.middle(in: moment.pose, aspect: stage.aspect).map { max(abs($0.x), abs($0.y)) } ?? .infinity,
+                         isYoung: stage.world.isYoung, place: stage.world.place(in: moment.pose, aspect: stage.aspect), distance: simd_distance(moment.pose.position, stage.world.center),
+                         wholeDistance: stage.world.wholeDistance(from: moment.pose, aspect: stage.aspect))
         }
     }
 
@@ -165,18 +172,34 @@ final class Trial {
     }
 
     /// The share of the picture that is not darkness, and how much the brightness varies, from a small copy.
-    func light(in image: CGImage) -> (lit: Double, spread: Double) {
+    func light(in image: CGImage) -> (lit: Double, spread: Double) { light(in: image, low: .zero, high: SIMD2(1, 1)) }
+
+    /// Of the part between these corners alone.
+    private func light(in image: CGImage, low: SIMD2<Double>, high: SIMD2<Double>) -> (lit: Double, spread: Double) {
         let width = 320, height = 180
         var gray = [UInt8](repeating: 0, count: width * height)
         guard let context = CGContext(data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return (0, 0) }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let values = gray.map(Double.init), mean = values.reduce(0, +) / Double(values.count)
+        let values = gray.indices.filter {
+            let place = (SIMD2(Double($0 % width), Double($0 / width)) + 0.5) / SIMD2(Double(width), Double(height))
+            return place.x >= low.x && place.y >= low.y && place.x <= high.x && place.y <= high.y
+        }.map { Double(gray[$0]) }
+        guard !values.isEmpty else { return (0, 0) }
+        let mean = values.reduce(0, +) / Double(values.count)
         return (Double(values.filter { $0 > 50 }.count) / Double(values.count), (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot())
     }
 
     func checkPicture(_ name: String) {
         guard let image = capture(name) else { return }
         let (lit, spread) = light(in: image)
+        if let sight, sight.isYoung {
+            // A young body is small in much darkness. But there it is, and it is what is lit.
+            guard let place = sight.place else { return check("picture \(name)", false, "the young body is not in it") }
+            let (own, contrast) = light(in: image, low: place.low, high: place.high)
+            return check("picture \(name)", own > 0.02 && own >= lit && contrast > 8,
+                         String(format: "%d × %d, a young body on %.0f%% of it, there %.1f%% lit, spread %.0f; %.2f%% in all", image.width, image.height,
+                                100 * (place.high.x - place.low.x) * (place.high.y - place.low.y), own * 100, contrast, lit * 100))
+        }
         check("picture \(name)", lit > 0.02 && spread > 8, String(format: "%d × %d, %.0f%% lit, spread %.0f", image.width, image.height, lit * 100, spread))
     }
 
@@ -323,12 +346,22 @@ final class Trial {
         press("", code: 126, isDown: false)
         let flown = sight!
         check("arrow keys fly", simd_dot(flown.pose.position - turned.pose.position, turned.pose.forward) > 0.01 * turned.pose.focusDistance)
+        // The hand has only gone around it and flown a second ahead. It turns around the skin in the middle, not around the middle of the body,
+        // so that this swings by up to a quarter of the way to the edge. Twice that still leaves half of the way.
+        check("and the body stays well in the picture", flown.aside < 0.5, String(format: "its middle %.2f of the way to the edge, %.2f before", flown.aside, before.aside))
         checkPicture("manual.png")
         for _ in 0..<8 { scroll(5) }
         let isNear = wait(10) { sight!.pose.focusDistance < 0.5 * before.pose.focusDistance }, reach = sight!.pose.focusDistance
         check("scrolling goes nearer", isNear, String(format: "from %.0f to %.0f", before.pose.focusDistance, reach))
         press("w")
-        check("W shows the whole body", wait(20) { sight!.pose.focusDistance > 1.8 * reach }, String(format: "from %.0f to %.0f", reach, sight!.pose.focusDistance))
+        if sight!.isYoung {
+            // It may have been seen from further off already. So what counts is not that it goes back, but that it comes to where all of
+            // it fills the picture, and a little beyond for what grows meanwhile.
+            let isThere = wait(20) { let now = sight!; return now.reach < 1 && (0.95...1.5).contains(now.distance / now.wholeDistance) }, now = sight!
+            check("W shows the whole body", isThere, String(format: "a young one, from %.0f, where %.0f shows all of it", now.distance, now.wholeDistance))
+        } else {
+            check("W shows the whole body", wait(20) { sight!.pose.focusDistance > 1.8 * reach }, String(format: "from %.0f to %.0f", reach, sight!.pose.focusDistance))
+        }
         sleep(8)
         let whole = sight!.reach
         check("all of it", whole < 1 && whole > 0.5, String(format: "it reaches %.2f of the way to the edge", whole))

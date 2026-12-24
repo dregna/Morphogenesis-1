@@ -94,4 +94,45 @@ extension RenderTests {
         }
         #expect(asked > 1000 && found > asked / 4 && found < asked)
     }
+
+    /// On its way out of its ancestors a limb leaps over places that are surely inside. Here every place is looked at, with every node of every
+    /// ancestor: it must come out at the same place, of the same host.
+    @Test func leapsOnTheWayOutMissNothing() {
+        let organism = grown(seed: 1, to: 500), builder = SceneBuilder()
+        _ = builder.delta(from: organism)
+        var compared = 0, leapt = 0, hidden = 0
+        for limb in builder.forms.values.sorted(by: { $0.id < $1.id }) where limb.id % 3 == 0 && limb.mother != nil {
+            var ancestors: [LimbForm] = []
+            while ancestors.count < 5, let id = (ancestors.last ?? limb).mother { ancestors.append(builder.forms[id]!) }
+            let stride = max(1, Int(limb.roundedGirth(at: 0) / (4 * limb.spacing)))
+            var last: (host: LimbForm, depth: Double, node: Int)?, exit: Int?, inside = 0
+            for node in Swift.stride(from: 0, through: limb.count, by: stride) {
+                let place = limb.positions[node + 1]
+                var deepest: (host: LimbForm, depth: Double)?
+                for ancestor in ancestors {
+                    let depth = (0...ancestor.count).map { ancestor.roundedGirth(at: $0) - simd_distance(ancestor.positions[$0 + 1], place) }.max()!
+                    if depth >= 0, depth > deepest?.depth ?? -1 { deepest = (ancestor, depth) }
+                }
+                guard let deepest else {
+                    exit = node
+                    break
+                }
+                last = (deepest.host, deepest.depth, node)
+                inside += 1
+            }
+            guard let exit, let last else {
+                #expect(limb.rooting.host == nil, "limb \(limb.id) never comes out")
+                hidden += 1
+                continue
+            }
+            // It may have no collar for other reasons.
+            guard let host = limb.rooting.host else { continue }
+            let distance = (0...last.host.count).map { simd_distance(last.host.positions[$0 + 1], limb.positions[exit + 1]) - last.host.roundedGirth(at: $0) }.min()!
+            let start = Double(last.node) + Double(exit - last.node) * last.depth / (last.depth + max(distance, 0) + 1e-12)
+            #expect(host == last.host.id && limb.rooting.shape.exit == Float(start), "limb \(limb.id)")
+            compared += 1
+            if inside > 3 { leapt += 1 }
+        }
+        #expect(compared > 200 && leapt > 50 && hidden > 0, "\(compared) \(leapt) \(hidden)")
+    }
 }

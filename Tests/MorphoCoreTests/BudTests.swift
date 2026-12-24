@@ -65,6 +65,13 @@ import simd
         #expect(life.mostBuds > 0)
     }
 
+    /// Buds are counted among the living, and now and then many of them rest at once. What has begun to grow keeps to the budget at all times.
+    @Test(arguments: 0..<3) func whatIsAwakeKeepsToTheBudget(index: Int) async {
+        let life = await Self.lives.value[index], most = life.stats.map { $0.living - $0.buds }.max()!
+        #expect(most < 11 * Self.settings[index].maxLiving / 10, "\(most)")
+        #expect(most > Self.settings[index].maxLiving / 2)
+    }
+
     @Test(arguments: 0..<3) func newGrowthGoesOnAtTheLimit(index: Int) async {
         let life = await Self.lives.value[index].stats
         for start in stride(from: 800, to: 2400, by: 200) {

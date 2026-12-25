@@ -142,7 +142,7 @@ extension Organism {
             membrane.hungAt = membrane.size
         }
         for handle in membrane.handles { veil.setRadius(membrane.ballRadius, of: handle) }
-        while case let count = membrane.handles.count, count < Membrane.ballLimit,
+        while case let count = membrane.handles.count, count < Membrane.ballLimit(config),
               case let s = Double(count + 1) * Membrane.ballSpacing * membrane.size, s <= membrane.rangeA.length {
             let middle = membraneGap(a, membrane.rangeA.start + s, b, membrane.rangeB.start + s).middle
             membrane.handles.append(veil.insert(position: middle, radius: membrane.ballRadius,
@@ -175,9 +175,9 @@ extension Organism {
 
 extension Membrane {
     /// Distance between balls, at size 1, and how many there are at most: enough for the
-    /// longest that `SimConfig.membraneLength` allows by default.
+    /// longest that `SimConfig.membraneLength` allows, and never fewer than by default.
     static let ballSpacing = 1.5
-    static let ballLimit = 8
+    static func ballLimit(_ config: SimConfig) -> Int { max(8, Int(config.membraneLength / ballSpacing)) }
     /// Young and failing membranes are hardly in the way.
     var ballRadius: Double { 0.4 * size * vitality }
 }

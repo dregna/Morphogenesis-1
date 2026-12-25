@@ -12,8 +12,8 @@ import simd
 ///
 /// Every load also fades out toward the tip, over a few times the radius that it calls
 /// for. A limb that stops growing right where it bore a child thus ends in a fine tip,
-/// however stout the child becomes. In lives with a `Succession` it does so beyond the
-/// joint, so that the joint itself is never slighter than the child.
+/// however stout the child becomes. In lives with a `Succession` it narrows beyond the joint,
+/// or is rounded off where it ends too soon for that, so that the joint holds the child.
 struct Taper: Equatable {
     /// What a child asks its parent to carry.
     struct Support: Equatable {
@@ -38,8 +38,8 @@ struct Taper: Equatable {
     private let reach: Double?
     /// From which radius on its girth levels off, and by how much more it can still gain; nil for limbs that do not.
     private let level: SIMD2<Double>?
-    /// Whether a load is carried in full right up to its joint, however soon beyond it the limb ends. Else a limb that stops where it bore
-    /// a child holds it by a thread. Follows from the settings: only lives with a `Succession` have it.
+    /// Whether a load is carried right up to its joint, however soon beyond it the limb ends, see `end`. Else a limb that stops where it
+    /// bore a child holds it by a thread. Follows from the settings: only lives with a `Succession` have it.
     private let holdsToTheJoint: Bool
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
@@ -101,18 +101,37 @@ struct Taper: Equatable {
                 guard x > 0 else { break }
                 area *= x * x * (3 - 2 * x)
             }
-            // As a radius this is R·x(2 − x) with x = distance / 3R. It rises with R as
-            // well as with the distance, so neither growth nor a new load thins the limb,
-            // and its slope is at most 2/3 for any load.
-            let fade = holdsToTheJoint ? min(support.fade, length - support.attachS) : support.fade
-            if behindTip < fade {
-                let x = behindTip / fade
-                area *= pow(x * (2 - x), pipeExponent)
+            if behindTip < support.fade {
+                if holdsToTheJoint {
+                    area *= pow(Self.end(behindTip, joint: length - support.attachS, load: support.fade / Self.fadeRatio), pipeExponent)
+                } else {
+                    // As a radius this is R·x(2 − x) with x = distance / 3R. It rises with R as
+                    // well as with the distance, so neither growth nor a new load thins the limb,
+                    // and its slope is at most 2/3 for any load.
+                    let x = behindTip / support.fade
+                    area *= pow(x * (2 - x), pipeExponent)
+                }
             }
             total += area
         }
         return total
     }
+
+    /// The share of the radius R = `load` that is there at `distance` behind the tip, where the joint is `joint` behind it.
+    ///
+    /// It is made of two parts, joined as 1 − (1 − a)(1 − b). The one narrows as in other lives, but over the way from the
+    /// joint to the tip if that is less than 3R, and over no less than R, so that it reaches back past a joint close to the end.
+    /// The other is a round cap from the joint to the tip, which carries `held` of the load. Neither falls as the limb grows,
+    /// nor their radius as the load does, so that nothing thins the limb. Far from a joint the slope is nearly that of
+    /// other lives; the closer the limb ends beyond one, the blunter it is, with no bound.
+    private static func end(_ distance: Double, joint: Double, load: Double) -> Double {
+        func round(_ x: Double) -> Double { x < 1 ? x * (2 - x) : 1 }
+        let narrowing = round(distance / min(max(joint, load), fadeRatio * load))
+        let cap = distance < joint ? held * round(distance / joint) : held
+        return 1 - (1 - narrowing) * (1 - cap)
+    }
+    /// Share of a load that the joint carries however soon beyond it the limb ends.
+    private static let held = 0.85
 
     /// Prepares to carry a child. One that emerges from a scar uses the tissue there.
     mutating func addSupport(for child: Int, attachS: Double) {

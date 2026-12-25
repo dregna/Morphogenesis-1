@@ -53,22 +53,22 @@ struct SuccessionTests {
     @Test func theLeadPassesOnAndTheOldWithers() {
         let organism = Organism(seed: 1, config: .endless), config = organism.config
         var leads: [BranchID] = [0], milestones: [BranchID: Int] = [:], heirs = 0
-        var before: [BranchID: [Double]] = [:], lastSeen: [BranchID: (Double, Bool)] = [:], histories = 0
+        var before: [BranchID: [Double]] = [:], lastSeen: [BranchID: (Double, Bool)] = [:]
         let frontStep = config.succession!.pace * config.growthVelocity * Double(config.economyInterval) * config.timeStep
+        // The last that can be left of a withered limb: a horn as long as the front goes in one step, and beyond its stump a rounded
+        // end no longer than that, see `Surface.radius` and `Surface.stubLength`.
+        let lastBit = stride(from: 0, through: 1, by: 0.01).map { x in
+            (config.growthRadius + Surface.hornSlope * frontStep * (1 + x)) * (1 - x * x * (3 - 2 * x))
+        }.max()!
+        #expect(lastBit < 0.23)
         while organism.time < 4400 {
             let known = organism.branches.last!.id
             organism.advance(ticks: config.economyInterval)
             let root = organism.root
-            if root.id != leads.last {
-                leads.append(root.id)
-                if let forebear = root.forebear.flatMap({ organism.branch(id: $0) }), !forebear.mutations.isEmpty {
-                    histories += 1
-                    #expect(organism.mutationHistory(of: root.id).contains { $0.branch == forebear.id }, "the lead passes on, descent does not end")
-                }
-            }
+            if root.id != leads.last { leads.append(root.id) }
             // Nothing vanishes that could be seen, but for the last bit of a horn over which the front of withering goes in one step.
             for (id, (thick, isHead)) in lastSeen where organism.branch(id: id) == nil {
-                #expect(thick < 0.03 || isHead && thick < config.growthRadius + Surface.hornSlope * frontStep, "limb \(id) was \(thick) thick when it was last seen")
+                #expect(thick < 0.03 || isHead && thick < lastBit, "limb \(id) was \(thick) thick when it was last seen")
             }
             lastSeen = [:]
             for branch in organism.branches where !branch.isLiving { lastSeen[branch.id] = (branch.nodeRadii.max() ?? 0, branch.mother == nil) }
@@ -112,7 +112,6 @@ struct SuccessionTests {
         }
         #expect(leads.count >= 4)
         #expect(leads == leads.sorted())
-        #expect(histories > 0)
         #expect(organism.branch(id: 0) == nil, "nothing is left of the beginning")
         #expect(heirs >= leads.count)
         #expect(milestones[0]! >= 7)
@@ -124,10 +123,24 @@ struct SuccessionTests {
     /// of those every 10 s from 1500 s on, or one of those every 100 s where the volume is measured.
     @Test func theBodyIsRichAndHoldsTogether() {
         let organism = Organism(seed: 396_631_521, config: .endless)
+        var tissue: [BranchID: [Double]] = [:], lastPlaces: [BranchID: [Double]] = [:]
         var density = 0.0, stout = 0.0, looks = 0.0, living: [Double] = [], hungry = 0.0, width = 0.0
         while organism.time < 3500 {
             organism.advance(ticks: 100)
             expectNothingHangsFree(organism)
+            // No structure thins, whatever grows, stops or loads it. Decay and withering are apart from this, see `Surface`.
+            var now: [BranchID: [Double]] = [:]
+            for branch in organism.branches where branch.isLiving && branch.length > 0 {
+                now[branch.id] = stride(from: 0, through: branch.length, by: max(0.1, branch.length / 40)).map { $0 }
+            }
+            for (id, radii) in tissue {
+                guard let branch = organism.branch(id: id), branch.isLiving, let places = lastPlaces[id] else { continue }
+                for (s, radius) in zip(places, radii) {
+                    #expect(branch.taper.radius(at: s) > 0.999 * radius, "limb \(id) thins from \(radius) at \(s) of \(branch.length)")
+                }
+            }
+            lastPlaces = now
+            tissue = Dictionary(uniqueKeysWithValues: now.map { id, places in (id, places.map(organism.branch(id: id)!.taper.radius)) })
             guard organism.time > 1500 else { continue }
             living.append(Double(organism.stats.living))
             if organism.root.vigor <= 0.6 { hungry += 1 }
@@ -171,20 +184,77 @@ struct SuccessionTests {
         }
     }
 
-    /// However soon beyond a joint a limb ends, the joint is no slighter than what it carries. Limbs of earlier lives narrow there.
-    @Test func aJointIsAsStoutAsTheChild() {
-        func joint(_ config: SimConfig) -> Double {
-            var taper = Taper(scale: 0.4, config: config)
-            taper.length = 2.17
-            taper.addSupport(for: 0, attachS: 2.04)
-            while taper.strengthen(consolidation: 1, area: { _ in pow(1.1, config.pipeExponent) }) {}
-            #expect(taper.radius(at: 2.17) == taper.tipRadius)
-            let radii = stride(from: 0, through: 2.17, by: 0.01).map(taper.radius)
-            #expect(zip(radii, radii.dropFirst()).allSatisfy { $0 >= $1 })
-            return taper.radius(at: 2.04)
+    /// Descent does not end where an heir is let go, though it then has no parent any more. In a life the last of the limb that it
+    /// stood on goes in that same step, so this looks in between: when the front has passed, and before what has withered is cleared away.
+    @Test func historyGoesOnPastAnHeirThatWasLetGo() throws {
+        var config = SimConfig.endless
+        // By the same rules, but limbs last for less and the body is small.
+        config.maxLiving = 300
+        (config.succession!.span, config.succession!.notice, config.succession!.foresight) = (900, 300, 400)
+        let organism = Organism(seed: 1, config: config)
+        let turn = Double(config.economyInterval) * config.timeStep
+        let step = config.succession!.pace * config.growthVelocity * turn
+        var seen = false
+        while !seen, organism.time < 4000 {
+            organism.advance(ticks: config.economyInterval)
+            for head in organism.branches where head.mother == nil && !head.mutations.isEmpty {
+                guard let id = head.successor, let heir = organism.branch(id: id), heir.attachS - head.rear < 2 * step else { continue }
+                organism.wither(for: 2 * turn)
+                guard heir.parent == nil else { continue }
+                let before = organism.mutationHistory(of: head.id).map(\.branch)
+                #expect(before.contains(head.id))
+                #expect(organism.mutationHistory(of: heir.id).map(\.branch) == before + heir.mutations.map { _ in heir.id })
+                for child in heir.children { #expect(organism.mutationHistory(of: child).map(\.branch).starts(with: before)) }
+                seen = true
+            }
         }
-        #expect(joint(.endless) >= 1.1)
-        #expect(joint(.standard) < 0.3)
+        #expect(seen, "no heir of a mutated limb was let go")
+    }
+
+    /// However soon beyond a joint a limb ends, the joint holds what it carries, and the end is round. Limbs of earlier lives narrow there.
+    @Test(arguments: [(0.02, 1.1), (0.13, 1.1), (0.19, 1.34), (0.5, 0.8), (1.5, 0.8), (6, 0.8)])
+    func aJointHoldsTheChildAndTheEndIsRound(beyond: Double, child: Double) {
+        func limb(_ config: SimConfig) -> Taper {
+            var taper = Taper(scale: 0.4, config: config)
+            taper.length = 2 + beyond
+            taper.addSupport(for: 0, attachS: 2)
+            while taper.strengthen(consolidation: 1, area: { _ in pow(child, config.pipeExponent) }) {}
+            #expect(taper.radius(at: taper.length) == taper.tipRadius)
+            let radii = (0...400).map { taper.radius(at: taper.length * Double($0) / 400) }
+            #expect(zip(radii, radii.dropFirst()).allSatisfy { $0 >= $1 - 1e-12 })
+            return taper
+        }
+        let taper = limb(.endless)
+        #expect(child <= 1.25 * taper.radius(at: 2))
+        // It is round at the end: well on its way in at a quarter of the stretch beyond the joint.
+        if beyond > 0.1 { #expect(taper.radius(at: 2 + 0.75 * beyond) < 0.9 * taper.radius(at: 2)) }
+        // Where that stretch is short, the narrowing begins before the joint, about a radius from the end.
+        if beyond < 0.5 * child { #expect(taper.radius(at: 2) < 0.95 * taper.radius(at: taper.length - child)) }
+        if beyond < child { #expect(limb(.standard).radius(at: 2) < 0.75 * child) }
+    }
+
+    /// Neither as the limb grows on beyond the joint, nor as its child grows stouter, does it thin anywhere.
+    @Test func nothingThinsALimbAboutAJoint() {
+        let config = SimConfig.endless
+        var taper = Taper(scale: 0.4, config: config)
+        taper.length = 2.001
+        taper.addSupport(for: 0, attachS: 2)
+        var before: [Double] = []
+        func look(_ what: String) {
+            let radii = (0...300).map { taper.radius(at: min(Double($0) / 100, taper.length)) }
+            #expect(zip(before, radii).allSatisfy { $0 <= $1 + 1e-12 }, "\(what) thins a limb of \(taper.length)")
+            before = radii
+        }
+        var child = 0.1
+        for step in 0..<300 {
+            if step % 3 == 0 { child += 0.02 }
+            while taper.strengthen(consolidation: 1, area: { _ in pow(child, config.pipeExponent) }) {}
+            look("a load")
+            taper.length += step < 100 ? 0.002 : 0.03
+            // Beyond the former end there is only more.
+            before = before.enumerated().map { Double($0.offset) / 100 < taper.length - 0.03 ? $0.element : 0 }
+            look("growth")
+        }
     }
 
     /// A leading axis gathers all along its length, so its tip costs no more the longer it is.
@@ -192,7 +262,7 @@ struct SuccessionTests {
         let organism = Organism(seed: 3, config: .endless)
         organism.advance(ticks: 6000)
         for branch in organism.branches {
-            #expect(organism.supplyDistance(of: branch) == (branch.isLeading ? 0 : branch.axisDistance + branch.length))
+            #expect(organism.supplyDistance(of: branch) == (branch.isLeading ? 0 : branch.axisDistance + branch.standingLength))
         }
     }
 

@@ -308,7 +308,7 @@ final class LimbForm {
         record.pathDistance = Float(branch.pathDistanceAtBase - origin.path)
         record.scale = Float(branch.scale)
         record.state = UInt32(branch.state.rawValue)
-        record.generation = UInt32(branch.generation)
+        record.generation = UInt32(clamping: branch.generation)
         (record.lifeTick, record.lifeTicks) = (SceneClock.tick(tick - lengthTicks), Float(Self.lifeEase))
         (record.lifeBefore, record.life) = (lifeBefore, life)
         record.seed = UInt32(truncatingIfNeeded: (UInt64(truncatingIfNeeded: id) &+ 1) &* 0x9E37_79B9_7F4A_7C15 >> 32)

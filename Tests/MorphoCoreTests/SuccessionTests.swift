@@ -419,14 +419,17 @@ struct SuccessionTests {
     }
 
     /// A body moves on by some three million units in a year. The same body that far away, with the same water about it, must sense,
-    /// touch and hang its sheets as it would have here.
-    @Test func aLifeGoesOnAsWellFarAway() {
+    /// touch and hang its sheets as it would have here. A limb that is torn between two ways may go by the last digit: one does so in this life, wherever it
+    /// is put. So a third body, moved by as little as can be, tells how much comes of rounding alone.
+    @Test func aLifeGoesOnAsWellFarAway() throws {
         // A multiple of the 200 units after which the cells of the water come again. The body then lies across a corner at which
         // eight blocks of the hash meet.
         let shift = SIMD3<Double>(59, -27, 5) * 51_200
-        let lives = (0..<2).map { _ in Organism(seed: 1, config: .endless) }
-        for life in lives { life.advance(ticks: 20_000) }
+        let grown = Organism(seed: 1, config: .endless), aside = SIMD3<Double>(200, 0, 0)
+        grown.advance(ticks: 20_000)
+        let file = PersistenceTests.bytes(of: grown), lives = try (0..<3).map { _ in try SaveFile.decode(file).organism }
         lives[1].move(by: shift)
+        lives[2].move(by: aside)
         #expect(lives[0].membranes.count > 20 && lives[0].fans.count > 20)
         let births = lives[0].events.count(of: .branch)
         for life in lives { life.advance(ticks: 1000) }
@@ -435,10 +438,12 @@ struct SuccessionTests {
         #expect(lives[0].branches.map(\.contact) == lives[1].branches.map(\.contact))
         #expect(lives[0].membranes.map(\.id) == lives[1].membranes.map(\.id) && lives[0].fans.map(\.id) == lives[1].fans.map(\.id))
         #expect(zip(lives[0].membranes, lives[1].membranes).allSatisfy { abs($0.size - $1.size) < 1e-3 })
-        let strays = zip(lives[0].branches, lives[1].branches).map {
-            simd_distance($0.sample(at: $0.length).position + shift, $1.sample(at: $1.length).position)
+        func strays(_ other: Organism, _ shift: SIMD3<Double>) -> [Double] {
+            zip(lives[0].branches, other.branches).map { simd_distance($0.sample(at: $0.length).position + shift, $1.sample(at: $1.length).position) }.sorted()
         }
-        #expect(strays.max()! < 1e-3)
+        let far = strays(lives[1], shift), near = strays(lives[2], aside)
+        #expect(far.filter { $0 > 1e-3 }.count <= far.count / 200, "\(far.filter { $0 > 1e-3 }.count) of \(far.count)")
+        #expect(far.last! < 1e-3 + 2 * near.last!, "\(far.last!), and \(near.last!) by rounding alone")
     }
 
     @Test func theSameSeedGivesTheSameLife() {

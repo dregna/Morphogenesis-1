@@ -54,7 +54,7 @@ extension RenderTests {
                 let a = pixels(try Offscreen.render(renderers[0], pose: view, light: noon, simTime: lives[0].time))
                 let b = pixels(try Offscreen.render(renderers[1], pose: there, light: noon, simTime: lives[1].time)), apart = difference(a, b)
                 print("far picture \(name), \(round): \(100 * apart.far)% of pixels by more than 8, mean \(apart.mean)")
-                #expect(apart.far < 0.002 && apart.mean < 0.1, "\(name): \(apart)")
+                #expect(apart.far < 0.0001 && apart.mean < 0.002, "\(name): \(apart)")
                 #expect(a.max()! > 150)
             }
             // It grows on, and what has changed is sent alone.

@@ -33,16 +33,31 @@ private final class SheetReader {
             rest.arc = rest.isB ? onB : onA;
             result[id] = float4(sheetHue(sheet, rest, spot.x, spot.y, flows, look), hueAt(a, onA, flowAt(a, onA).path, look), hueAt(b, onB, flowAt(b, onB).path, look), 0);
         }
+
+        /// How far out the margin is there, and in y how far apart the ribs of the fan are on average.
+        kernel void readEdge(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                             const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                             const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                             const device float4 *spots [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device float4 *result [[buffer(9)]],
+                             constant LookUniforms &look [[buffer(10)]], const device SheetPosts *posts [[buffer(12)]]) {
+            Limbs limbs = { records, shapes, girths, origins, frame };
+            float4 spot = spots[id];
+            uint index = uint(spot.z);
+            float gap = 0;
+            for (int k = 0; k < ribCount - 1; k++) gap += posts[index].widths[k] / (ribCount - 1);
+            result[id] = float4(edgeAt(limbs, sheetAt(sheets[index], frame, posts + index), spot.x, look), gap, 0, 0);
+        }
         """
 
     let renderer: Renderer
-    private let rest: MTLComputePipelineState, hue: MTLComputePipelineState, pipelines: SheetPipelines
+    private let rest: MTLComputePipelineState, hue: MTLComputePipelineState, edge: MTLComputePipelineState, pipelines: SheetPipelines
 
     init(device: MTLDevice) throws {
         renderer = try Renderer(device: device)
         let library = try ShaderLibrary.make(device: device, appending: Self.kernel)
         rest = try device.makeComputePipelineState(function: library.makeFunction(name: "readRest")!)
         hue = try device.makeComputePipelineState(function: library.makeFunction(name: "readHue")!)
+        edge = try device.makeComputePipelineState(function: library.makeFunction(name: "readEdge")!)
         pipelines = try SheetPipelines(device: device, library: library)
     }
 
@@ -105,8 +120,33 @@ private final class SheetReader {
         }
     }
 
+    /// As the kernel `readEdge` tells them, in a body without energy.
+    func edges(_ spots: [SIMD4<Float>]) throws -> [SIMD4<Float>] {
+        let store = renderer.sheetStore, device = renderer.device
+        let all = store.sheets.map { SheetItem(sheet: UInt32($0.index)) }, flows = [LimbFlow](repeating: LimbFlow(), count: renderer.store.indexCount)
+        let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
+        let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!
+        let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        let input = device.makeBuffer(bytes: spots, length: spots.count * 16)!
+        return try work(spots.count, SIMD4<Float>.self) { encoder, _ in
+            var look = LookUniforms(LookConfig())
+            encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
+            encoder.setBuffer(flowBuffer, offset: 0, index: 11)
+            encoder.setBuffer(posts, offset: 0, index: 12)
+            let group = MTLSize(width: 32, height: 1, depth: 1)
+            encoder.setBuffer(sheets, offset: 0, index: 5)
+            encoder.setComputePipelineState(pipelines.posts)
+            encoder.dispatchThreads(MTLSize(width: all.count, height: 1, depth: 1), threadsPerThreadgroup: group)
+            encoder.setBuffer(input, offset: 0, index: 5)
+            encoder.setComputePipelineState(edge)
+            encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: group)
+        }
+    }
+
     /// For each item the places on its axis. With `ownFlows` the energy is that of the organism, or else the same everywhere.
-    func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0, look config: LookConfig = LookConfig(), ownFlows: Bool = false) throws -> [ArraySlice<StrandPoint>] {
+    /// `records` are sheets to take in place of those of the organism, by their indices.
+    func strands(_ items: [StrandItem], points: Int = 32, power: Float = 0, beatPart: Float = 0, look config: LookConfig = LookConfig(), ownFlows: Bool = false,
+                 records: [SheetRecord]? = nil) throws -> [ArraySlice<StrandPoint>] {
         let store = renderer.sheetStore, device = renderer.device
         let all = store.sheets.map { SheetItem(sheet: UInt32($0.index)) }
         let sheets = device.makeBuffer(bytes: all, length: all.count * MemoryLayout<SheetItem>.stride)!
@@ -114,7 +154,9 @@ private final class SheetReader {
         let posts = device.makeBuffer(length: store.usedIndices * MemoryLayout<SheetPosts>.stride)!
         let flows = ownFlows ? renderer.store.flows(at: frame) : [LimbFlow](repeating: LimbFlow(start: 0, exit: 0, ahead: 0, power: power, own: power, reach: 1, fade: 1), count: renderer.store.indexCount)
         let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        let others = records.map { device.makeBuffer(bytes: $0, length: $0.count * MemoryLayout<SheetRecord>.stride)! }
         let found = try work(items.count * (points + 1), StrandPoint.self) { encoder, _ in
+            if let others { encoder.setBuffer(others, offset: 0, index: 7) }
             var frame = frame
             frame.beatPart = beatPart
             encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
@@ -566,6 +608,54 @@ extension RenderTests {
             let turns = zip(steps, steps.dropFirst()).map { a, b in acos(min(max(simd_dot(simd_normalize(a), simd_normalize(b)), -1), 1)) }
             #expect(turns.max()! < 0.9, "\(turns)")
         }
+    }
+
+    /// Threads grow with their sheets: none is there all at once, or gone, when a fan or a web passes a certain size.
+    @Test(.enabled(if: hasGPU, noGPU)) func threadsGrowOutOfTheMargin() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
+        try reader.take(organism)
+        let store = reader.renderer.sheetStore, sheets = store.sheets.filter { $0.record.now.vitality > 0.5 }
+        let items = sheets.flatMap { sheet in
+            (0..<(sheet.key.isFan ? 13 : 4)).map { StrandItem(owner: UInt32(sheet.index), kind: sheet.key.isFan ? StrandItem.thread : StrandItem.webThread, index: UInt32($0), share: 1) }
+        }
+        let owners = sheets.flatMap { sheet in Array(repeating: sheet, count: sheet.key.isFan ? 13 : 4) }
+        var records = [SheetRecord](repeating: SheetRecord(), count: store.usedIndices), before: [Double]?
+        var leaps = (fan: 0.0, web: 0.0), longest = [Double](repeating: 0, count: items.count)
+        for step in 0...300 {
+            // How far they reach, by the distance of their ribs.
+            let size = 1 + 0.01 * Float(step)
+            for sheet in sheets {
+                var record = sheet.record
+                record.reaches = PerRib { _ in SIMD2(repeating: size * record.gauge) }
+                if !sheet.key.isFan { (record.lengthBefore, record.length) = (size * record.gauge, size * record.gauge) }
+                records[sheet.index] = record
+            }
+            let lengths = zip(try reader.strands(items, points: 16, records: records), owners).map { thread, owner -> Double in
+                let line = thread.map { $0.place.vector }
+                return zip(line, line.dropFirst()).reduce(0) { $0 + simd_distance($1.0, $1.1) } / Double(owner.record.gauge)
+            }
+            for index in items.indices {
+                longest[index] = max(longest[index], lengths[index])
+                let leap = abs(lengths[index] - (before?[index] ?? lengths[index]))
+                if owners[index].key.isFan { leaps.fan = max(leaps.fan, leap) } else { leaps.web = max(leaps.web, leap) }
+            }
+            before = lengths
+        }
+        // As many as there were, and at their full length.
+        #expect(zip(owners, longest).filter { $0.key.isFan && $1 > 1 }.count > 20 && zip(owners, longest).filter { !$0.key.isFan && $1 > 1 }.count > 20)
+        #expect(leaps.fan < 0.06 && leaps.web < 0.06, "\(leaps) of the distance of ribs at once")
+    }
+
+    /// The margin has no step where one gap between ribs ends and a wider or a narrower one begins.
+    @Test(.enabled(if: hasGPU, noGPU)) func marginsHaveNoStepAtRibs() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
+        try reader.take(organism)
+        let fans = reader.renderer.sheetStore.sheets.filter { $0.key.isFan && $0.record.now.vitality > 0.5 }
+        // On both sides of each rib, a ten-thousandth of a gap away.
+        let spots = fans.flatMap { fan in (1..<12).flatMap { rib in [-1e-4, 1e-4].map { SIMD4((Float(rib) + $0) / 12, 0, Float(fan.index), 0) } } }
+        let edges = try reader.edges(spots)
+        let steps = stride(from: 0, to: edges.count, by: 2).map { abs(edges[$0].x - edges[$0 + 1].x) / edges[$0].y }
+        #expect(fans.count > 15 && steps.max()! < 0.01, "\(steps.sorted().suffix(5)) of a gap")
     }
 
     /// A margin is a row of soft uneven scallops: nowhere does it run on as straight as if it had been cut.

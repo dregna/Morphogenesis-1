@@ -324,9 +324,9 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
             float4 h = chanceOf(sheet, int(item.index), 14);
             float reach = sheet.isFan ? fanLine(sheet, root.across).reach : sheet.length;
             float whole = look.threadLength * sheet.record.gauge * (0.4f + 1.2f * h.x * h.x) * smoothstep(1.0f, 3.0f, reach / sheet.record.gauge) * grown;
-            // Only from a point of the margin.
+            // Only from a point of the margin, and it grows as that does.
             int post = sheet.isFan ? int(item.index) : int(item.index) + 1;
-            if ((sheet.isFan && !isPost(sheet, post)) || pointAt(sheet, post) == 0) whole = 0;
+            whole *= sheet.isFan && !isPost(sheet, post) ? 0 : pointAt(sheet, post);
             float3 way = root.forth, axis = normalize(root.aside + 0.6f * (h.yzw - 0.5f)), place = root.place;
             float sign = h.y > 0.5f ? 1 : -1;
             for (int i = 0; i <= count; i++) {

@@ -267,7 +267,10 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         float4 h = chanceOf(sheet, posts.x, 4);
         x = pow(x, exp2(0.7f * (h.y - 0.5f)));
         float back = sagAt(x, pointAt(sheet, posts.x), pointAt(sheet, posts.y)) * (0.6f + 1.0f * h.x * h.x);
-        int own = min(int(place), ribCount - 2);
+        // From the middle of a gap to that of the next its width goes over into the other's, or the margin would have a step at the rib.
+        float middle = clamp(place - 0.5f, 0.0f, float(ribCount - 2));
+        int gap = min(int(middle), ribCount - 3);
+        float own = mix(sheet.posts->widths[gap], sheet.posts->widths[gap + 1], smoothstep(0.0f, 1.0f, middle - gap));
         // The points lie on one long line, from which no rib stands out by itself. Where some have been held up
         // the line turns inward, as softly.
         float near = 0.22f * line.reach, side = 1.7f / (ribCount - 1), most = 1.12f * line.reach;
@@ -278,7 +281,7 @@ float edgeAt(Limbs limbs, Sheet sheet, float across, constant LookUniforms &look
         // At both ends of the sheet it turns back toward the limb in a wide bow, and leaves the outermost ribs short.
         float inner = 1 - saturate(min(across, 1 - across) / 0.2f);
         reach *= 0.55f + 0.45f * sqrt(1 - inner * inner);
-        return reach - min(look.scallop * width * back + look.wave * sheet.posts->widths[own] * waveAt(sheet, place), 0.45f * reach);
+        return reach - min(look.scallop * width * back + look.wave * own * waveAt(sheet, place), 0.45f * reach);
     }
     float gap = sheet.posts->widths[0], x = 2 * across - 1, turn = acos(clamp(-x, -1.0f, 1.0f)) / M_PI_F * webScallops;
     float arch = sheet.record.kind == sheetFrill ? 0.2f : 0.5f;

@@ -396,6 +396,64 @@ extension RenderTests {
         #expect(awake > 4 && dormant > 100)
     }
 
+    /// The girths a frame is drawn with are those at rest times how much each place swells, and those of all other limbs unchanged. So it is
+    /// too when the body has outgrown the memory they were in.
+    @Test(.enabled(if: hasGPU, noGPU)) func swollenGirthsAreThoseAtRestAndALittleMore() throws {
+        let organism = grown(seed: 1, to: 600), device = try #require(MTLCreateSystemDefaultDevice()), renderer = try Renderer(device: device), store = renderer.store
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let breathing = try BreathingPass(device: device, library: ShaderLibrary.make(device: device))
+        var frame = FrameUniforms()
+        frame.focalPixels = 1e6
+        frame.tick = Int32(organism.tick + 1000)
+        let look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
+        let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        let awake = store.limbs.filter { flows[$0.index].stir > 0 }
+        let nodes = awake.flatMap { limb in (0..<(Int(limb.record.nodeCount) + 3)).map { (limb: limb, node: $0) } }
+        let places = nodes.map { SIMD4(Float($0.limb.index), (Float($0.node) - 1) * $0.limb.record.spacing, 0, 0) }
+        // At the moment at which one of them swells most.
+        let frames = (0..<128).map { part -> FrameUniforms in
+            (frame.beat, frame.beatPart) = (Int32(part / 16), Float(part % 16) / 16)
+            return frame
+        }
+        let all = try work(out: "found.x = swellAt(frame, records[uint(p.x)], flows[uint(p.x)], p.y, look);", for: places, frames: frames, of: renderer).map { $0.map(\.x) }
+        let moment = all.indices.max { all[$0].max()! < all[$1].max()! }!, swells = all[moment]
+        frame = frames[moment]
+        #expect(awake.count > 4 && awake.count < store.limbs.count && swells.max()! > 1.004)
+
+        for isLarger in [false, true] {
+            if isLarger { try store.girths.reserve(store.girths.capacity + 1, staging: store.staging) }
+            let bytes = breathing.bytes, commands = renderer.queue.makeCommandBuffer()!
+            store.staging.flush(into: commands)
+            try breathing.prepare(store, flows: flows)
+            #expect(breathing.bytes > bytes && breathing.bytes >= store.girths.buffer.length)
+            let swollen = breathing.encode(frame, store: store, flows: flows, flowBuffer: flowBuffer, look: look, into: commands, timer: nil)
+            #expect(swollen !== store.girths.buffer)
+            let length = store.girths.buffer.length, blit = commands.makeBlitCommandEncoder()!
+            let results = [store.girths.buffer, swollen].map { source -> MTLBuffer in
+                let copy = device.makeBuffer(length: length, options: .storageModeShared)!
+                blit.copy(from: source, sourceOffset: 0, to: copy, destinationOffset: 0, size: min(length, source.length))
+                return copy
+            }
+            blit.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            if let error = commands.error { throw error }
+            let count = length / MemoryLayout<NodeGirth>.stride
+            let girths = results.map { UnsafeBufferPointer(start: $0.contents().bindMemory(to: NodeGirth.self, capacity: count), count: count) }
+            var isSwollen = [Bool](repeating: false, count: count), worst: Float = 0
+            for (place, swell) in zip(nodes, swells) {
+                let slot = Int(place.limb.record.firstNode) + place.node, rest = girths[0][slot], now = girths[1][slot]
+                isSwollen[slot] = true
+                worst = max(worst, abs(now.before - swell * rest.before) / max(rest.before, 1e-6), abs(now.now - swell * rest.now) / max(rest.now, 1e-6))
+            }
+            #expect(worst < 1e-5, "\(worst) off")
+            let changed = store.limbs.filter { flows[$0.index].stir <= 0 }.flatMap { limb in
+                (0..<(Int(limb.record.nodeCount) + 3)).map { Int(limb.record.firstNode) + $0 }
+            }.filter { isSwollen[$0] || girths[0][$0].before != girths[1][$0].before || girths[0][$0].now != girths[1][$0].now }
+            #expect(changed.isEmpty, "\(changed.count) of limbs that are still")
+        }
+    }
+
     /// When a limb changes to another host its energy goes over from the one to the other, and so does that
     /// of all that grows on it. After that nothing is left of the change, as if the organism had just been loaded.
     @Test(.enabled(if: hasGPU, noGPU)) func energyDoesNotLeapToAnotherHost() throws {
@@ -441,15 +499,17 @@ extension RenderTests {
     @Test(.enabled(if: hasGPU, noGPU)) func skinIsTheSameMatterFromAfar() throws {
         for radius in [Float(0.1), 0.3, 1, 3] {
             let places = (0..<20_000).map { SIMD4(2 * Float.pi * (Float($0) * 0.618_034).truncatingRemainder(dividingBy: 1), 0.003 * radius * Float($0), radius, 0) }
-            func mean(_ reach: String) throws -> SIMD2<Float> {
-                let code = """
-                    Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { \(reach), \(reach) }, float2(0), 0.5f, 12345, look);
-                    found = { mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height)) * mix(0.55f, 1.0f, w.round), w.inside };
-                    """
-                return try work(out: code, for: places).reduce(.zero, +) / Float(places.count)
+            for aperture in [Float(0), 0.5, 1] {
+                func mean(_ reach: String) throws -> SIMD2<Float> {
+                    let code = """
+                        Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { \(reach), \(reach) }, float2(0), \(aperture), 12345, look);
+                        found = { mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height)) * mix(0.55f, 1.0f, w.round), w.inside };
+                        """
+                    return try work(out: code, for: places).reduce(.zero, +) / Float(places.count)
+                }
+                let near = try mean("1e-6f"), far = try mean("100.0f")
+                #expect(abs(near.x - far.x) < 0.08 && abs(near.y - far.y) < 0.1, "\(radius) at \(aperture): \(near) from near, \(far) from afar")
             }
-            let near = try mean("1e-6f"), far = try mean("100.0f")
-            #expect(abs(near.x - far.x) < 0.08 && abs(near.y - far.y) < 0.1, "\(radius): \(near) from near, \(far) from afar")
         }
     }
 

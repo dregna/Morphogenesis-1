@@ -31,6 +31,8 @@ enum StillPose {
     case young(Int), failing(Int)
     /// The tip of the n-th largest growing limb.
     case tip(Int)
+    /// The skin of the n-th largest limb half way along, straight from its clearest side, with so many units of the world across the picture.
+    case skin(Int, Double)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -44,7 +46,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -56,6 +58,10 @@ enum StillPose {
             return
         }
         let parts = text.split(separator: ":")
+        if parts.count == 3, parts[0] == "skin", let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
+            self = .skin(n, width)
+            return
+        }
         guard let name = parts.first, parts.count <= 2, let n = parts.count == 2 ? Int(parts[1]) : 0, n >= 0 else { return nil }
         switch name {
         case "whole": self = .whole
@@ -140,6 +146,26 @@ enum StillPose {
             let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }
                 + [limb.sample(at: limb.length).position + simd_normalize(limb.sample(at: limb.length).position - limb.sample(at: max(limb.length - 0.2 * limb.scale, 0)).position) * limb.scale]
             return Self.clearView(of: points, size: 1.3, in: organism, aspect: aspect)
+        case .skin(let n, let width):
+            let limb = Self.pick(n, organism.branches.filter { $0.length > 6 * $0.radius && $0.isLiving }, organism) { $0.radius * $0.length }
+            let here = limb.sample(at: 0.5 * limb.length), radius = limb.tissueRadius(at: 0.5 * limb.length), light = Renderer.usualLight
+            let ahead = simd_normalize(limb.sample(at: 0.52 * limb.length).position - here.position)
+            func value(_ out: SIMD3<Double>) -> Double {
+                // The nearest tissue on the way out, and light from the side.
+                let free = (1...24).map { step -> Double in
+                    let far = radius + 8 * radius * Double(step) / 24
+                    return (organism.nearestSurface(to: here.position + far * out, within: 2 * radius)?.distance ?? 2 * radius) - 0.4 * (far - radius)
+                }.min()!
+                return min(free / radius, 0.2) + 0.3 * (1 - abs(simd_dot(out, light) - 0.55))
+            }
+            let side = simd_normalize(simd_cross(ahead, abs(ahead.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0))), other = simd_cross(ahead, side)
+            let ways = (0..<48).map { index -> SIMD3<Double> in
+                let angle = Double(index) * .pi / 24
+                return cos(angle) * side + sin(angle) * other
+            }
+            let out = ways.max { value($0) < value($1) }!
+            let target = here.position + radius * out, distance = 0.5 * width / aspect / tan(35 * .pi / 360)
+            return Self.pose(from: target + distance * out, to: target)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }

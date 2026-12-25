@@ -88,6 +88,21 @@ import Testing
         }
     }
 
+    /// A film whose first frame comes late, as when a journey skips what comes before, begins with that frame and has all others in their time.
+    @Test func aFilmBeginsWithItsFirstFrame() throws {
+        try withFolder { folder in
+            let size = SIMD2(640, 360), film = try FilmFile(in: folder, named: "Late", size: size)
+            for index in 0..<30 { try film.add(picture(index, size), at: 40 + Double(index) / 30) }
+            #expect(abs(film.length - 29.0 / 30) < 1e-6)
+            let url = try #require(film.finish(at: 41))
+            #expect(abs((FilmFile.length(of: url) ?? 0) - 1) < 0.04, "\(FilmFile.length(of: url) ?? 0)")
+            for (time, frame) in [(0.01, 0), (0.05, 1), (0.52, 15), (0.98, 29)] {
+                let shown = bytes(try still(url, at: time))
+                #expect((0..<64).max { shown(SIMD2($0 * 10 + 5, 270)).x < shown(SIMD2($1 * 10 + 5, 270)).x }! == frame, "at \(time)")
+            }
+        }
+    }
+
     /// The grain that keeps the dark from falling into bands is the first thing that a coder saves on.
     @Test func theDarkKeepsItsGrain() throws {
         try withFolder { folder in

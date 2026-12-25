@@ -30,7 +30,7 @@ public final class SceneBuilder {
     private var hasToStartOver = false
 
     public func delta(from organism: Organism) -> SceneDelta {
-        let isDue = organism.tick - wholeTick >= renewal || hasToStartOver, isKnown = organism === self.organism
+        let isDue = organism.tick - wholeTick >= renewal || hasToStartOver || !origin.suits(organism), isKnown = organism === self.organism
         let retired = isKnown && !isDue ? organism.retiredBranches(since: revision) : nil
         let isWhole = retired == nil
         if isWhole {
@@ -38,6 +38,7 @@ public final class SceneBuilder {
             if !isKnown || organism.tick < tick { sheets = [:] }
             hasToStartOver = false
             wholeTick = organism.tick
+            origin = SceneOrigin(for: organism)
         }
         self.organism = organism
         let base = isWhole ? nil : revision, previousTick = isWhole ? nil : tick, sheetTick = isWhole && sheets.isEmpty ? nil : tick
@@ -51,7 +52,7 @@ public final class SceneBuilder {
 
         // The forms themselves.
         for branch in changed where forms[branch.id] == nil {
-            let form = LimbForm(branch, timeStep: organism.config.timeStep)
+            let form = LimbForm(branch, timeStep: organism.config.timeStep, origin: origin)
             forms[branch.id] = form
             if let mother = branch.parent { forms[mother]!.children.append(form) }
         }
@@ -93,7 +94,7 @@ public final class SceneBuilder {
         let updates = Set(known.keys).union(rerooted).union(reended).sorted().map { id in
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
-        return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep,
+        return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep, origin: origin,
                           limbs: updates, removed: removed, sheets: changedSheets, removedSheets: removedSheets)
     }
 
@@ -127,8 +128,8 @@ public final class SceneBuilder {
             sheets[key] = form
             return form
         }
-        var updates = webs.map { form(SheetKey(isFan: false, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick) }
-        updates += fans.map { form(SheetKey(isFan: true, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick) }
+        var updates = webs.map { form(SheetKey(isFan: false, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick, origin: origin.place) }
+        updates += fans.map { form(SheetKey(isFan: true, id: $0.id)).update(from: $0, in: organism, previousTick: previousTick, origin: origin.place) }
 
         var now: [BranchID: (share: Float, length: Float)] = [:]
         for fan in organism.fans where fan.place == .end {
@@ -181,7 +182,7 @@ public final class SceneBuilder {
         func visit(_ limb: LimbForm, depth: Int) {
             for child in limb.children {
                 if child.touchedIn != round {
-                    let base = SIMD3<Float>(child.positions[1]), region = Float(child.rooting.region)
+                    let base = SIMD3<Float>(child.positions[1] - origin.place), region = Float(child.rooting.region)
                     if leaves.contains(where: {
                         simd_distance($0.center, base) < region + $0.reach + $0.girth * LimbForm.excess + 0.01
                     }) { add(child) }
@@ -191,6 +192,7 @@ public final class SceneBuilder {
         }
         visit(form, depth: 1)
     }
+    private var origin = SceneOrigin()
     /// Counts the updates, so that a limb is added once in each.
     private var round = 0
 

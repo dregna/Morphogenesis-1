@@ -11,7 +11,7 @@ struct SolidTree: Sendable {
         /// third corner, and that for all of it.
         var c: SIMD4<Float>
         /// The limb, or a sheet's place in the list of sheets.
-        var owner: Int32
+        var owner: Int
         var kind: Kind
     }
 
@@ -55,6 +55,8 @@ struct SolidTree: Sendable {
     }
 
     private let solids: [Solid]
+    /// From where the places of the solids are seen. Everybody else's places are those in the world.
+    let origin: SIMD3<Double>
     /// A complete binary tree: the children of `n` are `2n + 1` and `2n + 2`. Its leaves hold `leafSize` solids each.
     private let boxes: [Box]
     private let firstLeaf: Int
@@ -62,7 +64,8 @@ struct SolidTree: Sendable {
 
     var count: Int { solids.count }
 
-    init(_ unsorted: [Solid]) {
+    init(_ unsorted: [Solid], origin: SIMD3<Double> = .zero) {
+        self.origin = origin
         // Along a curve that keeps neighbours together.
         var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
         let centers = unsorted.map { solid -> SIMD3<Float> in
@@ -103,6 +106,11 @@ struct SolidTree: Sendable {
         self.boxes = boxes
     }
 
+    /// The same solids as seen from the origin of the world, when their places are from `origin`.
+    func seen(from origin: SIMD3<Double>) -> SolidTree { SolidTree(self, origin: origin) }
+
+    private init(_ other: SolidTree, origin: SIMD3<Double>) { (solids, boxes, firstLeaf, self.origin) = (other.solids, other.boxes, other.firstLeaf, origin) }
+
     /// Every third bit of the result is one of the ten lowest of `x`.
     private static func spread(_ x: UInt32) -> UInt32 {
         var x = x & 0x3FF
@@ -116,9 +124,9 @@ struct SolidTree: Sendable {
     /// Without `padded`, the bare tissue counts.
     func nearest(to point: SIMD3<Double>, within limit: Double, padded: Bool = true) -> Nearest? {
         guard !solids.isEmpty, point.x.isFinite, point.y.isFinite, point.z.isFinite, !limit.isNaN else { return nil }
-        let place = SIMD3<Float>(point)
+        let place = SIMD3<Float>(point - origin)
         // However far it may search, it never gets to the leaves that hold nothing: these are infinitely far.
-        var best = Float(min(limit, 1e18)), found: (owner: Int32, kind: Kind, from: SIMD3<Float>)?
+        var best = Float(min(limit, 1e18)), found: (owner: Int, kind: Kind, from: SIMD3<Float>)?
         solids.withUnsafeBufferPointer { solids in
             boxes.withUnsafeBufferPointer { boxes in
                 withUnsafeTemporaryAllocation(of: (Int32, Float).self, capacity: 64) { stack in
@@ -149,7 +157,7 @@ struct SolidTree: Sendable {
         guard let found else { return nil }
         let offset = place - found.from, length = simd_length(offset)
         return Nearest(distance: Double(best), away: length > 1e-7 ? SIMD3<Double>(offset / length) : SIMD3(0, 1, 0),
-                       owner: Int(found.owner), kind: found.kind)
+                       owner: found.owner, kind: found.kind)
     }
 
     /// The distance to a solid's surface, and the place on its axis or in its plane that is nearest.
@@ -187,9 +195,9 @@ struct SolidTree: Sendable {
     }
 
     /// What a ray meets first: the limb, and the sheet before it, if any. `direction` is a unit vector.
-    func cast(from origin: SIMD3<Double>, along direction: SIMD3<Double>, within limit: Double) -> (limb: Hit?, sheet: Hit?) {
+    func cast(from start: SIMD3<Double>, along direction: SIMD3<Double>, within limit: Double) -> (limb: Hit?, sheet: Hit?) {
         guard !solids.isEmpty else { return (nil, nil) }
-        let from = SIMD3<Float>(origin), way = SIMD3<Float>(direction)
+        let from = SIMD3<Float>(start - origin), way = SIMD3<Float>(direction)
         // A ray along an axis must not divide by zero.
         let inverse = 1 / way.replacing(with: 1e-12, where: simd_abs(way) .< 1e-12)
         var limb = (distance: Float(limit), index: -1), sheet = (distance: Float(limit), index: -1)
@@ -234,13 +242,13 @@ struct SolidTree: Sendable {
         if limb.index >= 0 {
             let solid = solids[limb.index], point = from + limb.distance * way, axis = Self.distance(solid, point, padded: false).1
             let normal = point - axis, length = simd_length(normal)
-            hits.limb = Hit(distance: Double(limb.distance), normal: length > 0 ? SIMD3<Double>(normal / length) : -direction, owner: Int(solid.owner))
+            hits.limb = Hit(distance: Double(limb.distance), normal: length > 0 ? SIMD3<Double>(normal / length) : -direction, owner: solid.owner)
         }
         if sheet.index >= 0, sheet.distance < limb.distance {
             let solid = solids[sheet.index]
             let normal = simd_cross(solid.b.xyz - solid.a.xyz, solid.c.xyz - solid.a.xyz), length = simd_length(normal)
             let unit = length > 0 ? SIMD3<Double>(normal / length) : -direction
-            hits.sheet = Hit(distance: Double(sheet.distance), normal: simd_dot(unit, direction) > 0 ? -unit : unit, owner: Int(solid.owner))
+            hits.sheet = Hit(distance: Double(sheet.distance), normal: simd_dot(unit, direction) > 0 ? -unit : unit, owner: solid.owner)
         }
         return hits
     }

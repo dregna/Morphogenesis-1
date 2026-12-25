@@ -63,16 +63,21 @@ extension Organism {
     /// there as the fourth number. It is what the organism itself feels its limbs by, so it is at hand
     /// and costs little; the tissue between two points strays from the straight line by less than a
     /// tenth of the limb's `scale`.
-    public func outline(of branch: Branch) -> [SIMD4<Float>] {
+    /// The places are as seen from `origin`, and so as exact as they are near to it.
+    public func outline(of branch: Branch, from origin: SIMD3<Double> = .zero) -> [SIMD4<Float>] {
         var points: [SIMD4<Float>] = []
         points.reserveCapacity(branch.tissueHandles.count + 1)
         let surface = branch.surface
         for (index, handle) in branch.tissueHandles.enumerated() {
             let radius = surface.radius(at: Double(index * Branch.tissueStride) * branch.nodeSpacing)
-            points.append(SIMD4(SIMD3<Float>(tissue.position(of: handle)), Float(radius)))
+            points.append(SIMD4(SIMD3<Float>(tissue.position(of: handle) - origin), Float(radius)))
         }
         let tip = branch.sample(at: branch.length)
-        points.append(SIMD4(SIMD3<Float>(tip.position), Float(tip.radius)))
+        points.append(SIMD4(SIMD3<Float>(tip.position - origin), Float(tip.radius)))
         return points
     }
+
+    /// The middle of the block of space, 4096 units wide, in which the oldest limb begins: an origin near the body for all that is kept in single precision,
+    /// which goes with it wherever it grows. For a body near the origin it is the origin.
+    public var neighbourhood: SIMD3<Double> { (branches[0].line.origin.position / 4096).rounded(.toNearestOrAwayFromZero) * 4096 + 0 }
 }

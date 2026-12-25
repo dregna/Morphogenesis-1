@@ -26,9 +26,12 @@ struct SpatialHash {
         private static let nodeBits = 23
         /// No limb comes near so many nodes.
         static let nodeLimit = 1 << nodeBits
+        /// Fans go by names below zero.
+        private static let branchLimit = 1 << (63 - nodeBits)
 
         fileprivate static func name(branch: BranchID, node: Int) -> Int64 {
             precondition((0..<nodeLimit).contains(node), "node out of range")
+            precondition((-branchLimit..<branchLimit).contains(branch), "branch out of range")
             return Int64(branch) << nodeBits | Int64(node)
         }
     }

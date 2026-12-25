@@ -197,6 +197,15 @@ import simd
         #expect(BodyReport(of: Organism(seed: 1, config: ["torsion": 0.3].config)).traits == ["Torsion 250%"])
     }
 
+    /// After a year there have been thousands of generations, and after a long life more than there is memory for. Only those that are there are counted.
+    @Test func generationsAreCountedHoweverManyHaveBeen() {
+        let old = 1 << 42, counts = BodyReport.census([(old, true, false, 2), (old + 1, true, true, 3), (old + 2, true, true, 4), (old + 2, false, false, 5), (old + 9, false, false, 1), (old, true, false, 1)])
+        #expect(counts.deepest == old + 9 && counts.generation == old + 1)
+        #expect(counts.shares == [.init(generation: old, limbs: 2, energy: 3), .init(generation: old + 1, limbs: 1, energy: 3), .init(generation: old + 2, limbs: 1, energy: 4)])
+        // If nothing grows most of the living count.
+        #expect(BodyReport.census([(7, true, false, 1), (8, true, false, 1), (8, true, false, 1)]).generation == 8 && BodyReport.census([]).shares.isEmpty)
+    }
+
     @Test func theFramesOfTheLastSecondsAreKeptAndNoMore() {
         var frames = RecentFrames()
         for index in 0..<100_000 { frames.add(at: Double(index) / 100) }

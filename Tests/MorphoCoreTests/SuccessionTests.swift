@@ -447,34 +447,3 @@ struct SuccessionTests {
         #expect(lives[0].stateDigest() == lives[1].stateDigest())
     }
 }
-
-private extension Organism {
-    /// The same body elsewhere, and what waves there are in the water along with it.
-    func move(by shift: SIMD3<Double>) {
-        for branch in branches {
-            branch.move(by: shift)
-            for (index, handle) in branch.tissueHandles.enumerated() {
-                let node = index * Branch.tissueStride
-                Self.replace(handle, in: &tissue, at: branch.line.station(node).position, branch: branch.id, node: node)
-            }
-        }
-        for web in membranes {
-            for (index, handle) in web.handles.enumerated() {
-                Self.replace(handle, in: &veil, at: veil.position(of: handle) + shift, branch: web.id, node: index)
-            }
-        }
-        for fan in fans {
-            for (index, handle) in fan.handles.enumerated() {
-                Self.replace(handle, in: &veil, at: veil.position(of: handle) + shift, branch: -fan.id, node: index)
-            }
-        }
-        economy.environment.move(by: shift)
-    }
-
-    /// Whatever is put in after something was taken out gets the same handle.
-    static func replace(_ handle: SpatialHash.Handle, in hash: inout SpatialHash, at place: SIMD3<Double>, branch: Int, node: Int) {
-        let radius = hash.radius(of: handle)
-        hash.remove(handle)
-        #expect(hash.insert(position: place, radius: radius, branch: branch, node: node) == handle)
-    }
-}

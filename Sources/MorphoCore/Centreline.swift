@@ -130,6 +130,7 @@ struct Centreline: Equatable {
         spacing = try reader.double(in: 1e-6...1e3, "lattice spacing")
         count = try reader.count(ofSize: 12, "nodes")
         try reader.require(count >= 1, "a branch without nodes")
+        try reader.require(count <= Plausible.nodes, "number of nodes \(count)")
         let marks = 0..<(count - 1) / Self.stride + 1
         stations = try marks.map { _ in
             let position = try reader.vector3()

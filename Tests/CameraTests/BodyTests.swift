@@ -32,8 +32,8 @@ import simd
         for count in [0, 1, 3, 4, 5, 70, 400] {
             let solids = (0..<count).map { index -> SolidTree.Solid in
                 let a = point(10), b = a + point(2), c = a + point(2)
-                return index % 3 == 0 ? .init(a: SIMD4(SIMD3<Float>(a), 0), b: SIMD4(SIMD3<Float>(b), 0), c: SIMD4(SIMD3<Float>(c), 0), owner: Int32(index), kind: .sheet)
-                    : .init(a: SIMD4(SIMD3<Float>(a), 0.3), b: SIMD4(SIMD3<Float>(b), 0.3), c: .zero, owner: Int32(index), kind: .limb)
+                return index % 3 == 0 ? .init(a: SIMD4(SIMD3<Float>(a), 0), b: SIMD4(SIMD3<Float>(b), 0), c: SIMD4(SIMD3<Float>(c), 0), owner: index, kind: .sheet)
+                    : .init(a: SIMD4(SIMD3<Float>(a), 0.3), b: SIMD4(SIMD3<Float>(b), 0.3), c: .zero, owner: index, kind: .limb)
             }
             let tree = SolidTree(solids), alone = solids.map { SolidTree([$0]) }
             for _ in 0..<60 {

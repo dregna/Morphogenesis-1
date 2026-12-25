@@ -119,7 +119,7 @@ extension RenderTests {
             }
             """)
         let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "workOut")!)
-        var look = LookUniforms(look)
+        var look = LookUniforms(look, path: renderer?.store.origin.path ?? 0)
         return try frames.map { frame in
             var frame = frame
             let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!

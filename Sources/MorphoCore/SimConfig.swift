@@ -233,7 +233,10 @@ public struct SimConfig: Codable, Equatable {
         return config
     }()
 
-    /// What lives are born with now. `SimConfig()` is what they were born with at first.
+    /// What the application begins new lives with. A life that has begun keeps what it was born with.
+    public static let forNewLives = endless
+
+    /// What lives with one trunk were last born with. `SimConfig()` is what they were born with at first.
     public static let standard: SimConfig = {
         var config = SimConfig()
         config.founderReach = 55

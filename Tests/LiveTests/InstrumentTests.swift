@@ -36,7 +36,7 @@ import simd
     private var dials: [any Dial] { LookDial.all + LifeDial.all + [SpeedDial.life, .camera] }
 
     @Test func nothingTurnedIsExactlyWhatItIsWithoutDials() {
-        #expect(DialPositions().look == LookConfig() && DialPositions().config == SimConfig.standard)
+        #expect(DialPositions().look == LookConfig() && DialPositions().config == SimConfig.forNewLives)
         for dial in dials {
             #expect(dial.range.contains(dial.usual) && dial.value(at: dial.place(of: dial.usual)) == dial.usual, "\(dial.id)")
             #expect(!dial.title.isEmpty && !dial.help.isEmpty && !dial.text(dial.usual).isEmpty)
@@ -62,7 +62,7 @@ import simd
         var configs: [SimConfig] = []
         for dial in LifeDial.all {
             let config = [dial.id: dial.range.upperBound].config
-            #expect(config != .standard && !configs.contains(config) && dial.value(in: config) == dial.range.upperBound, "\(dial.id)")
+            #expect(config != .forNewLives && !configs.contains(config) && dial.value(in: config) == dial.range.upperBound, "\(dial.id)")
             configs.append(config)
         }
         #expect(LifeDial.all[0].text(5) == "5, 8, 13, …" && LifeDial.all[0].text(7) == "13, 21, 34, …")
@@ -232,6 +232,36 @@ import simd
         let whole = trace()
         #expect(whole.count == gone.generation + 1 && whole.first?.state == "gone" && whole.last?.parent == nil)
         for limb in whole { #expect(!ResearchText.line(for: limb).what.isEmpty && !ResearchText.line(for: limb).details.contains(" nan")) }
+    }
+
+    /// In a life without a centre what bore the living has long withered away, and may stand between limbs that are still there. The way leads through both.
+    @Test func theWayBackLeadsPastWhatHasWitheredAway() throws {
+        var config = SimConfig.endless
+        (config.succession!.span, config.succession!.notice, config.succession!.foresight, config.succession!.heirIndex) = (500, 150, 220, 7)
+        (config.yolk, config.environmentSupply, config.latticeSpacing, config.persistenceAfterDeath, config.decayTime) = (120, 6, 0.2, 30, 200)
+        let organism = Organism(seed: 1, config: config)
+        while organism.branch(id: 0) != nil, organism.time < 3500 { organism.advance(ticks: 500) }
+        organism.advance(ticks: 500)
+        try #require(organism.branch(id: 0) == nil)
+        let records = organism.drainArchive(), deepest = organism.branches.max { $0.generation < $1.generation }!
+        let here = Ancestor.line(of: deepest.id, in: organism)
+        #expect(here.last!.parent != nil && here.last!.generation > 0, "the records go on from there")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trace " + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder); try? FileManager.default.removeItem(at: folder.appendingPathExtension("settings.json")) }
+        let keeper = LifeKeeper(store: SaveStore(directory: folder), settings: .beside(folder)), runner = SimulationRunner(organism: organism, life: UUID())
+        keeper.note(records, life: runner.life)
+        let saved = DispatchSemaphore(value: 0)
+        keeper.keep(runner, as: .autosave, camera: nil, render: nil) { _ in saved.signal() }
+        saved.wait()
+        for id in [deepest.id, records.max { $0.generation < $1.generation }!.id] {
+            let done = DispatchSemaphore(value: 0)
+            var line: [Ancestor] = []
+            keeper.trace(id, of: runner) { line = $0; done.signal() }
+            done.wait()
+            #expect(line.first?.id == id && line.last?.id == 0 && line.last?.parent == nil && line.count == line[0].generation + 1)
+            for (limb, parent) in zip(line, line.dropFirst()) { #expect(limb.parent == parent.id && limb.generation == parent.generation + 1) }
+        }
     }
 
     /// Research looks on: the same organism comes of it, to the last bit, whether it is watched or not and whatever is turned on the picture.

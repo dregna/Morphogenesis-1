@@ -243,7 +243,7 @@ import Testing
         // Whoever stops it gets what there is.
         var asked = 0
         let early = Nursery.begin(seed: 9, .continuum) { asked += 1; return asked < 5 }.organism
-        #expect(early.tick == 64 && early.stateDigest() == grown(seed: 9, ticks: 64).stateDigest())
+        #expect(early.tick == 64 && early.stateDigest() == grown(seed: 9, ticks: 64, config: .forNewLives).stateDigest())
     }
 
     @Test func missedTimeIsBounded() {

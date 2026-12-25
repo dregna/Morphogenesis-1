@@ -7,7 +7,7 @@ import simd
 
 /// `still`: pictures of one organism, and what they cost.
 struct StillCommand {
-    private var seed: UInt64 = 1
+    private var config = SimConfig.standard, seed: UInt64 = 1
     private var age = 600.0
     private var file: URL?
     private var profile = RenderProfile.interactive
@@ -25,7 +25,7 @@ struct StillCommand {
     private var frames = 1, turn = 0.0, step = 0
 
     static let usage = """
-        morpho-tool still [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
+        morpho-tool still [--seed N] [--life standard|endless] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition]
                           [--size WxH] [--time FRAMES] [--passes yes|no]
                           [--palette NAME] [--look FILE.json] [--light X,Y,Z] [--without shadows|occlusion|lens|bloom|hairs|sheets|filaments]
                           [--frames N] [--turn DEGREES] [--step TICKS] --pose POSE --out FILE.png [--pose POSE --out FILE.png ...]
@@ -48,6 +48,9 @@ struct StillCommand {
             case "--age":
                 guard let number = Double(value), number >= 0, number.isFinite else { throw fail() }
                 age = number
+            case "--life":
+                guard let rules = ["endless": SimConfig.endless, "standard": .standard][value] else { throw fail() }
+                config = rules
             case "--load":
                 file = URL(fileURLWithPath: value)
             case "--profile":
@@ -114,7 +117,7 @@ struct StillCommand {
             organism = save.organism
             if self.palette == nil { palette = Palette(of: save) }
         } else {
-            organism = Organism(seed: seed, config: .standard)
+            organism = Organism(seed: seed, config: config)
             organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
         }
         let renderer = try Renderer(device: device)

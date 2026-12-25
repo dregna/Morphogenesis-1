@@ -103,7 +103,7 @@ public struct LifeDial: Dial {
     private let reading: @Sendable (SimConfig) -> Double
     private let writing: @Sendable (inout SimConfig, Double) -> Void
     private let words: (@Sendable (Double) -> String)?
-    public var usual: Double { reading(.standard) }
+    public var usual: Double { reading(.forNewLives) }
     public func text(_ value: Double) -> String { words?(value) ?? String(format: "%.0f%%", 100 * value / usual) }
     public func value(in config: SimConfig) -> Double { reading(config) }
     public func apply(_ value: Double, to config: inout SimConfig) { writing(&config, sound(value)) }
@@ -173,7 +173,7 @@ extension Dictionary where Key == String, Value == Double {
 
     /// What a life is born with by these, without its seed.
     public var config: SimConfig {
-        var config = SimConfig.standard
+        var config = SimConfig.forNewLives
         for dial in LifeDial.all where self[dial.id] != nil { dial.apply(value(of: dial), to: &config) }
         return config
     }

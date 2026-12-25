@@ -16,12 +16,13 @@ public struct Ancestor: Equatable, Sendable {
     /// What it is doing, or that it is gone.
     public let state: String
 
-    /// From this branch to the founder. Every ancestor of a branch that is there is there as well.
+    /// From this branch as far back as there are limbs. In a life without a centre what bore a limb may have withered away since: then the last of the line
+    /// has a parent all the same, and only the records know it.
     static func line(of branch: BranchID, in organism: Organism) -> [Ancestor] {
         var line: [Ancestor] = [], next = organism.branch(id: branch)
         while let limb = next {
             line.append(Ancestor(limb))
-            next = limb.parent.flatMap { organism.branch(id: $0) }
+            next = limb.forebear.flatMap { organism.branch(id: $0) }
         }
         return line
     }
@@ -38,7 +39,7 @@ public struct Ancestor: Equatable, Sendable {
     }
 
     private init(_ limb: Branch) {
-        (id, parent, generation, childOrdinal, lineage, isRegeneration) = (limb.id, limb.parent, limb.generation, limb.childOrdinal, limb.lineage, limb.isRegeneration)
+        (id, parent, generation, childOrdinal, lineage, isRegeneration) = (limb.id, limb.forebear, limb.generation, limb.childOrdinal, limb.lineage, limb.isRegeneration)
         (attachedAt, bornAt, diedAt) = (limb.attachS, limb.bornAt, limb.diedAt)
         (length, radius, scale, milestones) = (limb.length, limb.radius, limb.scale, limb.milestoneCount)
         (changes, state) = (Self.words(for: limb.mutations), limb.isLiving ? "\(limb.state)" : "dead")
@@ -58,15 +59,21 @@ public struct Ancestor: Equatable, Sendable {
 }
 
 extension LifeKeeper {
-    /// The way from a limb back to the seed: from the organism, and for a limb that is gone from the records of its life until it meets the organism.
-    /// Empty if there is no record of it yet: these are written with the next save. `then` is called on some other queue.
+    /// The way from a limb back to the seed: from the organism, and where limbs are gone from the records of its life, in turn.
+    /// It ends early where there is no record yet: these are written with the next save. `then` is called on some other queue.
     public func trace(_ branch: BranchID, of runner: SimulationRunner, then: @escaping ([Ancestor]) -> Void) {
         runner.trace(branch) { [self] line in
-            guard line.isEmpty else { return then(line) }
+            if let last = line.last, last.parent == nil { return then(line) }
             records(of: runner.life) { records in
-                let gone = Ancestor.line(of: branch, in: records)
-                guard let parent = gone.last?.parent else { return then(gone) }
-                runner.trace(parent) { then(gone + $0) }
+                func goOn(_ line: [Ancestor], from next: BranchID) {
+                    let gone = Ancestor.line(of: next, in: records), line = line + gone
+                    guard !gone.isEmpty, let parent = gone.last?.parent else { return then(line) }
+                    runner.trace(parent) { there in
+                        guard let last = there.last, let parent = last.parent else { return then(line + there) }
+                        goOn(line + there, from: parent)
+                    }
+                }
+                goOn(line, from: line.last?.parent ?? branch)
             }
         }
     }

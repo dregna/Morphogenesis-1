@@ -346,7 +346,7 @@ extension Trial {
         main { bench.research?.follow(limb.id) { done.signal() } }
         _ = done.wait(timeout: .now() + 10)
         let line = main { bench.research?.traced ?? [] }
-        check("a limb is traced back to the seed", line.first?.id == limb.id && line.last?.parent == nil && line.count == limb.generation + 1 && zip(line, line.dropFirst()).allSatisfy { $0.parent == $1.id },
+        check("a limb is traced back to the seed", line.first?.id == limb.id && (line.last?.parent == nil && line.count == limb.generation + 1 || limb.generation >= line.count && organism.branch(id: line.last?.parent ?? limb.id) == nil) && zip(line, line.dropFirst()).allSatisfy { $0.parent == $1.id },
               line.map { "\($0.id)" }.joined(separator: " < "))
         settle()
         photographWindow("ancestry.png")
@@ -545,7 +545,7 @@ extension Trial {
         turn("curvature", 119)
         turn("thresholds", 119)
         var wanted = main { session.keeper.settings.value.nextLife.config }
-        check("the next life is composed", wanted.firstThresholdIndex != SimConfig.standard.firstThresholdIndex && wanted.spiralCurvature != SimConfig.standard.spiralCurvature)
+        check("the next life is composed", wanted.firstThresholdIndex != SimConfig.forNewLives.firstThresholdIndex && wanted.spiralCurvature != SimConfig.forNewLives.spiralCurvature)
         main {
             bench.panel?.typeSeed("4711")
             session.adjust { $0.beginning = .continuum }

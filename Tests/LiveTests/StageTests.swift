@@ -7,8 +7,8 @@ import simd
 @testable import MorphoCore
 @testable import MorphoLive
 
-func grown(seed: UInt64, ticks: Int) -> Organism {
-    let organism = Organism(seed: seed, config: .standard)
+func grown(seed: UInt64, ticks: Int, config: SimConfig = .standard) -> Organism {
+    let organism = Organism(seed: seed, config: config)
     organism.advance(ticks: ticks)
     return organism
 }

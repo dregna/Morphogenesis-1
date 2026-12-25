@@ -31,6 +31,8 @@ enum StillPose {
     case young(Int), failing(Int)
     /// The tip of the n-th largest growing limb.
     case tip(Int)
+    /// The end that withers away from behind, in a life without a centre.
+    case rear
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -44,7 +46,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | rear | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -72,6 +74,7 @@ enum StillPose {
         case "young": self = .young(n)
         case "failing": self = .failing(n)
         case "tip": self = .tip(n)
+        case "rear": self = .rear
         default: return nil
         }
     }
@@ -81,10 +84,10 @@ enum StillPose {
         case .whole:
             return Self.surrounding(organism.branches.flatMap { Self.samples(of: $0) }, from: SIMD3(0.35, 0.2, 1), aspect: aspect)
         case .limb(let n):
-            let limb = Self.pick(n, organism.branches.filter { $0.generation == 1 }, organism) { $0.radius * $0.length }
+            let limb = Self.pick(n, organism.branches.filter { Self.order(of: $0, in: organism) == 1 }, organism) { $0.radius * $0.length }
             return Self.clearView(of: Self.samples(of: limb), size: 1.15, in: organism, aspect: aspect)
         case .branch(let n):
-            let limb = Self.pick(n, organism.branches.filter { $0.generation == 3 }, organism) { $0.radius * $0.length }
+            let limb = Self.pick(n, organism.branches.filter { Self.order(of: $0, in: organism) == 3 }, organism) { $0.radius * $0.length }
             return Self.clearView(of: Self.samples(of: limb), size: 1, in: organism, aspect: aspect)
         case .micro(let n):
             let limb = Self.pick(n, organism.branches.filter { $0.scale < 0.3 && $0.isLiving && $0.state == .dormant }, organism) { $0.radius }
@@ -92,7 +95,7 @@ enum StillPose {
             return Self.clearView(of: end, size: 1.3, in: organism, aspect: aspect)
         case .reach(let n):
             let places = organism.branches.map { $0.sample(at: 0).position }, center = places.reduce(.zero, +) / Double(places.count)
-            let limb = Self.pick(n, organism.branches.filter { $0.generation >= 1 && $0.length > 6 * $0.radius && $0.radius > 0.1 }, organism) {
+            let limb = Self.pick(n, organism.branches.filter { $0.forebear != nil && $0.length > 6 * $0.radius && $0.radius > 0.1 }, organism) {
                 simd_distance($0.sample(at: $0.length).position, center) * $0.radius.squareRoot()
             }
             return Self.clearView(of: Self.samples(of: limb, from: 0.35), size: 0.95, in: organism, aspect: aspect)
@@ -140,9 +143,20 @@ enum StillPose {
             let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }
                 + [limb.sample(at: limb.length).position + simd_normalize(limb.sample(at: limb.length).position - limb.sample(at: max(limb.length - 0.2 * limb.scale, 0)).position) * limb.scale]
             return Self.clearView(of: points, size: 1.3, in: organism, aspect: aspect)
+        case .rear:
+            let found = organism.branches.filter { $0.parent == nil }.map { ($0, organism.witheringFront(on: $0)) }.filter { $0.1 > -Branch.witheringReach && $0.1 < $0.0.length }
+            guard let (limb, front) = found.max(by: { $0.0.radius < $1.0.radius }) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
+            return Self.clearView(of: (0...6).map { limb.sample(at: min(max(front, 0) + 2.5 * Double($0), limb.length)).position }, size: 1.1, in: organism, aspect: aspect)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }
+    }
+
+    /// How many limbs away it is from the nearest that leads, or from the one that has no parent: in a life with one trunk its generation.
+    private static func order(of limb: Branch, in organism: Organism) -> Int {
+        var order = 0, limb = limb
+        while !limb.isLeading, let mother = limb.parent.flatMap({ organism.branch(id: $0) }) { (order, limb) = (order + 1, mother) }
+        return order
     }
 
     private static func base(of limb: Branch, in organism: Organism, aspect: Double) -> CameraPose {

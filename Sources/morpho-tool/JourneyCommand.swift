@@ -8,7 +8,7 @@ import simd
 
 /// `journey`: lets the autonomous camera watch a living organism, and shows what it saw.
 struct JourneyCommand {
-    private var seed: UInt64 = 1, cameraSeed: UInt64?
+    private var config = SimConfig.standard, seed: UInt64 = 1, cameraSeed: UInt64?
     private var age = 600.0
     private var file: URL?
     private var profile = RenderProfile.interactive
@@ -22,7 +22,7 @@ struct JourneyCommand {
     private var isTold = true
 
     static let usage = """
-        morpho-tool journey [--seed N] [--age SECONDS] [--load FILE] [--camera N] [--seconds N] [--skip N] [--fps N]
+        morpho-tool journey [--seed N] [--life standard|endless] [--age SECONDS] [--load FILE] [--camera N] [--seconds N] [--skip N] [--fps N]
                             [--time cinematic|realTime] [--speed FACTOR] [--camera-speed FACTOR] [--log yes|no]
                             [--profile development|interactive|exhibition] [--size WxH] [--palette NAME]
                             [--sheet FILE.jpg] [--stills FOLDER] [--every SECONDS] [--columns N] [--film FILE.mov] [--codec hevc|h264]
@@ -50,6 +50,9 @@ struct JourneyCommand {
                 guard let number = UInt64(value) else { throw fail() }
                 cameraSeed = number
             case "--age": age = try number(0...1e7)
+            case "--life":
+                guard let rules = ["endless": SimConfig.endless, "standard": .standard][value] else { throw fail() }
+                config = rules
             case "--load": file = URL(fileURLWithPath: value)
             case "--seconds": seconds = try number(0.1...1e6)
             case "--skip": skipped = try number(0...1e6)
@@ -98,7 +101,7 @@ struct JourneyCommand {
             organism = save.organism
             if self.palette == nil { palette = Palette(of: save) }
         } else {
-            organism = Organism(seed: seed, config: .standard)
+            organism = Organism(seed: seed, config: config)
             organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))
         }
         let director = Director(seed: cameraSeed ?? organism.config.seed), aspect = Double(profile.width) / Double(profile.height)

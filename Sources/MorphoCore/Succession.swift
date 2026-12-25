@@ -14,11 +14,11 @@ import simd
 /// is left of the older one. Descent is remembered, see `Branch.forebear`, but no life depends on those that are gone.
 public struct Succession: Codable, Equatable {
     /// Seconds for which the tissue of a leading axis stands before it withers.
-    public var span: Double = 1900
+    public var span: Double = 1750
     /// How long before that a limb of full scale there gives way.
     public var notice: Double = 600
     /// How long before the tissue withers it is foreseen which side of a fork is to go on. Axes on the other come to their ends.
-    public var foresight: Double = 900
+    public var foresight: Double = 800
     /// Growing axes at which no further heirs are born.
     public var leaders: Int = 3
     /// The first Fibonacci number, by index, at which an heir may be born: F(9) = 34.
@@ -27,7 +27,7 @@ public struct Succession: Codable, Equatable {
     public var pace: Double = Golden.phi
     /// Velocity of a leading axis, as a share of what its scale would give it. The more slowly it goes, the more limbs stand on each
     /// length of it, and the more of them become stout before the withering comes to them.
-    public var stride: Double = 0.46
+    public var stride: Double = 0.47
     /// How many times its lifespan a limb lives that stands on a leading axis. As a rule it is then the withering that ends it.
     public var tenure: Double = 2
     /// How much more urgent the needs of a limb of full scale are than those of a twig: main limbs are fed first, and so go on for

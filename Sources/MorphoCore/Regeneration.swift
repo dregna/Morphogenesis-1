@@ -22,7 +22,7 @@ extension Organism {
         // `openCentre` still wants a good place.
         let need = max(1 - economy.pressure.living / Self.bare, 0)
         // A leading axis does not wait either. It is always fresh ground that it has come to, and what is not begun at once has no time
-        // left to become stout.
+        // left to become stout. One that has resigned bears no heirs, but is clothed in limbs until it goes.
         var heirs = needOfHeirs
         for branch in branches where branch.isLiving {
             if branch.canBearHeir(heirs), branch.energy > 0.5 * branch.capacity(config) {
@@ -35,8 +35,8 @@ extension Organism {
             }
             let isMature = branch.isAtRest || branch.milestoneCount > 3
             // Where the tip lies is no matter: `openCentre` looks for a place with room.
-            guard isMature, !branch.isCollapsing, !branch.hasResigned, branch.state != .senescent,
-                  branch.vigor > 0.6, branch.senescence(at: time) < 0.7,
+            guard isMature, !branch.isCollapsing, !branch.hasResigned || branch.isLeading, branch.state != .senescent,
+                  branch.vigor > 0.6, branch.senescence(at: time) < (branch.isLeading ? 1 : 0.7),
                   economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release * branch.readiness(config)
                     * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need, branch.isLeading ? 1 : 0) else { continue }
             openCentre(on: branch)
@@ -54,7 +54,7 @@ extension Organism {
         let isLastHope = isHeir && soundLeaders == 0
         let oldest = config.succession.map {
             isLastHope ? min(max(branch.rear, 0) + 1, 0.9 * branch.length)
-                : max(min(branch.place(laidDownAt: time - $0.span + 1.5 * $0.notice), isHeir ? 0.6 * (branch.closingStart ?? branch.length) : .infinity),
+                : max(min(branch.place(laidDownAt: time - $0.span + 1.5 * (isHeir ? $0.notice : $0.notice(of: childScale))), isHeir ? 0.6 * (branch.closingStart ?? branch.length) : .infinity),
                       branch.rear, 0.1 * branch.length)
         }
         if let oldest, oldest > 0.9 * branch.length { return }

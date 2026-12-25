@@ -129,8 +129,8 @@ struct SuccessionTests {
         }
         #expect(density / looks > 6)
         #expect(stout / looks > 9000)
-        // When a great side goes, the rest is well under way.
-        #expect(living.min()! > 0.4 * living.reduce(0, +) / Double(living.count))
+        // When a great side goes, the rest is well under way, and what is left is still a body.
+        #expect(living.min()! > 1400 && living.min()! > 0.4 * living.reduce(0, +) / Double(living.count))
     }
 
     /// A limb without tissue under its base, a stump whose joint has withered, or tissue on both sides of a gap.

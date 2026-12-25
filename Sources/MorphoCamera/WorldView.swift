@@ -10,7 +10,7 @@ public struct WorldView: Sendable {
     public let revision: Int
     /// In ascending order of their keys, the body first.
     public let regions: [Region]
-    /// Of the last two simulated minutes, oldest first.
+    /// Of the last two simulated minutes, and passings of the lead for longer; oldest first.
     public let events: [BioEvent]
     /// The middle of the body, and the distance of its furthest point from there.
     public let center: SIMD3<Double>
@@ -20,7 +20,7 @@ public struct WorldView: Sendable {
     /// What tells how the body as a whole has changed.
     public let living: Int
     let mass: Double
-    /// How many limbs come from no other. An organism has one.
+    /// How many living limbs come from no other that lives. An organism has one, and one without a centre at times has more.
     let founders: Int
     /// Of every limb, in ascending order of their IDs.
     private let limbs: [(id: BranchID, mother: BranchID, isLiving: Bool, tip: SIMD3<Double>)]
@@ -40,16 +40,18 @@ public struct WorldView: Sendable {
         self.center = center
         // At birth it is a point.
         radius = max(hull.reduce(0) { max($0, simd_distance($1, center)) }, 1)
-        living = sample.limbs.reduce(0) { $0 + ($1.isLiving ? 1 : 0) }
-        founders = sample.limbs.reduce(0) { $0 + ($1.parent == nil ? 1 : 0) }
+        // An heir may stand on the dead limb that it has taken over from for a while yet.
+        let alive = Set(sample.limbs.lazy.filter(\.isLiving).map(\.id))
+        founders = sample.limbs.reduce(0) { $0 + ($1.isLiving && ($1.parent == nil || $1.isLeading && !alive.contains($1.parent!)) ? 1 : 0) }
+        living = alive.count
         limbs = sample.limbs.map { ($0.id, $0.parent ?? -1, $0.isLiving, SIMD3<Double>(sample.points[$0.points.upperBound - 1].xyz)) }
         sheets = (sample.sheets.filter { !$0.isFan }.map(\.id), sample.sheets.filter(\.isFan).map(\.id))
         mass = sample.limbs.reduce(0) { $0 + ($1.isLiving ? $1.radius * $1.radius * $1.length : 0) }
         roadmap = Roadmap(tree: tree, center: center, radius: radius)
-        let root = sample.limbs[0]
+        let root = sample.limbs.first(where: \.isRoot) ?? sample.limbs[0]
         var body = Region(key: .body, center: center, radius: radius, samples: hull, limb: root.id, family: root.id, lineage: root.lineage, size: radius)
         (body.rank, body.openness) = (1, 1)
-        regions = [body] + RegionFinder(sample: sample, tree: tree, bodyRadius: radius).all().sorted { $0.key < $1.key }
+        regions = [body] + RegionFinder(sample: sample, tree: tree, bodyRadius: radius, center: center, roadmap: roadmap).all().sorted { $0.key < $1.key }
     }
 
     public init(of organism: Organism) { self.init(WorldObserver().look(at: organism)) }
@@ -78,6 +80,8 @@ public struct WorldView: Sendable {
     /// Whether a region's limb lives and its sheet is there, also when others have taken its place in `regions`.
     func isPresent(_ key: RegionKey, on id: BranchID) -> Bool {
         guard key.kind != .body else { return true }
+        // Of what it is seen from within, much stands on long after its death.
+        if key.kind == .coil || key.kind == .vault { return limb(id) != nil }
         guard limb(id)?.isLiving == true else { return false }
         func has(_ ids: [Int]) -> Bool {
             let index = ids.partitioningIndex { $0 >= key.id }

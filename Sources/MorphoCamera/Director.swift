@@ -217,6 +217,11 @@ public final class Director {
         } else {
             state.drift = .zero
         }
+        // When the lead passes on it looks at what it looks at for only as long as it takes to think of a way there.
+        if shot.isStaying, shot.isOrdered != true, !state.holdsWhole, state.time >= state.insideUntil, world.region(shot.key)?.isPassing != true,
+           world.regions.contains(where: { $0.isPassing && state.memory.visit($0.key) == nil }) {
+            shot.stayTime = min(shot.stayTime, max(shot.elapsed + Self.forethought, 1))
+        }
         shot.barrier = barrier(on: shot, from: shot.along, in: world)
         state.shot = shot
         // Nor may the next way be barred before it has been begun.
@@ -288,8 +293,9 @@ public final class Director {
         }
         guard var plan = state.plan else { return }
         // By its own time and not by frames, so that it has done when it must. Faster if it is held up.
-        let isPressed = state.shot.map { !$0.isStaying || $0.isLost || state.stuck > 1.5 } ?? true
-        state.thought = min(state.thought + dt * (isPressed ? 60 : 40), 4)
+        let isLate = state.shot.map { $0.isStaying && $0.elapsed > $0.stayTime } ?? false
+        let isPressed = isLate || state.shot.map { !$0.isStaying || $0.isLost || state.stuck > 1.5 } ?? true
+        state.thought = min(state.thought + dt * (isPressed ? 60 : 40), isLate ? 8 : 4)
         while plan.stage != .ready, state.thought >= 1 {
             state.thought -= 1
             let planner = Planner(world: world, scout: ViewScout(world: world, aspect: aspect), body: body, memory: state.memory, grammar: state.grammar,
@@ -612,7 +618,7 @@ extension Director.State {
         let times = -1e12...1e12, shares = -1e-6...1.000001, spans = 0...1e6
         return (body?.isSound ?? true) && (shot?.isSound ?? true) && (plan?.isSound ?? true) && memory.isSound && grammar.isSound && (growth?.isSound ?? true)
             && (0...1e12).contains(time) && [seenAt, insideUntil, insideSince].allSatisfy(times.contains) && (0.05...4).contains(speed) && (0.5...1e5).contains(radius)
-            && [hidden, front, filled, clear, sway].allSatisfy(shares.contains) && [dull, stuck, sinceMemory].allSatisfy(spans.contains) && (0...4).contains(thought)
+            && [hidden, front, filled, clear, sway].allSatisfy(shares.contains) && [dull, stuck, sinceMemory].allSatisfy(spans.contains) && (0...8).contains(thought)
             && (0...1e4).contains(goalSpeed) && abs(frontDepth) < 20 && abs(depth) < 20 && (0...4096).contains(rays) && (0...10).contains(tended) && (0...100).contains(pace) && (0...7).contains(swayAngle)
             && simd_length(place) < 3 && simd_length(drift) < 5.01 && isPlace(anchor) && simd_length(anchorRate) < 1e4 && [seen, refuge, found].allSatisfy { $0.map(isPlace) ?? true } && (0..<30).contains(tried) && abs(foundWorth) < 10
     }

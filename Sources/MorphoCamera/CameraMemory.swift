@@ -94,8 +94,10 @@ struct CameraMemory: Codable, Equatable {
     }
 
     private static func cell(_ point: SIMD3<Double>) -> Int {
-        let at = simd_clamp((point / cellSize).rounded(.down) + 512, .zero, SIMD3(repeating: 1023))
-        return (Int(at.x) * 1024 + Int(at.y)) * 1024 + Int(at.z)
+        // A body that wanders on for ever comes to the same numbers again after 8000 units. By then what was there is long forgotten.
+        let at = (point / cellSize).rounded(.down) + 512
+        func part(_ x: Double) -> Int { Int(x - 1024 * (x / 1024).rounded(.down)) & 1023 }
+        return (part(at.x) * 1024 + part(at.y)) * 1024 + part(at.z)
     }
 
     private static func side(_ way: SIMD3<Double>) -> Int {

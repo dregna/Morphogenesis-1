@@ -240,6 +240,12 @@ struct WholeView {
 extension Region {
     /// A web of which limbs leave open so much that it is seldom seen: 0.3 hundredths of the square across the body.
     var isGreatWeb: Bool { key.kind == .web && rarity > 0.55 }
+
+    /// Whether it is seen from within, closed in by it.
+    var isWithin: Bool { key.kind == .coil || key.kind == .vault }
+
+    /// Where the lead of a life without a centre has just passed on.
+    var isPassing: Bool { event?.kind == .passing }
 }
 
 extension WorldView {

@@ -23,6 +23,8 @@ struct Planner {
     private var isInside: Bool { time < insideUntil }
     /// The young are looked at as a whole, from outside: one founder, and what it has borne so far.
     private var seesOnlyTheWhole: Bool { world.isYoung && world.founders == 1 && simd_distance(body.position, world.center) > world.radius }
+    /// Whether what is in view is so small that nothing tells how large it is.
+    private var isLostInDetail: Bool { body.focusDistance < 0.2 * world.radius }
     /// What is in view now.
     private var gaze: SIMD3<Double> { body.position + body.focusDistance * body.forward }
 
@@ -56,6 +58,8 @@ struct Planner {
                                               change: memory.change(of: world), isInside: isInside, hasBeenInside: hasBeenInside, events: fresh,
                                               tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
             plan.behaviour = grammar.choose(context, without: plan.failed + (seesOnlyTheWhole ? Self.near : []), &random)
+            // The lead passes on once in a long while. For that it leaves everything else.
+            if !isInside, !seesOnlyTheWhole, !plan.failed.contains(.observe), world.regions.contains(where: { $0.isPassing && memory.visit($0.key) == nil }) { plan.behaviour = .observe }
         }
         let behaviour = plan.behaviour, model = InterestModel(world: world, memory: memory, time: time)
         let near: (SIMD3<Double>, Double)?
@@ -71,7 +75,7 @@ struct Planner {
         for region in world.regions where !plan.isOrdered && !seesOnlyTheWhole || region.key.kind == .body {
             var interest = model.interest(in: region, for: behaviour, near: near)
             guard interest.value > 0 else { continue }
-            let offset = region.center - world.center, isCentral = simd_length(offset) < 0.65 * world.radius
+            let offset = (region.stand ?? region.center) - world.center, isCentral = simd_length(offset) < 0.65 * world.radius
             if isInside, !isCentral { continue }
             if behaviour == .circumnavigate, region.key.kind == .limb {
                 // Something on the far side.
@@ -83,6 +87,7 @@ struct Planner {
                 interest.reason = memory.change(of: world) > 0.35 ? "it has changed as a whole" : hasBeenInside ? "after a long stay inside" : "to see it as a whole again"
             }
             interest.value *= exp(0.35 * random.gaussian())
+            if region.isPassing, behaviour == .observe, memory.visit(region.key) == nil { interest.value += 100 }
             found.append(.init(key: region.key, interest: interest.value, reason: interest.reason, size: size(of: region, for: behaviour, &random), turn: random.range(0, 2 * .pi)))
         }
         guard !found.isEmpty else { return fail(&plan) }
@@ -112,6 +117,8 @@ struct Planner {
         case .margin: return random.range(0.9, 1.6)
         case .skin: return random.range(1.1, 1.8)
         case .event: return random.range(1.7, 2.7)
+        case .coil: return random.range(1.0, 1.7)
+        case .vault: return 1
         }
     }
 
@@ -142,6 +149,11 @@ struct Planner {
             let side = perpendicular(to: normal), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.35 + 0.75 * Double(step / 2) / Double(count / 4)
             direction = (step % 2 == 0 ? 1 : -1) * cos(aslant) * normal + sin(aslant) * (cos(around) * side + sin(around) * simd_cross(normal, side))
         }
+        if region.key.kind == .coil, let axis = region.normal {
+            // From before either end of it, about along its axis.
+            let side = perpendicular(to: axis), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.4 * Double(step / 2) / Double(count / 2)
+            direction = (step % 2 == 0 ? 1 : -1) * cos(aslant) * axis + sin(aslant) * (cos(around) * side + sin(around) * simd_cross(axis, side))
+        }
         // Never from steeply above or below: near the vertical a picture has no horizon.
         let level = SIMD3(direction.x, 0, direction.z), height = 0.72 * direction.y
         direction = (1 - height * height).squareRoot() * (simd_length(level) > 1e-6 ? simd_normalize(level) : SIMD3(1, 0, 0)) + SIMD3(0, height, 0)
@@ -150,13 +162,16 @@ struct Planner {
         if region.key.kind == .body {
             (view.eye, view.subject) = plan.isOrdered ? Self.wholeView(of: world, aspect: scout.aspect, fovY: plan.fovY).view(from: direction)
                 : scout.whole(from: direction, fovY: plan.fovY, share: candidate.size)
+        } else if let stand = region.stand {
+            // From there or close by.
+            view.eye = stand + 0.15 * Double(step) / Double(count) * simd_distance(stand, region.center) * direction
         } else {
             var distance = candidate.size * region.radius / tan(plan.fovY / 2) * (step % 3 == 2 ? 0.72 : 1)
             // From inside things are seen from as near as there is room.
             if isInside { distance = min(distance, 0.45 * world.radius) }
             view.eye = region.center + max(distance, 0.5) * direction
         }
-        let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside, last: memory.visit(region.key)?.direction)
+        let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin, last: memory.visit(region.key)?.direction)
         guard var value = value(of: region, from: view.eye, toward: view.subject, wish: wish, in: plan) else { return }
 
         // How it lies to where the camera is now.
@@ -166,7 +181,10 @@ struct Planner {
         case .circumnavigate:
             guard around > 1.45 else { return }
             value *= 0.7 + 0.5 * memory.isUnseen(side: to, at: time)
-        case .reveal: value *= 1.15 - 0.35 * around / .pi
+        case .reveal:
+            value *= 1.15 - 0.35 * around / .pi
+            // Out of something small it draws back so that this stays in sight, and turns out to be a bud on the whole.
+            if isLostInDetail, world.tree.sees(gaze, from: view.eye, short: 0.5 * body.focusDistance + 0.1) { value *= 1.5 }
         case .establish: value *= 0.8 + 0.4 * memory.isUnseen(side: to, at: time) - 0.15 * around / .pi
         case .traverse: value *= 0.75 + 0.35 * around / .pi
         default:
@@ -299,7 +317,7 @@ struct Planner {
         if let trial = plan.trial {
             // Also half way.
             plan.trial = nil
-            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
+            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin)
             guard let half = value(of: region, from: trial.points[5], toward: (trial.goal + view.subject) / 2, wish: wish, in: plan) else { return }
             let worth = trial.value + 0.5 * half
             if worth > plan.stayValue { (plan.stay, plan.stayGaze, plan.stayValue) = (trial.points, trial.goal, worth) }
@@ -320,8 +338,12 @@ struct Planner {
                 goal += 0.5 * modest * (sample - view.subject)
             }
             let whole = plan.isOrdered ? Self.wholeView(of: world, aspect: scout.aspect, fovY: plan.fovY) : nil
+            // Down the middle of a coil it goes straight on, as far as there is a way, and looks through it.
+            let isThrough = region.key.kind == .coil, reach = (Double(plan.index % 2) * 0.6 + 0.9) * modest
+            if isThrough { goal = view.subject - 1.6 * distance * direction }
             let points = (0...10).map { step -> SIMD3<Double> in
                 let t = Double(step) / 10
+                if isThrough { return view.eye - t * reach * distance * direction }
                 if let whole {
                     let way = simd_quatd(angle: turn * t, axis: side).act(direction)
                     return view.subject + whole.distance(from: view.subject, to: way) * way
@@ -332,7 +354,7 @@ struct Planner {
             let berth = min(0.6 * ViewScout.berth(at: distance), 0.7 * plan.ends.y)
             let route = Route(points)
             guard route.clearance(in: world.tree, enough: berth) >= berth else { return }
-            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside)
+            let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin)
             guard let value = value(of: region, from: points[10], toward: goal, wish: wish, in: plan), value + 0.55 + 0.25 * turn > plan.stayValue else { return }
             plan.trial = .init(points: points, goal: goal, value: value + 0.25 * turn)
             return
@@ -352,6 +374,7 @@ struct Planner {
         }
         let isGreatWeb = region.isGreatWeb
         if isGreatWeb { stayTime *= 1.6 }
+        if region.isWithin { stayTime *= 1.9 }
         // Where there is little room to move, it does not stay so long that all seems to stand still.
         // At a great web it moves all the same: nearer.
         if !isGreatWeb { stayTime = min(stayTime, Shot.longestStay(on: Route(plan.stay), at: distance)) }
@@ -431,7 +454,7 @@ struct Planner {
         let mixed = turned(from, toward: subject, by: smooth(progress / 0.62))
         let ways: [(way: SIMD3<Double>, liking: Double)] = [
             // Back to what it leaves, too.
-            (mixed, 0.25), (from, 0.45 * (1 - progress)), (subject, 0.15 + 0.6 * progress), (ahead, shot.behaviour == .traverse ? 0.5 : 0),
+            (mixed, 0.25), (from, (shot.behaviour == .reveal && isLostInDetail ? 1.1 : 0.45) * (1 - progress)), (subject, 0.15 + 0.6 * progress), (ahead, shot.behaviour == .traverse ? 0.5 : 0),
             (turned(ahead, toward: subject, by: 0.5), 0.1), (inward, 0), (turned(mixed, toward: inward, by: 0.4), 0.1), (turned(ahead, toward: inward, by: 0.5), 0.05),
             // Or past what is right above or below.
             (Self.flat(subject), 0.1 + 0.4 * progress), (Self.flat(inward), 0),
@@ -508,6 +531,8 @@ struct Planner {
         case .margin: return "the margin of fan \(region.key.id) on \(limb)"
         case .skin: return "the skin of \(limb)"
         case .event: return region.event.map { "\($0.id) on \(limb)" } ?? limb
+        case .coil: return "the inside of the coil of \(limb)"
+        case .vault: return "the vault under \(limb)"
         }
     }
 }

@@ -14,6 +14,12 @@ public struct WorldSample: Sendable {
         var tipDirection: SIMD3<Double>
         /// Its outline within `points`.
         var points: Range<Int>
+        /// Whether it is one of the axes that lead a life without a centre.
+        var isLeading = false
+        /// Whether it is the first of all, see `Organism.root`.
+        var isRoot = false
+        /// How much has withered away at its base. `length` and `points` are of what is left, `attachS` of its children counts from where the base was.
+        var gone = 0.0
     }
 
     struct Sheet: Sendable {
@@ -48,35 +54,54 @@ public final class WorldObserver {
     public static let interval = 1.5
     /// Events older than this are no news, in simulated seconds.
     static let memory = 120.0
+    /// But the lead of a life without a centre passes on once in some hundred seconds, and what comes of it is to be seen for as long.
+    static let longMemory = 600.0
 
     private struct Known { var revision: Int, grid: [SIMD3<Float>] }
     private weak var organism: Organism?
     private var fans: [Int: Known] = [:], webs: [Int: Known] = [:]
+    /// The organism itself remembers only so many events.
+    private var passings: [BioEvent] = []
 
     public init() {}
 
     public func look(at organism: Organism) -> WorldSample {
-        if organism !== self.organism { (fans, webs) = ([:], [:]) }
+        if organism !== self.organism { (fans, webs, passings) = ([:], [:], []) }
         self.organism = organism
-        let time = organism.time
+        let time = organism.time, root = organism.root.id
         var points: [SIMD4<Float>] = [], limbs: [WorldSample.Limb] = []
         limbs.reserveCapacity(organism.branches.count)
         points.reserveCapacity(organism.branches.count * 16)
         for branch in organism.branches {
             let first = points.count
-            points.append(contentsOf: organism.outline(of: branch))
+            var outline = organism.outline(of: branch), length = branch.length
+            let step = Double(Organism.outlineStride) * branch.nodeSpacing
+            // In a life without a centre a great limb loses its tissue long before it is gone, behind a front and from its tip to where its heir stands.
+            // What is left is a course without tissue, and no part of the body.
+            if organism.config.succession != nil, branch.decay > 0 {
+                let there = max((outline.lastIndex { $0.w > 0 } ?? 0) + 1, 2)
+                if there < outline.count {
+                    outline.removeLast(outline.count - there)
+                    length = Double(there - 1) * step
+                }
+            }
+            let front = organism.witheringFront(on: branch), gone = front > 0 ? max(min(Int(front / step), outline.count - 2), 0) : 0
+            points.append(contentsOf: outline.dropFirst(gone))
             let isGrowing = branch.velocity > 0 && branch.isLiving
             limbs.append(.init(id: branch.id, parent: branch.parent, lineage: branch.lineage, generation: branch.generation,
-                               scale: branch.scale, radius: Double(points[first].w), length: branch.length,
+                               scale: branch.scale, radius: gone > 0 ? branch.radius : Double(points[first].w), length: length - Double(gone) * step,
                                velocity: isGrowing ? branch.velocity : 0, glow: branch.glow, vigor: branch.vigor,
                                porosity: branch.porosity, bornAt: branch.bornAt, attachS: branch.attachS,
                                isLiving: branch.isLiving, isDormant: branch.state == .dormant,
                                isRegeneration: branch.isRegeneration, isEngulfed: branch.isEngulfed, childCount: branch.children.count,
                                tipDirection: isGrowing ? branch.sample(at: branch.length).frame.tangent : .zero,
-                               points: first..<points.count))
+                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step))
         }
         let sheets = fans(of: organism) + webs(of: organism)
-        let events = organism.events.recent.filter { $0.time > time - Self.memory }
+        let news = organism.events.recent, known = Set(passings.map(\.id))
+        passings = (passings + news.filter { $0.kind == .passing && !known.contains($0.id) }).filter { $0.time > time - Self.longMemory }
+        let recent = news.filter { $0.time > time - Self.memory && $0.kind != .passing }
+        let events = passings.isEmpty ? recent : (passings + recent).sorted { ($0.time, $0.id) < ($1.time, $1.id) }
         return WorldSample(tick: organism.tick, time: time, revision: organism.revision, limbs: limbs, points: points,
                            sheets: sheets, events: events)
     }

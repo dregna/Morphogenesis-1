@@ -15,6 +15,8 @@ public struct RegionKey: Hashable, Comparable, Codable, Sendable {
         case curl = 6, margin = 7, skin = 8
         /// Where something has just happened.
         case event = 9
+        /// The inside of a limb that winds about itself, seen along its axis; and great limbs that arch overhead, seen from among them.
+        case coil = 10, vault = 11
 
         /// Whether it is looked at from very near.
         var isSmall: Bool { [.curl, .margin, .skin].contains(self) }
@@ -39,7 +41,8 @@ public struct Region: Sendable {
     var samples: [SIMD3<Double>]
     /// The limb that it is, or belongs to.
     public var limb: BranchID
-    /// The great limb of which that is a part: its ancestor of the second generation, or itself if it is older.
+    /// The great limb of which that is a part: its ancestor of the second order, or itself if it is of a lower one. The order of a limb counts from the
+    /// nearest leading axis, or in a life that has none from the founder, where it is the generation.
     public var family: BranchID
     public var lineage: BranchID
     /// Across a sheet; out of the skin for a place on it.
@@ -58,36 +61,45 @@ public struct Region: Sendable {
     /// How many of the ways from it lead into open water.
     var openness = 0.0
     var event: BioEvent?
+    /// Where to stand to see it, if there is one place for that.
+    var stand: SIMD3<Double>?
 }
 
 /// Finds what there is to look at. Everything here depends on the sample alone, in a definite order.
 struct RegionFinder {
     let sample: WorldSample
     let tree: SolidTree
-    let bodyRadius: Double
+    let bodyRadius: Double, center: SIMD3<Double>
+    let roadmap: Roadmap
     private let places: [BranchID: Int]
     private let families: [BranchID]
+    /// See `Region.family`.
+    private let orders: [Int]
 
-    init(sample: WorldSample, tree: SolidTree, bodyRadius: Double) {
+    init(sample: WorldSample, tree: SolidTree, bodyRadius: Double, center: SIMD3<Double>, roadmap: Roadmap) {
         self.sample = sample
         self.tree = tree
-        self.bodyRadius = bodyRadius
+        (self.bodyRadius, self.center, self.roadmap) = (bodyRadius, center, roadmap)
         // Only ever asked for one key at a time.
         var places: [BranchID: Int] = [:]
         places.reserveCapacity(sample.limbs.count)
-        var families: [BranchID] = []
+        var families: [BranchID] = [], orders: [Int] = []
         families.reserveCapacity(sample.limbs.count)
+        orders.reserveCapacity(sample.limbs.count)
         for (index, limb) in sample.limbs.enumerated() {
             places[limb.id] = index
             // Parents come before their children.
-            families.append(limb.generation <= 2 ? limb.id : limb.parent.flatMap { places[$0] }.map { families[$0] } ?? limb.id)
+            let mother = limb.isLeading ? nil : limb.parent.flatMap { places[$0] }
+            orders.append(mother.map { orders[$0] + 1 } ?? 0)
+            families.append(orders[index] <= 2 ? limb.id : mother.map { families[$0] } ?? limb.id)
         }
         self.places = places
+        self.orders = orders
         self.families = families
     }
 
     func all() -> [Region] {
-        var regions = limbs() + tips() + joints() + fans() + webs() + curls() + skins() + events()
+        var regions = limbs() + tips() + joints() + fans() + webs() + curls() + skins() + events() + coils() + vaults()
         regions.withUnsafeMutableBufferPointer { buffer in
             for index in buffer.indices { buffer[index].openness = openness(of: buffer[index]) }
         }
@@ -134,7 +146,7 @@ struct RegionFinder {
             // What of the great ones is hidden in others is passed over.
             var region = region(.limb, limb.id, of: index, (0...10).map { place(limb, at: 0.12 + 0.88 * Double($0) / 10) }, size: limb.length)
             region.rank = rank
-            region.rarity = limb.isRegeneration ? 0.7 : max(0, 0.6 - 0.2 * Double(limb.generation))
+            region.rarity = limb.isRegeneration ? 0.7 : max(0, 0.6 - 0.2 * Double(orders[index]))
             return region
         }
     }
@@ -157,7 +169,8 @@ struct RegionFinder {
     private func joint(_ index: Int, kind: RegionKey.Kind, id: Int) -> Region? {
         let limb = sample.limbs[index]
         guard let parent = limb.parent.flatMap({ self.index($0) }) else { return nil }
-        let mother = sample.limbs[parent], share = limb.attachS / max(mother.length, 1e-9)
+        let mother = sample.limbs[parent], share = (limb.attachS - mother.gone) / max(mother.length, 1e-9)
+        guard share > 0 else { return nil }
         let girth = place(mother, at: share).w, reach = girth + 2.2 * limb.radius + 0.6 * limb.scale
         let points = [place(limb, at: min(0.5 * (girth + reach) / max(limb.length, 1e-9), 1)), place(limb, at: min(1.4 * reach / max(limb.length, 1e-9), 1)),
                       place(mother, at: share - reach / max(mother.length, 1e-9)), place(mother, at: share + reach / max(mother.length, 1e-9))]
@@ -330,7 +343,8 @@ struct RegionFinder {
     private func events() -> [Region] {
         var regions: [Region] = []
         let sorted = sample.events.enumerated().map { ($1, Self.weight(of: $1) * (0.4 + min($1.magnitude, 1)), $0) }
-            .filter { $0.0.time > sample.time - 60 }.sorted { ($0.1, $0.2) > ($1.1, $1.2) }
+            // A passing of the lead goes on for longer, and seldom comes.
+            .filter { $0.0.time > sample.time - 60 || $0.0.kind == .passing }.sorted { ($0.1, $0.2) > ($1.1, $1.2) }
         for (event, value, _) in sorted.prefix(24) {
             guard let index = index(event.branch), sample.limbs[index].isLiving else { continue }
             let limb = sample.limbs[index], number = Int(event.id.split(separator: "-").last ?? "") ?? 0
@@ -345,6 +359,8 @@ struct RegionFinder {
                 region.radius = max(region.radius, 2 * sheet.size)
             } else if let joint = joint(index, kind: .event, id: id) {
                 region = joint
+                // With what now goes on as the first of all.
+                if event.kind == .passing { region = self.region(.event, id, of: index, joint.samples.map { SIMD4($0, 0) } + [place(limb, at: 0.2), place(limb, at: 0.4)], size: limb.length) }
             } else {
                 region = self.region(.event, id, of: index, (0...4).map { place(limb, at: Double($0) / 4) }, size: limb.length)
             }
@@ -358,10 +374,97 @@ struct RegionFinder {
         return regions
     }
 
+    // MARK: Inside
+
+    /// Limbs that wind about themselves by a whole turn or more with room in the middle for the eye to pass.
+    private func coils() -> [Region] {
+        let least = roadmap.least
+        var found: [(size: Double, index: Int, middle: SIMD3<Double>, axis: SIMD3<Double>, turn: Range<Int>, room: Double)] = []
+        for (index, limb) in sample.limbs.enumerated() where limb.isLiving && limb.points.count > 8 && limb.length > 12 * least {
+            let points = outline(limb).map { SIMD3<Double>($0.xyz) }, girths = outline(limb).map { Double($0.w) }, last = points.count - 2
+            let ways = (0..<last).map { simd_normalize(points[$0 + 1] - points[$0] + SIMD3(1e-12, 0, 0)) }
+            var best: (room: Double, middle: SIMD3<Double>, axis: SIMD3<Double>, turn: Range<Int>)?
+            var from = 0
+            while from < last - 5 {
+                // One turn from there.
+                var angle = 0.0, axis = SIMD3<Double>.zero, to = from
+                while to < last - 1, angle < 2 * .pi {
+                    let across = simd_cross(ways[to], ways[to + 1])
+                    angle += atan2(simd_length(across), simd_dot(ways[to], ways[to + 1]))
+                    axis += across
+                    to += 1
+                }
+                guard angle >= 2 * .pi, simd_length(axis) > 1e-9 else { break }
+                axis = simd_normalize(axis)
+                // Those that are left in place by the turn: the middle of its places, each as heavy as the way that it stands for.
+                let turn = from..<to + 1, middle = points[turn].reduce(.zero, +) / Double(turn.count)
+                var room = Double.infinity
+                for place in turn {
+                    let offset = points[place] - middle
+                    room = min(room, simd_length(offset - simd_dot(offset, axis) * axis) - girths[place])
+                }
+                if room > best?.room ?? 2 * least { best = (room, middle, axis, turn) }
+                from += max(turn.count / 6, 1)
+            }
+            if let best { found.append((best.room, index, best.middle, best.axis, best.turn, best.room)) }
+        }
+        return largest(10, of: found.enumerated().map { ($1.size, $0) }).map { size, at, rank in
+            let coil = found[at], limb = sample.limbs[coil.index], points = Array(outline(limb))
+            let step = max(coil.turn.count / 10, 1)
+            var region = region(.coil, limb.id, of: coil.index, stride(from: coil.turn.lowerBound, to: coil.turn.upperBound, by: step).map { SIMD4<Double>(points[$0]) }, size: limb.length)
+            (region.center, region.normal, region.rank, region.rarity) = (coil.middle, coil.axis, rank, 0.5 + 0.3 * rank)
+            return region
+        }
+    }
+
+    /// Places deep inside from where great limbs are seen to cross overhead.
+    private func vaults() -> [Region] {
+        // Neither at the edge nor in a cleft.
+        let deep = roadmap.places.filter { $0.enclosure > 0.45 && $0.clearance > 0.03 * bodyRadius && simd_distance($0.position, center) < 0.7 * bodyRadius }
+            .sorted { ($0.enclosure * $0.clearance.squareRoot(), $1.position.x) > ($1.enclosure * $1.clearance.squareRoot(), $0.position.x) }.prefix(8)
+        var regions: [Region] = []
+        for place in deep {
+            var best: (worth: Double, region: Region)?
+            for step in 0..<8 {
+                let turn = Double(step) * .pi / 4, forward = SIMD3(0.77 * cos(turn), 0.64, 0.77 * sin(turn)), right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward)
+                var limbs: [BranchID: (count: Int, girth: Double)] = [:], points: [SIMD3<Double>] = [], sum = 0.0, films = 0
+                for ray in 0..<28 {
+                    let x = (Double(ray % 7) - 3) / 3 * 0.62, y = (Double(ray / 7) - 1.5) / 1.5 * 0.36, way = simd_normalize(forward + x * right + y * up)
+                    let hits = tree.cast(from: place.position, along: way, within: 1.2 * bodyRadius)
+                    if hits.sheet != nil { films += 1 }
+                    guard let hit = hits.limb, let owner = index(hit.owner), sample.limbs[owner].radius > 0.012 * bodyRadius else { continue }
+                    limbs[hit.owner, default: (0, sample.limbs[owner].radius)].count += 1
+                    points.append(place.position + hit.distance * way)
+                    sum += hit.distance
+                }
+                // Several, and open water between them.
+                guard limbs.count >= 3, (9...23).contains(points.count),
+                      let stoutest = limbs.max(by: { ($0.value.girth * Double($0.value.count), $1.key) < ($1.value.girth * Double($1.value.count), $0.key) }), let owner = index(stoutest.key) else { continue }
+                let distance = sum / Double(points.count), worth = Double(min(limbs.count, 7)) / 7 + limbs.values.reduce(0) { $0 + min($1.girth, 3) } / 9 + Double(min(films, 8)) / 12 + min(distance / bodyRadius, 0.5)
+                guard worth > best?.worth ?? 0 else { continue }
+                let target = place.position + distance * simd_normalize(forward)
+                var region = region(.vault, stoutest.key, of: owner, stride(from: 0, to: points.count, by: 2).map { SIMD4(points[$0], 0) }, size: distance)
+                (region.center, region.radius, region.stand) = (target, 0.5 * distance, place.position)
+                (region.rank, region.rarity, region.activity) = (min(worth / 2, 1), 0.7, 0)
+                best = (worth, region)
+            }
+            // Under each great limb the best place.
+            guard let best = best else { continue }
+            if let known = regions.firstIndex(where: { $0.key == best.region.key }) {
+                if best.region.rank > regions[known].rank { regions[known] = best.region }
+            } else {
+                regions.append(best.region)
+            }
+        }
+        return regions
+    }
+
     // MARK: Surroundings
 
     /// The share of directions from it in which, some way off, there is nothing.
     private func openness(of region: Region) -> Double {
+        // These are seen from within.
+        if let stand = region.stand { return region.samples.reduce(0) { $0 + (tree.sees($1, from: stand, short: 0.1) ? 1 : 0) } / Double(region.samples.count) }
         let reach = 3 * region.radius + 0.5
         var free = 0
         for index in 0..<16 {

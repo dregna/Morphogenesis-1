@@ -28,6 +28,9 @@ struct InterestModel {
         case (.microscopic, .margin): return 1
         case (.microscopic, .curl), (.microscopic, .skin): return 0.75
         case (.microscopic, .tip): return 0.7
+        case (.traverse, .coil), (.traverse, .vault): return 1.3
+        case (.approach, .coil): return 1
+        case (.microscopic, .coil): return 0.9
         case (.reveal, .body): return 1
         case (.circumnavigate, .body): return 0.7
         case (.circumnavigate, .limb): return 1
@@ -37,8 +40,8 @@ struct InterestModel {
 
     /// `near` is where the camera is at present, for behaviours that stay thereabouts, and `reach` how far that extends.
     func interest(in region: Region, for behaviour: Behaviour, near: (point: SIMD3<Double>, reach: Double)?) -> Interest {
-        // A great web that has not been seen yet is an event, however old it is: worth a journey.
-        let isNews = region.isGreatWeb && memory.visit(region.key) == nil, suits = isNews && behaviour == .observe ? 1 : Self.suits(region.key.kind, behaviour)
+        // A great web that has not been seen yet is an event, however old it is: worth a journey. And so is a passing of the lead.
+        let isNews = (region.isGreatWeb || region.isPassing) && memory.visit(region.key) == nil, suits = isNews && behaviour == .observe ? 1 : Self.suits(region.key.kind, behaviour)
         guard suits > 0 else { return Interest(value: 0, reason: "") }
         let visit = memory.visit(region.key)
         let growth = visit.map { max(region.size / max($0.size, 1e-9), $0.size / max(region.size, 1e-9)) } ?? 1

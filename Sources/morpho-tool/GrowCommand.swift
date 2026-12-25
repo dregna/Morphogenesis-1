@@ -81,9 +81,11 @@ struct GrowCommand {
         if let destination { try SaveFile(organism: organism, life: UUID()).encode().write(to: destination) }
     }
 
-    /// Largest distance of any tip from the origin.
+    /// Largest distance of any tip from the middle of them all, wherever the body is by now.
     private static func extent(_ organism: Organism) -> Double {
-        organism.branches.map { simd_length($0.sample(at: $0.length).position) }.max() ?? 0
+        let tips = organism.branches.map { $0.sample(at: $0.length).position }
+        let low = tips.reduce(tips[0]) { simd_min($0, $1) }, high = tips.reduce(tips[0]) { simd_max($0, $1) }
+        return tips.reduce(0) { max($0, simd_distance($1, (low + high) / 2)) }
     }
 
     private static func line(_ cells: [String]) -> String {

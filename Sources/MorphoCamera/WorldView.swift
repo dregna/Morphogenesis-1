@@ -32,26 +32,26 @@ public struct WorldView: Sendable {
     /// Takes about a tenth of a second for a grown organism, and up to a quarter where the processor is busy (of that `coils` 1 ms, `vaults` 3 to 7), so do it off the thread that draws.
     public init(_ sample: WorldSample) {
         (time, tick, revision, events) = (sample.time, sample.tick, sample.revision, sample.events)
-        let tree = SolidTree(Self.solids(of: sample))
-        self.tree = tree
-        let hull = Self.hull(of: sample.points)
-        self.hull = hull
+        // All of it is worked out as seen from near the body, for much is measured in single precision, and only then moved to where the body is.
+        let near = SolidTree(Self.solids(of: sample)), origin = sample.origin, hull = Self.hull(of: sample.points)
         let low = hull.reduce(hull[0]) { simd_min($0, $1) }, high = hull.reduce(hull[0]) { simd_max($0, $1) }, center = (low + high) / 2
-        self.center = center
         // At birth it is a point.
-        radius = max(hull.reduce(0) { max($0, simd_distance($1, center)) }, 1)
+        let radius = max(hull.reduce(0) { max($0, simd_distance($1, center)) }, 1)
+        (tree, self.hull, self.center, self.radius) = (near.seen(from: origin), hull.map { $0 + origin }, center + origin, radius)
         // An heir may stand on the dead limb that it has taken over from for a while yet.
         let alive = Set(sample.limbs.lazy.filter(\.isLiving).map(\.id))
         founders = sample.limbs.reduce(0) { $0 + ($1.isLiving && ($1.parent == nil || $1.isLeading && !alive.contains($1.parent!)) ? 1 : 0) }
         living = alive.count
-        limbs = sample.limbs.map { ($0.id, $0.parent ?? -1, $0.isLiving, SIMD3<Double>(sample.points[$0.points.upperBound - 1].xyz)) }
+        limbs = sample.limbs.map { ($0.id, $0.parent ?? -1, $0.isLiving, SIMD3<Double>(sample.points[$0.points.upperBound - 1].xyz) + origin) }
         sheets = (sample.sheets.filter { !$0.isFan }.map(\.id), sample.sheets.filter(\.isFan).map(\.id))
         mass = sample.limbs.reduce(0) { $0 + ($1.isLiving ? $1.radius * $1.radius * $1.length : 0) }
-        roadmap = Roadmap(tree: tree, center: center, radius: radius)
+        let map = Roadmap(tree: near, center: center, radius: radius)
+        roadmap = map.moved(by: origin)
         let root = sample.limbs.first(where: \.isRoot) ?? sample.limbs[0]
         var body = Region(key: .body, center: center, radius: radius, samples: hull, limb: root.id, family: root.id, lineage: root.lineage, size: radius)
         (body.rank, body.openness) = (1, 1)
-        regions = [body] + RegionFinder(sample: sample, tree: tree, bodyRadius: radius, center: center, roadmap: roadmap).all().sorted { $0.key < $1.key }
+        let found = RegionFinder(sample: sample, tree: near, bodyRadius: radius, center: center, roadmap: map).all().sorted { $0.key < $1.key }
+        regions = ([body] + found).map { $0.moved(by: origin) }
     }
 
     public init(of organism: Organism) { self.init(WorldObserver().look(at: organism)) }
@@ -117,12 +117,12 @@ public struct WorldView: Sendable {
             }
             for index in 0..<max(count - 1, 1) {
                 let a = sample.points[limb.points.lowerBound + index], b = sample.points[limb.points.lowerBound + min(index + 1, count - 1)]
-                solids.append(.init(a: a, b: b, c: SIMD4(pad(index), pad(index + 1), 0, 0), owner: Int32(limb.id), kind: .limb))
+                solids.append(.init(a: a, b: b, c: SIMD4(pad(index), pad(index + 1), 0, 0), owner: limb.id, kind: .limb))
             }
             if limb.velocity > 0, var end = sample.points[limb.points].last {
                 let start = end
                 end += SIMD4(SIMD3<Float>(limb.tipDirection * limb.velocity * foresight), 0)
-                solids.append(.init(a: start, b: end, c: SIMD4(repeating: Float(slack)), owner: Int32(limb.id), kind: .ahead))
+                solids.append(.init(a: start, b: end, c: SIMD4(repeating: Float(slack)), owner: limb.id, kind: .ahead))
             }
         }
         let wide = WorldSample.Sheet.columns + 1
@@ -133,7 +133,7 @@ public struct WorldView: Sendable {
                 for column in 0..<WorldSample.Sheet.columns {
                     let at = row * wide + column, corners = [at, at + 1, at + wide + 1, at + wide].map { SIMD4(sheet.grid[$0], 0) }
                     for (a, b, c) in [(0, 1, 2), (0, 2, 3)] {
-                        solids.append(.init(a: corners[a], b: corners[b], c: SIMD4(corners[c].xyz, pad), owner: Int32(index), kind: .sheet))
+                        solids.append(.init(a: corners[a], b: corners[b], c: SIMD4(corners[c].xyz, pad), owner: index, kind: .sheet))
                     }
                 }
             }
@@ -153,5 +153,16 @@ public struct WorldView: Sendable {
             }
         }
         return best.enumerated().map { SIMD3<Double>(points[$1.index].xyz + points[$1.index].w * directions[$0]) }
+    }
+}
+
+private extension Region {
+    /// The same elsewhere.
+    func moved(by shift: SIMD3<Double>) -> Region {
+        var region = self
+        region.center += shift
+        for index in region.samples.indices { region.samples[index] += shift }
+        if let stand { region.stand = stand + shift }
+        return region
     }
 }

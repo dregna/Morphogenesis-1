@@ -163,7 +163,7 @@ float3 beadColor(float hue, constant LookUniforms &look) {
 
 /// Energy on its way out from the root at a place of a limb.
 struct Flow {
-    /// How far it has come: the way through the body, all along the skin that is seen.
+    /// How far it has come: the way through the body, all along the skin that is seen. It counts from the scene's origin, see `SceneOrigin`.
     float path;
     /// How much of it there is, from 0 to 1.
     float power;
@@ -191,7 +191,9 @@ Flow flowAt(LimbFlow limb, float along) {
 float hueAt(LimbFlow limb, float along, float path, constant LookUniforms &look) {
     if (look.variety <= 0) return 0;
     float share = exp(-max(along - limb.exit, 0.0f) / limb.reach);
-    return 1 - exp(-max(path, 0.0f) / look.hueWay) + look.hueLineage * mix(limb.ownKin, limb.kin, share) + look.hueVigor * (mix(limb.ownVigor, limb.vigor, share) - 0.5f);
+    // From the first colour to the last, and from there on back and forth in a slow wave: however far light has come, its colour goes on changing.
+    float course = 1 - look.hueFade * exp(-max(path, 0.0f) / look.hueWay) - 0.45f * (1 - cos(max(path - look.hueSettled, 0.0f) / look.hueWay));
+    return course + look.hueLineage * mix(limb.ownKin, limb.kin, share) + look.hueVigor * (mix(limb.ownVigor, limb.vigor, share) - 0.5f);
 }
 
 /// How many crests have passed a place since the beat began, less how many have yet to get there.

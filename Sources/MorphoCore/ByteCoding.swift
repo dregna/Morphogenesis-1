@@ -163,7 +163,9 @@ enum Plausible {
     static let chain = 4096
     /// Of limbs, sheets and what is sensed of them.
     static let radius = 1000.0
-    static let count = 1 << 40
-    /// `SpatialHash` keeps IDs in 32 bits.
-    static let ids = 0...Int(Int32.max) / 2
+    static let count = 1 << 43
+    /// Of a limb. The longest that have been seen have some thousand.
+    static let nodes = 1 << 20
+    /// Of limbs and sheets, for two hundred years at ten times the usual rate of births. `SpatialHash` has room for twice as many, and so for what is yet to come.
+    static let ids = 0...(1 << 39)
 }

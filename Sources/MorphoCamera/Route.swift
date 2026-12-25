@@ -97,5 +97,5 @@ struct Route: Codable, Equatable {
     }
 }
 
-/// Whether a point can be somewhere about an organism. How large that is, only the world tells.
-func isPlace(_ point: SIMD3<Double>) -> Bool { simd_length(point) < 1e5 }
+/// Whether a point can be somewhere about an organism, which may have gone far in its life. How large it is, and where, only the world tells.
+func isPlace(_ point: SIMD3<Double>) -> Bool { simd_length(point) < 1e9 }

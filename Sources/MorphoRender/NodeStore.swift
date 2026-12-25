@@ -12,7 +12,7 @@ final class NodeStore {
     /// Nodes are stored relative to the origin of their page of slots, so that they are exact
     /// wherever they are.
     static let nodesPerPage = 32
-    /// Origins are multiples of this. Up to 8,192 units from the centre, 32-bit floats represent
+    /// Origins are multiples of this. Up to 8,192 units from the origin of the scene, which stays near the body, 32-bit floats represent
     /// all of these exactly, and also their differences.
     static let originGrid = 1.0 / 1024
 
@@ -55,6 +55,7 @@ final class NodeStore {
     private(set) var fromTheRoot: [Int] = []
     /// Node spacings of all limbs, by their indices.
     private(set) var spacings: [Float] = []
+    private(set) var origin = SceneOrigin()
     /// Of the latest delta.
     private var tick: Int32 = 0
     /// All indices of limbs are below this.
@@ -87,6 +88,7 @@ final class NodeStore {
 
     func apply(_ delta: SceneDelta) throws {
         if delta.base == nil { removeAll() }
+        origin = delta.origin
         // Also after a failure half way, for the limbs that are there then may still be drawn.
         defer {
             tick = SceneClock.tick(delta.tick)

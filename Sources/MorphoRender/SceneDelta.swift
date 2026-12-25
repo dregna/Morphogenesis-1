@@ -11,6 +11,8 @@ public struct SceneDelta: @unchecked Sendable {
     public let revision: Int
     public let tick: Int
     public let timeStep: Double
+    /// All places in it are as seen from here. The same as in the delta before it, unless it replaces everything.
+    let origin: SceneOrigin
     /// In ascending order of ID.
     let limbs: [LimbUpdate]
     let removed: [BranchID]
@@ -25,6 +27,32 @@ public struct SceneDelta: @unchecked Sendable {
     /// Number of nodes that come with a new radius, and with a place.
     public var changedRadii: Int { limbs.reduce(0) { $0 + $1.girths.count } }
     public var changedNodes: Int { limbs.reduce(0) { $0 + $1.shapes.count } }
+}
+
+/// From where the places of a scene are seen, and the ways through the body measured. The GPU knows only single precision, so this goes along with a body that
+/// moves on and on. For one near the origin of the world it is that, and the founder's base.
+struct SceneOrigin: Equatable {
+    var place = SIMD3<Double>.zero
+    /// A multiple of `turn`.
+    var path = 0.0
+
+    /// After this the unevenness in the course of crests is as before, see `crestPhase` in `Material.metal`: it holds 57 and 131 of its two waves.
+    static let turn = 2000 * Double.pi
+    /// Further than this from the origin nodes would no longer be placed exactly, see `NodeStore.originGrid`. A body is smaller than half of it.
+    private static let farthest = 4096.0
+
+    init() {}
+
+    init(for organism: Organism) {
+        place = organism.neighbourhood
+        path = (organism.branches[0].pathDistanceAtBase / Self.turn).rounded(.down) * Self.turn
+    }
+
+    /// Whether the body is still near enough.
+    func suits(_ organism: Organism) -> Bool {
+        let oldest = organism.branches[0], ahead = oldest.pathDistanceAtBase - path
+        return simd_reduce_max(simd_abs(oldest.sample(at: 0).position - place)) <= Self.farthest && ahead >= 0 && ahead < 2 * Self.turn
+    }
 }
 
 struct LimbUpdate {

@@ -45,8 +45,8 @@ struct LimbBounds: Equatable {
     var whole: Stretch { stretches[stretches.count - 1] }
     var leaves: ArraySlice<Stretch> { stretches[..<levels[1]] }
 
-    /// `positions` and `girths` have a node before the first and one after the last.
-    init(positions: [SIMD3<Double>], girths: [Float], spacing: Double) {
+    /// `positions` and `girths` have a node before the first and one after the last. The stretches lie as seen from `origin`.
+    init(positions: [SIMD3<Double>], girths: [Float], spacing: Double, origin: SIMD3<Double> = .zero) {
         let cells = positions.count - 3
         let perUnit = Float(1 / (spacing * spacing))
         for first in stride(from: 0, to: cells, by: Self.leafCells) {
@@ -62,7 +62,7 @@ struct LimbBounds: Equatable {
                 stretch.bend = max(stretch.bend, (Float(turn) + swell) * perUnit)
             }
             let center = (low + high) / 2
-            stretch.center = SIMD3<Float>(center)
+            stretch.center = SIMD3<Float>(center - origin)
             for node in nodes { stretch.reach = max(stretch.reach, Float(simd_distance(positions[node], center))) }
             // The spline may leave the hull of its nodes by an eighth of a cell at worst.
             stretch.reach += Float(spacing) / 8 + 1e-5

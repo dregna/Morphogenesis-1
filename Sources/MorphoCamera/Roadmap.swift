@@ -62,6 +62,13 @@ struct Roadmap: Sendable {
         }
     }
 
+    /// The same elsewhere.
+    func moved(by shift: SIMD3<Double>) -> Roadmap {
+        var map = self
+        for index in map.places.indices { map.places[index].position += shift }
+        return map
+    }
+
     private static func halton(_ index: Int, _ base: Int) -> Double {
         var (index, share, result) = (index, 1.0, 0.0)
         while index > 0 {

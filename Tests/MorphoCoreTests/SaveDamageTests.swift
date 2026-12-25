@@ -145,6 +145,58 @@ import Testing
         #expect(throws: SaveError.self) { try reader.count(ofSize: 1, "things") }
     }
 
+    /// Where a life's own counters stand in its section: tick, next branch, revision, next web, next fan.
+    private func countersStart(_ organism: Organism) -> Int {
+        var writer = ByteWriter()
+        organism.config.write(to: &writer)
+        return writer.bytes.count
+    }
+
+    /// Names are given out for as long as a life lasts, some nine in a second. After centuries of that it is saved and goes on as before.
+    @Test func aLifeWithATrillionNamesGivenOutIsSavedAndGoesOn() async throws {
+        let (_, container) = try SaveContainer.decode(await Self.file.value), start = countersStart(await Self.organism.value)
+        func decoded(names: Int, ticks: Int? = nil) throws -> Organism {
+            var changed = container
+            let index = changed.sections.firstIndex { $0.name == FrozenSave.organismName }!
+            for place in [1, 3, 4] { withUnsafeBytes(of: names.littleEndian) { changed.sections[index].content.replaceSubrange(start + 8 * place..<start + 8 * place + 8, with: $0) } }
+            return try SaveFile.decode(changed.encode()).organism
+        }
+        let old = try decoded(names: 1 << 38)
+        old.advance(ticks: 1500)
+        #expect(old.branches.last!.id > 1 << 38 && old.branches.count > 20, "\(old.branches.last!.id)")
+        let copy = try SaveFile.decode(PersistenceTests.bytes(of: old)).organism
+        for life in [old, copy] { life.advance(ticks: 1000) }
+        #expect(copy.stateDigest() == old.stateDigest())
+        #expect(throws: SaveError.corrupt("next branch \(1 << 39 + 1)")) { try decoded(names: 1 << 39 + 1) }
+    }
+
+    /// Sections are compressed, so a small file may say that a limb has millions of nodes, and hold them. No limb comes near that, and it is refused
+    /// before it is asked to find a place for them.
+    @Test func aLimbOfMillionsOfNodesIsRefused() throws {
+        for count in [(1 << 20) + 1, SpatialHash.Entry.nodeLimit + 1] {
+            var writer = ByteWriter()
+            writer.put(0.2)
+            writer.put(count)
+            var reader = ByteReader(writer.bytes + [UInt8](repeating: 0, count: 12 * count), version: SaveFile.formatVersion)
+            #expect(throws: SaveError.corrupt("number of nodes \(count)")) { try Centreline(reading: &reader) }
+        }
+    }
+
+    /// Where a limb stood on one that is gone is no longer compared with that, and yet it is no place that could not be.
+    @Test func aLimbThatStoodNowhereIsRefused() async throws {
+        let data = try #require(await EndlessSaveTests.record.value.files.first { $0.stage == .without }).data
+        let content = try SaveContainer.decode(data).container[FrozenSave.organismName]!, orphan = try SaveFile.decode(data).organism.branches[0]
+        #expect(orphan.parent == nil && orphan.attachNode > 0)
+        var pattern = ByteWriter()
+        pattern.put(orphan.attachS)
+        pattern.put(orphan.attachNode)
+        let place = try #require((0..<content.count - 16).first { content[$0..<$0 + 16].elementsEqual(pattern.bytes) }) + 8
+        var changed = content
+        withUnsafeBytes(of: (1 << 30).littleEndian) { changed.replaceSubrange(place..<place + 8, with: $0) }
+        var reader = ByteReader(changed, version: SaveFile.formatVersion)
+        #expect(throws: SaveError.corrupt("attachment \(1 << 30)")) { try Organism(reading: &reader) }
+    }
+
     /// What this program does not know is left alone, however large it says it is.
     @Test func unknownSectionsAreNotRead() async throws {
         let (_, container) = try SaveContainer.decode(await Self.file.value), known = container.sections.count

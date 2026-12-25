@@ -31,7 +31,8 @@ final class SheetForm {
     let key: SheetKey
     private(set) var record = SheetRecord()
     private var limbs: (BranchID, BranchID) = (0, 0)
-    private var bounds = SheetBounds()
+    /// Around all that belongs to it, and where its pattern is anchored: in the world.
+    private var center = SIMD3<Double>.zero, reach: Float = 0, anchor = SIMD3<Double>.zero
     private var growthStart = 0, stateStart = 0
     private var isNew = true
 
@@ -45,7 +46,7 @@ final class SheetForm {
 
     private func passed(_ start: Int, _ ticks: Float, at tick: Int) -> Float { ticks > 0 ? min(max(Float(tick - start) / ticks, 0), 1) : 1 }
 
-    func update(from fan: Fan, in organism: Organism, previousTick: Int?) -> SheetUpdate {
+    func update(from fan: Fan, in organism: Organism, previousTick: Int?, origin: SIMD3<Double> = .zero) -> SheetUpdate {
         let limb = organism.branch(id: fan.branch)!, reaches = fan.ribs.map { Float($0.reach) }, tick = organism.tick
         if isNew {
             limbs = (fan.branch, fan.branch)
@@ -70,10 +71,10 @@ final class SheetForm {
                                  tear: Float(fan.tear), thickness: Float(fan.thickness), size: Float(fan.size),
                                  growing: Self.room(fan.ribs.reduce(0) { $0 + $1.reach }, of: organism.config.fanReach * fan.gauge * fan.ribs.reduce(0) { $0 + $1.share })),
                   at: tick, previousTick: previousTick)
-        return finish(at: tick)
+        return finish(at: tick, origin: origin)
     }
 
-    func update(from web: Membrane, in organism: Organism, previousTick: Int?) -> SheetUpdate {
+    func update(from web: Membrane, in organism: Organism, previousTick: Int?, origin: SIMD3<Double> = .zero) -> SheetUpdate {
         let a = organism.branch(id: web.branchA)!, b = organism.branch(id: web.branchB)!, tick = organism.tick
         if isNew {
             limbs = (web.branchA, web.branchB)
@@ -99,19 +100,20 @@ final class SheetForm {
                                  tear: Float(web.tear), thickness: Float(web.thickness), size: Float(web.size),
                                  growing: Self.room(web.rangeA.length, of: organism.config.membraneLength * web.scale)),
                   at: tick, previousTick: previousTick)
-        return finish(at: tick)
+        return finish(at: tick, origin: origin)
     }
 
     private func begin(seed: UInt32, scale: Double, age: Double, at place: SIMD3<Double>, in organism: Organism) {
         record.seed = seed
         record.scale = Float(scale)
-        record.anchor = NodeStore.origin(near: place)
+        anchor = place
         record.bornTick = SceneClock.tick(ofBirth: organism.time - age, timeStep: organism.config.timeStep, now: organism.tick)
     }
 
     private func enclose(_ points: [SIMD3<Double>], margin: Double) {
-        let low = points.reduce(points[0]) { simd_min($0, $1) }, high = points.reduce(points[0]) { simd_max($0, $1) }, center = (low + high) / 2
-        bounds = SheetBounds(center: SIMD3<Float>(center), reach: Float(points.reduce(0) { max($0, simd_distance($1, center)) } + margin))
+        let low = points.reduce(points[0]) { simd_min($0, $1) }, high = points.reduce(points[0]) { simd_max($0, $1) }
+        center = (low + high) / 2
+        reach = Float(points.reduce(0) { max($0, simd_distance($1, center)) } + margin)
     }
 
     private func setGrowth(_ ease: Int, at tick: Int, previousTick: Int?) {
@@ -139,11 +141,12 @@ final class SheetForm {
         isNew = false
     }
 
-    private func finish(at tick: Int) -> SheetUpdate {
+    private func finish(at tick: Int, origin: SIMD3<Double>) -> SheetUpdate {
         // What is long over takes no time, for its beginning gets out of reach of the GPU's clock.
         if tick - growthStart >= SceneClock.oldest { (growthStart, record.growthTicks) = (tick, 0) }
         if Int(SceneClock.tick(tick) &- record.bornTick) >= SceneClock.oldest { record.bornTick = SceneClock.tick(tick - SceneClock.oldest) }
         (record.growthTick, record.stateTick) = (SceneClock.tick(growthStart), SceneClock.tick(stateStart))
-        return SheetUpdate(key: key, limbs: limbs, record: record, bounds: bounds)
+        record.anchor = NodeStore.origin(near: anchor - origin)
+        return SheetUpdate(key: key, limbs: limbs, record: record, bounds: SheetBounds(center: SIMD3<Float>(center - origin), reach: reach))
     }
 }

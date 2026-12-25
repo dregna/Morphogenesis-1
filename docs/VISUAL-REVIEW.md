@@ -190,24 +190,26 @@ The gap named above is closed: while a limb goes over to another host its light 
 
 The cathedral was tried again, this time for what drawing can do about it: to stand inside the body and look up, with great limbs overhead that go into the dark, threads close by, and films that glow far off. It is filmed in seed 396631521 at 3000 s, along the same way before and after, with the key light where it usually is, so that one looks toward it. Of 3500 places inside that body the way begins at one of the nine best.
 
-**Short of it:** haze hid the light of a film as it hid what the film throws back. The same film, by its own light alone, had 25 % of it left at twice the distance, 9 % at three times and 4 % at five times. Then it was also too faint to bloom. Level of detail had no part in it.
+**Short of it:** haze hid the light of a film as it hid what the film throws back. The same film, by its own light alone, had a quarter of it left at twice the distance, 8 % at three times and 4 % at four times. Then it was also too faint to bloom. Level of detail had no part in it.
 
 **Changed:**
 
-- What shines in the open, and light that comes through a film from behind, goes farther through haze than all else (`atmosphere.hazeGlow`), and loses its blue on the way before its red. The same film now has 80 %, 65 % and 44 % left. In its red a film measured in seed 1 is 1.75 times as bright as it was at three times the distance, and 7 % less bright from near.
+- What shines in the open, and light that comes through a film from behind, goes farther through haze than all else (`atmosphere.hazeGlow`) and keeps its hue on the way. The same film now has 48 %, 34 % and 25 % left. In all its light it is 1.7 times as bright as it was at three times the distance, and 7 % less bright from near.
 - Light spread out beneath the skin of a limb goes into the haze with the skin. So far limbs sink into the dark, and the films and embers on them stay.
-- Under limbs that stand far above, and keep the key light out, the light of the surroundings is weaker too (`light.shelter`). The undersides overhead were grey and are dark.
+- Deep in the shadow of the key light the light of the surroundings is weaker too (`light.shelter`). What is known there is only how far a place lies behind what the lamp meets first, from 1 to 9 units: that can be a limb high above, or the lit side of the same stout limb. So the undersides overhead, which were grey, are dark, and so is the far side of every stout limb.
 - The knot at a growing tip is a bud. The skin of the limb goes on over it, its strands run together to a point, and between them one sees into thin tissue with light in it. It has no bead, no ring, and no white (`filaments.knotSize`).
 - Thin tissue in full light never throws back all of it: the brighter, the warmer. In a lit fold one now sees the lace, the ribs and the margin.
 
 **First tries:** the light beneath the skin was let through the haze as well. Then whole limbs glowed orange in the distance, and there was less depth than before. In another try films kept only what they make themselves, and just their margins shone; it is the light from behind that makes a lantern of a film.
 
+**After a second look:** light from far off had lost its blue and then its green on the way. Since distance counts by the focus, everything behind a close-up turned red, and changed colour as the eye drew back. It now only grows weaker. And where the bud left its limb, all strands had a kink along one line: the bud lay on a straight line and swelled at once, while the limb is curved and tapers. It now follows the axis and the girth of its limb to the tip, comes out of the skin at three degrees, and swells only beyond.
+
 **Seen on film:** dark limbs and coils close by, a great limb overhead that is lit from within on one side and goes into the dark on the other, embers far below, and three or four films like lanterns behind it all. The picture as a whole is as dark as it was. It is still: from one frame to the next no more changes than before.
 
 **Reached in part.** Light, darkness and depth are there. What stands in the way is the body: its limbs cross overhead but do not arch and close, there is no hall between them, and far films are few and small. The camera of the app does not seek such a place, nor look up from it. Drawing cannot give either.
 
-**Left as it is:** no motes; threads and embers do already what these would be for, and they were not tried. From very near a slight shoulder shows where the bud leaves the limb. A lit fold no longer blooms.
+**Left as it is:** no motes; threads and embers do already what these would be for, and they were not tried. A lit fold no longer blooms.
 
-**GPU:** interactive, 1920 × 1080, 21 stills in turn with the version before, the lowest of three rounds for each view: 16.92 → 16.93 ms (+0.1 %). One view is over 30 ms, a web in seed 1 at 900 s: 31.9 ms, before as after. Without any film it would still take 31, so the time goes into the skin of its limbs.
+**GPU:** interactive, 1920 × 1080, 21 stills in turn with the version before, the lowest of three rounds for each view: 16.92 → 16.91 ms (no change). One view is over 30 ms, a web in seed 1 at 900 s: 31.9 ms, before as after. Without any film it would still take 31, so the time goes into the skin of its limbs.
 
 ![The cathedral, a lit fold and a bud, before and after](review/9-cathedral.jpg)

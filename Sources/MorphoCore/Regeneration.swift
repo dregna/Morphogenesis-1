@@ -54,7 +54,7 @@ extension Organism {
         return max(place, branch.rear, 0.1 * branch.length)
     }
 
-    private func openCentre(on branch: Branch, isHeir: Bool = false) {
+    func openCentre(on branch: Branch, isHeir: Bool = false) {
         let own = config.expressed(by: branch.genome)
         let childScale = isHeir ? own.heirScale(ofParent: branch.scale) : own.childScale(ofParent: branch.scale)
         let cost = config.initialEnergy * childScale

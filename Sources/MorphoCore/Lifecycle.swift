@@ -170,10 +170,14 @@ extension Organism {
 
     /// A closing branch has reached the end of its spiral.
     func settle(_ branch: Branch) {
+        halt(branch)
+        events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
+    }
+
+    private func halt(_ branch: Branch) {
         setVelocity(0, of: branch)
         branch.isAtRest = true
         branch.state = .dormant
-        events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
     }
 
     /// Resting tips and the founder's find out now and then whether other limbs have grown over them.
@@ -212,9 +216,10 @@ extension Organism {
     }
 
     /// One that has given way does not first come to its end: it stops as soon as it has starved, and dies once nothing lives on it.
+    /// That is no coming to rest, and is not reported as such.
     private func waste(_ branch: Branch) {
         guard branch.isWasting else { return }
-        settle(branch)
+        halt(branch)
         if branch.ledger.livingChildren == 0 { die(branch) }
     }
 
@@ -239,7 +244,8 @@ extension Organism {
     }
 
     /// Dead tissue stands for a while and then withdraws, children before parents. A limb that wastes away does so while it still
-    /// lives, at once, from its tip to the outermost limb that stands on it.
+    /// lives, at once, from its tip to the outermost limb that stands on it. Should energy reach it again, this pauses until it has
+    /// starved once more; what has withered stays so.
     func decay(for duration: Double) {
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
         let wave = config.succession == nil ? Surface.usualWave : Succession.wave

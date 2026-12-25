@@ -62,8 +62,13 @@ struct SuccessionTests {
         }.max()!
         #expect(lastBit < 0.23)
         while organism.time < 4400 {
-            let known = organism.branches.last!.id
+            let known = organism.branches.last!.id, then = organism.time
             organism.advance(ticks: config.economyInterval)
+            // Only what has come to its end comes to rest, and not what stops short of it because it has starved.
+            for event in organism.events.recent.reversed().prefix(while: { $0.time > then }) where event.kind == .dormancy {
+                let limb = organism.branch(id: event.branch)!
+                #expect(limb.length == limb.closingLength, "limb \(limb.id) is said to rest at \(organism.time)")
+            }
             let root = organism.root
             if root.id != leads.last { leads.append(root.id) }
             // Nothing vanishes that could be seen, but for the last bit of a horn over which the front of withering goes in one step.
@@ -147,6 +152,46 @@ struct SuccessionTests {
         // Limbs at the very tip hold it for a while; before, it took 400 s and more.
         #expect(begun.sorted()[begun.count / 2] < 60, "\(begun)")
         #expect(gone.max()! < 800, "\(gone)")
+    }
+
+    /// Where the front of withering has passed, no limb opens, though places are vacant there. Nor do those places stand in the way of
+    /// new ones further on.
+    @Test(arguments: [false, true]) func nothingOpensBehindTheFront(isFullAhead: Bool) {
+        func bear(on axis: Branch, of organism: Organism) -> [Double] {
+            let known = Set(axis.children)
+            for _ in 0..<40 {
+                axis.energy = axis.capacity(organism.config)
+                organism.openCentre(on: axis)
+            }
+            return axis.children.filter { !known.contains($0) }.compactMap { organism.branch(id: $0)?.attachS }
+        }
+        // Where there is room and food for limbs, as the same life shows while the front is not there yet.
+        let twin = Organism(seed: 3, config: .endless)
+        twin.advance(ticks: 9000)
+        let open = bear(on: twin.root, of: twin).filter { $0 < 0.6 * twin.root.length }
+        #expect(open.count > 3)
+
+        let organism = Organism(seed: 3, config: .endless)
+        organism.advance(ticks: 9000)
+        let axis = organism.root
+        axis.rear = open.max()! + 0.5
+        // As in `wither`: what has withered leaves its room.
+        axis.refresh(&organism.tissue)
+        // More places than one limb may have by its length.
+        for k in 0..<60 {
+            axis.taper.addSupport(for: 1000 + k, attachS: open[k % open.count] + 0.001 * Double(k))
+            axis.taper.vacateSupport(of: 1000 + k)
+        }
+        // Ahead of the front nothing is vacant; and in one case there are as many limbs as there may be.
+        for (k, place) in axis.taper.supports.enumerated() where place.child == nil && place.attachS >= axis.rear {
+            axis.taper.addSupport(for: 2000 + k, attachS: place.attachS)
+        }
+        if isFullAhead {
+            for k in 0..<60 { axis.taper.addSupport(for: 3000 + k, attachS: axis.rear + (axis.length - axis.rear) * Double(k + 1) / 62) }
+        }
+        let born = bear(on: axis, of: organism)
+        #expect(born.allSatisfy { $0 >= axis.rear }, "\(born) of \(axis.length), front at \(axis.rear)")
+        #expect(born.isEmpty == isFullAhead, "\(born)")
     }
 
     /// The body between two passings of the lead: rich in limbs, some of them stout, and with nothing that hangs free. Each look is one
@@ -354,6 +399,8 @@ struct SuccessionTests {
         }
         #expect(times.count > 5)
         #expect(times.min()! > 200 && lingers.max()! < 600, "\(times) \(lingers)")
+        // All in all, with what it waits for while it lives. The longest seen was 806 s, in the life of seed 2; here it is some 650 to 700 s.
+        #expect(times.max()! < 900, "\(times)")
     }
 
     /// With hardly any axes in the lead the last one once starved, old and alone, and bore no heir: after 3600 s one limb was left.

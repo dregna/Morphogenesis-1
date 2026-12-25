@@ -15,11 +15,22 @@ struct SpatialHash {
         /// From the middle of its block.
         fileprivate var x, y, z: Float
         fileprivate(set) var radius: Float
-        fileprivate var branch32, node32: Int32
+        /// The branch, and in the lowest bits the node, so that these order entries by the one and then by the other.
+        fileprivate var name: Int64
         fileprivate var block: Block
         var position: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) + block.middle }
-        var branch: BranchID { Int(branch32) }
-        var node: Int { Int(node32) }
+        var branch: BranchID { Int(name >> Self.nodeBits) }
+        var node: Int { Int(name) & (Self.nodeLimit - 1) }
+
+        /// They leave room for a trillion branches: at ten times the usual rate of births, enough for nearly four hundred years.
+        private static let nodeBits = 23
+        /// No limb comes near so many nodes.
+        static let nodeLimit = 1 << nodeBits
+
+        fileprivate static func name(branch: BranchID, node: Int) -> Int64 {
+            precondition((0..<nodeLimit).contains(node), "node out of range")
+            return Int64(branch) << nodeBits | Int64(node)
+        }
     }
 
     /// A cube of space 4096 units wide, by its number in each direction, 21 bits each. They suffice for four billion units.
@@ -71,7 +82,7 @@ struct SpatialHash {
         if count == buckets.count / 4 { rehash() }
         let block = Block(around: position), place = SIMD3<Float>(position - block.middle)
         let entry = Entry(x: place.x, y: place.y, z: place.z, radius: Float(radius),
-                          branch32: Int32(branch), node32: Int32(node), block: block)
+                          name: Entry.name(branch: branch, node: node), block: block)
         let slot = Slot(entry: entry, key: 0, next: -1)
         let handle: Handle
         if firstFree >= 0 {
@@ -111,7 +122,7 @@ struct SpatialHash {
     func query(_ point: SIMD3<Double>, reach: Double) -> [Entry] {
         var result: [Entry] = []
         collect(around: point, reach: reach, into: &result)
-        return result.sorted { ($0.branch32, $0.node32) < ($1.branch32, $1.node32) }
+        return result.sorted { $0.name < $1.name }
     }
 
     /// The same without sorting, replacing the contents of `result`. The order depends on

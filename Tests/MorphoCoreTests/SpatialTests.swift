@@ -68,6 +68,31 @@ import simd
         check()
     }
 
+    /// Limbs are numbered for as long as a life lasts: at ten times the usual rate of births, 3e11 of them in a hundred years.
+    /// Fans go by negative numbers.
+    @Test(arguments: [Int(Int32.max) - 8, 300_000_000_000, -300_000_000_000])
+    func namesNeverRunOut(first: Int) {
+        let balls = balls(2000)
+        var early = SpatialHash(), late = SpatialHash()
+        for ball in balls {
+            _ = early.insert(position: ball.position, radius: ball.radius, branch: ball.branch, node: ball.node)
+            _ = late.insert(position: ball.position, radius: ball.radius, branch: first + ball.branch, node: ball.node)
+        }
+        for ball in balls.prefix(100) {
+            let known = early.query(ball.position, reach: 1), found = late.query(ball.position, reach: 1)
+            #expect(found.map(\.branch) == known.map { first + $0.branch } && found.map(\.node) == known.map(\.node))
+            #expect(found.map(\.position) == known.map(\.position) && found.map(\.radius) == known.map(\.radius))
+        }
+        // Neither number spills into the other.
+        let node = SpatialHash.Entry.nodeLimit - 1, place = SIMD3<Double>(50, 0, 0)
+        for (branch, node) in [(first, node), (first + 1, 0), (first - 1, node)] {
+            _ = late.insert(position: place, radius: 0.1, branch: branch, node: node)
+        }
+        let found = late.query(place, reach: 0)
+        #expect(found.map(\.branch) == [first - 1, first, first + 1] && found.map(\.node) == [node, node, 0])
+        #expect(Set(found.indices.map { a in found.indices.filter { found[a] == found[$0] } }) == [[0], [1], [2]])
+    }
+
     @Test func resultsDoNotDependOnTheOrderOfInsertion() {
         let balls = balls(2000)
         func filled(_ balls: [Ball]) -> SpatialHash {

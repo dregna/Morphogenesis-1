@@ -181,7 +181,7 @@ public final class Branch {
     /// The centreline on a lattice of equal arc-length spacing. The tip usually lies
     /// beyond the last node; `sample(at:)` reaches it. Nodes are rebuilt as they are read.
     public var nodes: NodeList { NodeList(line: line, surface: surface) }
-    var line: Centreline
+    private(set) var line: Centreline
     /// Structural radius along the branch.
     var taper: Taper
     /// Structural radius at the base, the largest of the branch, regardless of decay.
@@ -393,6 +393,9 @@ public final class Branch {
         }
         return tissueHandles.count > known
     }
+
+    /// The same limb elsewhere, apart from its balls in the tissue. For tests.
+    func move(by shift: SIMD3<Double>) { line.move(by: shift) }
 
     /// Puts a ball at the last node.
     func settle(in tissue: inout SpatialHash) {

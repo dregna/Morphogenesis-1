@@ -16,7 +16,7 @@ struct Centreline: Equatable {
 
     let spacing: Double
     private(set) var count = 1
-    var stations: [Station]
+    private var stations: [Station]
     /// Birth time of every stored station's node.
     private var stationBirths: [Double]
     /// Time by which each node is younger than its station.
@@ -24,7 +24,7 @@ struct Centreline: Equatable {
     /// `bends[k]` is the constant curvature vector between nodes k and k + 1.
     private var bends: [SIMD2<Float>]
     /// The last node.
-    var last: Station
+    private(set) var last: Station
 
     init(origin: Station, birth: Double, spacing: Double, bend: SIMD2<Double>) {
         self.spacing = spacing
@@ -32,6 +32,12 @@ struct Centreline: Equatable {
         stationBirths = [birth]
         bends = [SIMD2<Float>(bend)]
         last = origin
+    }
+
+    /// The same course elsewhere. For tests.
+    mutating func move(by shift: SIMD3<Double>) {
+        for index in stations.indices { stations[index].position += shift }
+        last.position += shift
     }
 
     var origin: Station { stations[0] }

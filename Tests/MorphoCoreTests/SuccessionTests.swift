@@ -415,8 +415,9 @@ struct SuccessionTests {
     /// A body moves on by some three million units in a year. The same body that far away, with the same water about it, must sense,
     /// touch and hang its sheets as it would have here.
     @Test func aLifeGoesOnAsWellFarAway() {
-        // A multiple of the 200 units after which the cells of the water come again, and of the hash's blocks.
-        let shift = SIMD3<Double>(29, -13, 2) * 102_400
+        // A multiple of the 200 units after which the cells of the water come again. The body then lies across a corner at which
+        // eight blocks of the hash meet.
+        let shift = SIMD3<Double>(59, -27, 5) * 51_200
         let lives = (0..<2).map { _ in Organism(seed: 1, config: .endless) }
         for life in lives { life.advance(ticks: 20_000) }
         lives[1].move(by: shift)
@@ -445,8 +446,7 @@ private extension Organism {
     /// The same body elsewhere, and what waves there are in the water along with it.
     func move(by shift: SIMD3<Double>) {
         for branch in branches {
-            for index in branch.line.stations.indices { branch.line.stations[index].position += shift }
-            branch.line.last.position += shift
+            branch.move(by: shift)
             for (index, handle) in branch.tissueHandles.enumerated() {
                 let node = index * Branch.tissueStride
                 Self.replace(handle, in: &tissue, at: branch.line.station(node).position, branch: branch.id, node: node)
@@ -462,9 +462,7 @@ private extension Organism {
                 Self.replace(handle, in: &veil, at: veil.position(of: handle) + shift, branch: -fan.id, node: index)
             }
         }
-        for index in economy.environment.waves.indices {
-            economy.environment.waves[index].phase -= simd_dot(economy.environment.waves[index].direction, shift)
-        }
+        economy.environment.move(by: shift)
     }
 
     /// Whatever is put in after something was taken out gets the same handle.

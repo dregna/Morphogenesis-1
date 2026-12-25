@@ -15,6 +15,18 @@ let noGPU: Comment = "there is no Metal device here"
 /// Where the key light stands in tests.
 let noon = SIMD3<Double>(-0.5, 0.8, 0.4)
 
+/// Chance that is the same in every run.
+struct SeededNumbers: RandomNumberGenerator {
+    private var state: UInt64
+    init(_ seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9e37_79b9_7f4a_7c15
+        var z = (state ^ (state >> 30)) &* 0xbf58_476d_1ce4_e5b9
+        z = (z ^ (z >> 27)) &* 0x94d0_49bb_1331_11eb
+        return z ^ (z >> 31)
+    }
+}
+
 func grown(seed: UInt64, to age: Double, config: SimConfig = .standard) -> Organism {
     let organism = Organism(seed: seed, config: config)
     organism.advance(ticks: Int((age / organism.config.timeStep).rounded()))

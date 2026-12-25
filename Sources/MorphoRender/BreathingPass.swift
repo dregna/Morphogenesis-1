@@ -1,6 +1,6 @@
 import Metal
 
-/// Limbs swell a little as crests of energy pass. That is only drawn, the organism itself does not change: before anything else is done
+/// Limbs swell a little as they breathe. That is only drawn, the organism itself does not change: before anything else is done
 /// with a frame the radii of all nodes are copied, and those of the limbs that swell now are written anew. All passes go by the copy,
 /// so that shadows, occlusion, collars, sheets and the picture agree on the form.
 final class BreathingPass {
@@ -39,6 +39,8 @@ final class BreathingPass {
         encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 3)
         encoder.setBuffer(store.girths.buffer, offset: 0, index: 4)
         encoder.setBuffer(girths.buffer, offset: 0, index: 5)
+        encoder.setBuffer(store.shapes.buffer, offset: 0, index: 7)
+        encoder.setBuffer(store.origins.buffer, offset: 0, index: 8)
         for limb in limbs {
             var index = UInt32(limb.index)
             encoder.setBytes(&index, length: 4, index: 6)

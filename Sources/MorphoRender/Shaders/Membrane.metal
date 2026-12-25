@@ -344,8 +344,9 @@ float sheetHeat(Limbs limbs, Sheet sheet, RestPoint rest, float out, const devic
     uint index = rest.isB ? sheet.record.limbB : sheet.record.limbA;
     const device LimbRecord &limb = limbs.records[index];
     Flow flow = flowAt(flows[index], rest.arc);
+    constant FrameUniforms &frame = limbs.frame;
     float reach = 2.5f * sheet.record.gauge;
-    float crest = crestAt(flow.path + max(out, 0.0f), limbs.frame.beat, limbs.frame.beatPart, look) * flow.power * exp(-out / (3 * reach));
+    float crest = onBothWays(crestAt, flows[index], rest.arc, max(out, 0.0f)) * flow.power * exp(-out / (3 * reach));
     LimbLife life = lifeOf(limb, limbs.frame);
     return look.glow * look.pulseGlow * crest * (0.4f + 0.6f * life.vigor);
 }
@@ -385,8 +386,9 @@ kernel void sheetPosts(uint id [[thread_position_in_grid]], constant FrameUnifor
     uint index = items[id].sheet;
     Sheet sheet = sheetAt(sheets[index], frame);
     Limb limb = limbAt(limbs, sheet.record.limbA);
-    Flow flow = flowAt(flows[sheet.record.limbA], sheet.record.startA + 0.5f * sheet.record.length);
-    posts[index].fill = look.breath * saturate(crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power);
+    float middle = sheet.record.startA + 0.5f * sheet.record.length;
+    // Folds breathe with the limb.
+    posts[index].fill = look.breath * saturate(onBothWays(breathAt, flows[sheet.record.limbA], middle, 0) * flowAt(flows[sheet.record.limbA], middle).power);
     if (!sheet.isFan) {
         posts[index].widths[0] = length(webRest(limbs, limb, limbAt(limbs, sheet.record.limbB), sheet, 0.5f, sheet.length).across);
         return;

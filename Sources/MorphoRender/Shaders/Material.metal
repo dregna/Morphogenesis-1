@@ -132,15 +132,22 @@ struct Flow {
     float path;
     /// How much of it there is, from 0 to 1.
     float power;
+    /// `crestAt` there, and the light that wells up with a breath, see `wavesOn`.
+    float crest, undertow;
 };
+
+/// How far crests have come at a place of a limb: by the way they go now, or by that which they went before it changed its host.
+float wayBy(float ahead, LimbFlow limb, float along) { return limb.start + along - exp(-max(along - limb.exit, 0.0f) / (limb.settling + 1e-3f)) * ahead; }
+float wayNow(LimbFlow limb, float along) { return wayBy(limb.ahead, limb, along); }
+float wayBefore(LimbFlow limb, float along) { return wayBy(limb.aheadBefore, limb, along); }
 
 /// Path and power go over from host to limb without a leap where the one comes out of the other. So
 /// a limb begins with what its host has there, and comes into its own over its first stretch. See
 /// `EnergyFlow.swift`, where this is done as well.
 Flow flowAt(LimbFlow limb, float along) {
-    float since = max(along - limb.exit, 0.0f);
-    return { limb.start + along - exp(-since / (4 * abs(limb.ahead) + 1e-3f)) * limb.ahead,
-             mix(limb.own, limb.power, exp(-since / limb.reach)) * limb.fade };
+    float since = max(along - limb.exit, 0.0f), path = wayNow(limb, along);
+    if (limb.past > 0) path = mix(path, wayBefore(limb, along), limb.past);
+    return { path, mix(limb.own, limb.power, exp(-since / limb.reach)) * limb.fade, 0, 0 };
 }
 
 /// Where a place stands between the first and the last of the colours of living light, from 0 to 1. It follows from how far the light has come through the
@@ -172,23 +179,65 @@ float crestAt(float path, int beat, float beatPart, constant LookUniforms &look)
         * smoothstep(0.0f, 0.2f, 1 - phase + whole);
 }
 
-/// How much stouter a limb is while a crest of energy passes, 1 where none does. It holds still where it leaves its host and at its end, and
+/// Tissue takes in what a crest brings, and lets it go again: it swells for two fifths of the way to the next crest, and sinks back over the
+/// rest. So all of it breathes, each place in its own time, one breath for a crest and deeper for a strong one: 0 to 1.
+float breathAt(float path, int beat, float beatPart, constant LookUniforms &look) {
+    float phase = crestPhase(path, beatPart, look), whole = floor(phase), part = phase - whole;
+    float deep = 0.5f + 0.5f * fractions(scatter(uint(beat) + uint(int(whole)), 31)).x;
+    float turn = sin(M_PI_F * (part < 0.4f ? 1.25f * part : 0.5f + (part - 0.4f) / 1.2f));
+    return deep * turn * turn;
+}
+
+/// The light that wells up beneath the skin as a breath begins, wide and soft: a slow wave that goes the way of the crests. 0 to 1.
+float undertowAt(float path, int beat, float beatPart, constant LookUniforms &look) {
+    float phase = crestPhase(path, beatPart, look), whole = floor(phase), part = phase - whole;
+    float deep = 0.4f + 0.6f * fractions(scatter(uint(beat) + uint(int(whole)), 31)).x;
+    return deep * smoothstep(0.0f, 0.15f, part) * exp(-max(part - 0.15f, 0.0f) / 0.13f) * (1 - smoothstep(0.5f, 1.0f, part));
+}
+
+/// What a place of a limb has of one of these waves, by both ways while its way changes.
+#define onBothWays(wave, limb, along, further) \
+    ((limb).past > 0 ? mix(wave(wayNow(limb, along) + (further), frame.beat, frame.beatPart, look), wave(wayBefore(limb, along) + (further), frame.beat, frame.beatPart, look), (limb).past) \
+                     : wave(wayNow(limb, along) + (further), frame.beat, frame.beatPart, look))
+
+/// `flow` with the light that passes there.
+Flow wavesOn(Flow flow, LimbFlow limb, float along, constant FrameUniforms &frame, constant LookUniforms &look) {
+    flow.crest = onBothWays(crestAt, limb, along, 0);
+    flow.undertow = onBothWays(undertowAt, limb, along, 0);
+    return flow;
+}
+
+/// How much stouter a limb is as it breathes, 1 at rest. It holds still where it leaves its host and at its end, and
 /// all along if it is dormant, for it has no energy of its own.
 float swellAt(constant FrameUniforms &frame, const device LimbRecord &limb, const device LimbFlow &flow, float along, constant LookUniforms &look) {
     if (flow.stir <= 0) return 1;
     float tip = mix(limb.lengthBefore, limb.length, progress(frame, limb.lengthTick, limb.lengthTicks));
     float held = smoothstep(0.0f, 3 * limb.scale, along - flow.exit) * smoothstep(0.0f, 3 * limb.scale, tip - along);
     Flow here = flowAt(flow, along);
-    return 1 + flow.stir * held * min(here.power, flow.own * flow.fade) * crestAt(here.path, frame.beat, frame.beatPart, look);
+    return 1 + flow.stir * held * min(here.power, flow.own * flow.fade) * onBothWays(breathAt, flow, along, 0);
+}
+
+/// By how much a radius really swells where an eye is `gap` away from the skin at rest: never by more than a quarter of that, so that a limb
+/// that breathes does not close over an eye that has come very near.
+float roomFor(float more, float gap) {
+    float most = 0.25f * max(gap, 0.0f);
+    if (more <= 0 || most <= 0) return 0;
+    float share = more / most, square = share * share;
+    return more / sqrt(sqrt(1 + square * square));
 }
 
 /// The radii of one limb as they are drawn.
 kernel void swellGirths(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]], const device LimbRecord *records [[buffer(1)]],
                         const device LimbFlow *flows [[buffer(2)]], constant LookUniforms &look [[buffer(3)]],
-                        const device NodeGirth *girths [[buffer(4)]], device NodeGirth *swollen [[buffer(5)]], constant uint &index [[buffer(6)]]) {
+                        const device NodeGirth *girths [[buffer(4)]], device NodeGirth *swollen [[buffer(5)]], constant uint &index [[buffer(6)]],
+                        const device NodeShape *shapes [[buffer(7)]], const device float4 *origins [[buffer(8)]]) {
     const device LimbRecord &limb = records[index];
     NodeGirth girth = girths[limb.firstNode + id];
-    float swell = swellAt(frame, limb, flows[index], (float(id) - 1) * limb.spacing, look);
+    float swell = swellAt(frame, limb, flows[index], (float(id) - 1) * limb.spacing, look), stout = max(girth.before, girth.now);
+    if (stout > 0 && swell > 1) {
+        float away = length(placeOfSlot({ records, shapes, girths, origins, frame }, limb.firstNode + id));
+        swell = 1 + roomFor((swell - 1) * stout, away - stout) / stout;
+    }
     swollen[limb.firstNode + id] = { girth.before * swell, girth.now * swell };
 }
 
@@ -207,7 +256,7 @@ float livingLight(const device LimbRecord &limb, LimbLife life, float tip, float
     float atTip = look.tipGlow * life.growing * tipLight(tip, along, reach, look) * (0.3f + 0.7f * awake);
     float young = exp(-ticksSince(frame, limb.bornTick) * frame.timeStep / look.birthGlowTime);
     float atBase = exp(-along / min(reach, 0.3f * tip + 1e-4f)) * young * look.birthGlow;
-    float crest = crestAt(flow.path, frame.beat, frame.beatPart, look) * flow.power;
+    float crest = flow.crest * flow.power;
     return look.glow * (0.8f * atTip * (1 + 0.5f * crest) + atBase + look.pulseGlow * crest);
 }
 
@@ -216,7 +265,7 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
                   constant LookUniforms &look) {
     LimbLife life = lifeOf(limb, frame);
     float mature = 1 - exp(-age / look.matureAge), old = look.aging * (1 - exp(-age / look.oldAge)), dying = saturate(2 * life.decay + 0.3f * (1 - smoothstep(0.0f, 0.1f, life.vigor)));
-    float crest = smoothstep(-0.25f, 0.5f, weave.height), fine = exp(-radius / look.fineRadius);
+    float crest = smoothstep(-0.25f, 0.5f, weave.height + weave.lift), fine = exp(-radius / look.fineRadius);
     float3 outer = mix(look.pearl.rgb, look.ivory.rgb, mature);
     outer = mix(outer, mix(look.champagne.rgb, look.bronze.rgb, 0.12f), old);
     outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying);
@@ -248,9 +297,14 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     // What comes from deep below has lost the most of what tissue swallows.
     hue -= look.hueDepth * down * weave.inside;
     tissue.emission = emberColor(strength, hue, look) * shown;
+    // The wave beneath the skin shines through strands and gaps alike, most where tissue is thin.
+    float below = look.undertow * flow.undertow * flow.power * (1 - dying);
+    tissue.emission += below * faintEmber(hue, look) * (0.09f + 0.12f * (1 - crest) + 0.95f * weave.inside * (1 - 0.4f * down) + 0.9f * weave.glint);
     // Even where nothing glows, light that got in elsewhere comes back warm.
     float3 stray = mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
     if (look.variety > 0) stray = mix(stray, livingColor(hue, look), 0.6f * look.variety);
     tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
+    // From close by one sees the light itself between the finest fibres.
+    tissue.emission += weave.glint * (look.glimmer * (0.4f + 0.6f * life.vigor) * (1 - dying) * faintEmber(hue, look) + 0.35f * emberColor(inside, hue, look));
     return tissue;
 }

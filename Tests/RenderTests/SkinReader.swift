@@ -62,8 +62,8 @@ final class SkinReader {
         skin = try device.makeComputePipelineState(function: library.makeFunction(name: "readSkin")!)
     }
 
-    /// `frame` is what a picture would be drawn with. `level` is that of the grid.
-    func read(_ pieces: [(limb: NodeStore.Limb, piece: SurfacePiece)], level: Int, rows: Int, frame: FrameUniforms) throws -> [Skin] {
+    /// `frame` is what a picture would be drawn with. `level` is that of the grid. `girths` are those that `swollen` gives, or else those at rest.
+    func read(_ pieces: [(limb: NodeStore.Limb, piece: SurfacePiece)], level: Int, rows: Int, frame: FrameUniforms, girths: MTLBuffer? = nil) throws -> [Skin] {
         guard !pieces.isEmpty else { return [] }
         let device = renderer.device, columns = 1 << level, size = columns * (rows + 1)
         var frame = frame, grid = PieceGrid(level: UInt32(level), rows: UInt32(rows))
@@ -76,6 +76,7 @@ final class SkinReader {
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in renderer.limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
+        if let girths { encoder.setBuffer(girths, offset: 0, index: 3) }
         encoder.setBuffer(input, offset: 0, index: 5)
         encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
         encoder.setBuffer(curves, offset: 0, index: 7)
@@ -102,9 +103,26 @@ final class SkinReader {
     }
 
     /// All collars there are, whatever their size on screen.
-    func collars(level: Int, rows: Int, frame: FrameUniforms) throws -> [Skin] {
+    func collars(level: Int, rows: Int, frame: FrameUniforms, girths: MTLBuffer? = nil) throws -> [Skin] {
         try read(renderer.store.limbs.compactMap { limb in
             Culling.collar(of: limb, frame: frame).map { (limb, $0) }
-        }, level: level, rows: rows, frame: frame)
+        }, level: level, rows: rows, frame: frame, girths: girths)
+    }
+
+    /// All girths as they are drawn while limbs breathe, for the processor to read as well.
+    func swollen(_ frame: FrameUniforms) throws -> MTLBuffer {
+        let device = renderer.device, store = renderer.store, look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
+        let pass = try BreathingPass(device: device, library: ShaderLibrary.make(device: device)), commands = renderer.queue.makeCommandBuffer()!
+        store.staging.flush(into: commands)
+        try pass.prepare(store, flows: flows)
+        let source = pass.encode(frame, store: store, flows: flows, flowBuffer: device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!,
+                                 look: look, into: commands, timer: nil)
+        let copy = device.makeBuffer(length: store.girths.buffer.length, options: .storageModeShared)!, blit = commands.makeBlitCommandEncoder()!
+        blit.copy(from: source, sourceOffset: 0, to: copy, destinationOffset: 0, size: copy.length)
+        blit.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        if let error = commands.error { throw error }
+        return copy
     }
 }

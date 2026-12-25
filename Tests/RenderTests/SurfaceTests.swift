@@ -21,7 +21,10 @@ extension RenderTests {
     @Test(.enabled(if: hasGPU, noGPU)) func collarsAreSound() throws {
         let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice()))
         for (seed, age) in [(1, 350), (4, 900)] as [(UInt64, Double)] {
-            try check(grown(seed: seed, to: age), with: reader)
+            let organism = grown(seed: seed, to: age)
+            try check(organism, with: reader)
+            // And so they are while host and limb breathe, each in its own time.
+            for part in [Float(0.1), 0.45, 0.8] { try check(organism, with: reader, breathing: part) }
         }
         if let folder = ProcessInfo.processInfo.environment["MORPHO_SAVES"] {
             for name in try FileManager.default.contentsOfDirectory(atPath: folder).sorted() where name.hasSuffix(".morpho") {
@@ -30,8 +33,8 @@ extension RenderTests {
         }
     }
 
-    private func check(_ organism: Organism, with reader: SkinReader) throws {
-        let all = try CollarCheck.all(of: organism, with: reader), count = Double(all.count)
+    private func check(_ organism: Organism, with reader: SkinReader, breathing part: Float? = nil) throws {
+        let all = try CollarCheck.all(of: organism, with: reader, breathing: part), count = Double(all.count)
         let name: Comment = "seed \(organism.config.seed) at \(organism.time) s"
         #expect(count > 0.7 * Double(organism.branches.count), name)
         #expect(all.filter { !$0.isInside }.map(\.id) == [], name)

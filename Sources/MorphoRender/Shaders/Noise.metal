@@ -12,7 +12,11 @@ float4 fractions(uint h) {
 }
 
 /// `value` in the range from 0 to `period`, also if it is negative.
-uint wrapped(int value, int period) { return uint(((value % period) + period) % period); }
+/// For numbers of a few millions at most. Shaders divide whole numbers very slowly, and this is asked many times for a pixel.
+uint wrapped(int value, int period) {
+    int rest = value - period * int(floor(float(value) / float(period)));
+    return uint(rest < 0 ? rest + period : rest >= period ? rest - period : rest);
+}
 
 /// Smooth random values from 0 to 1 over a plane that repeats after `period` along x.
 float valueNoise(float2 p, uint period, uint seed) {

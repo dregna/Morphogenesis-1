@@ -463,7 +463,7 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
         tissue = sheetTissue(sheet, frame, look);
         // It is woven as limbs are.
         SkinPlace skin = { normalize(in.around), in.along + 7 * in.tone, in.radius };
-        Weave weave = ::weave(skin, skinReach(skin), float2(dot(view, across), dot(view, forth)) / max(dot(view, smooth), 0.3f), 0, scatter(in.owner, uint(1000 * (in.tone + 1))), look);
+        Weave weave = ::weave(skin, skinReach(skin, blurAt(dot(in.place, frame.forward.xyz), frame)), float2(dot(view, across), dot(view, forth)) / max(dot(view, smooth), 0.3f), 0, scatter(in.owner, uint(1000 * (in.tone + 1))), look);
         float high = smoothstep(-0.25f, 0.5f, weave.height), root = saturate(-in.cool);
         normal = normalize(smooth - look.relief * weave.slope * across);
         tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.8f, 0.6f * root);

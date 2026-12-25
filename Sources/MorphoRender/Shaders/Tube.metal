@@ -186,20 +186,21 @@ float poreAperture(const device LimbRecord &limb, float radius, float age, const
     return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout);
 }
 
-/// Pores open a little as a crest passes, by more than the limb swells.
-float opened(float swell) { return 1 + 9 * (swell - 1); }
+/// Pores open as a limb swells, by more than that does.
+float opened(float swell) { return 1 + 6 * (swell - 1); }
 
 fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
                                 const device LimbRecord *records [[buffer(1)]],
                                 constant LookUniforms &look [[buffer(2)]],
-                                constant ShadowUniforms &shadows [[buffer(3)]],
+                                constant ShadowUniforms &shadows [[buffer(3)]], const device LimbFlow *flows [[buffer(5)]],
                                 depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
                                 texture2d<float> occlusion [[texture(2)]]) {
     float3 view = -normalize(in.place), smooth = unit(in.normal, view);
     float3 forth = unit(in.forth - dot(in.forth, smooth) * smooth, unit(cross(smooth, frame.up.xyz), frame.right.xyz)), across = cross(forth, smooth);
     SkinPlace skin = { in.skin.xy, in.skin.z, in.skin.w };
     SkinPlace hostSkin = { in.hostSkin.xy, in.hostSkin.z, in.hostSkin.w };
-    SkinReach reach = skinReach(skin), hostReach = skinReach(hostSkin);
+    float blur = blurAt(dot(in.place, frame.forward.xyz), frame);
+    SkinReach reach = skinReach(skin, blur), hostReach = skinReach(hostSkin, blur);
 
     const device LimbRecord &limb = records[in.limb];
     float outward = max(dot(view, smooth), 0.3f);
@@ -208,8 +209,8 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     Weave own, other;
     if (in.hostShare < 1) {
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, frame, look) * opened(in.swell.x), limb.seed, look);
-        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
-        rise = own.slope * across;
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, wavesOn({ in.flow.x, in.flow.y, 0, 0 }, flows[in.limb], skin.along, frame, look), in.flow.z, frame, look);
+        rise = own.slope * across + own.climb * forth;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
         const device LimbRecord &host = records[limb.host];
@@ -219,8 +220,8 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       poreAperture(host, hostSkin.radius, in.hostAge, frame, look) * opened(in.swell.y), host.seed, look);
-        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
-        float3 hostRise = other.slope * hostAcross;
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, wavesOn({ in.hostFlow.x, in.hostFlow.y, 0, 0 }, flows[limb.host], hostSkin.along, frame, look), in.hostFlow.z, frame, look);
+        float3 hostRise = other.slope * hostAcross + other.climb * hostForth;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
             float share = 3.2f * (in.hostShare - 0.5f) + other.height - own.height;

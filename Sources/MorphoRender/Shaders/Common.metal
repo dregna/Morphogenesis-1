@@ -62,7 +62,7 @@ struct LimbRecord {
 };
 
 struct LimbFlow {
-    float start, exit, ahead, power, own, reach, fade, kin, ownKin, vigor, ownVigor, stir;
+    float start, exit, ahead, power, own, reach, fade, kin, ownKin, vigor, ownVigor, stir, past, aheadBefore, settling;
 };
 
 struct CollarColumn {
@@ -142,7 +142,7 @@ struct LookUniforms {
     float scallop, ribGirth, rimGirth, rootReach;
     float rimGlow, threadLength, sprayLength, sprayGirth;
     float beadSize, beadLight, budSize, budShare;
-    float iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell;
+    float iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow;
     float variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer;
 };
 

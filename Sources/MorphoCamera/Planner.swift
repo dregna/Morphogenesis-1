@@ -180,8 +180,8 @@ struct Planner {
             // From inside things are seen from as near as there is room. But a great web first in its place in the body: the stay goes nearer.
             if isInside, !region.isGreatWeb { distance = min(distance, 0.45 * world.radius) }
             // Nor is a part of a great body looked at from so far that it is all but the whole: it goes in, and what is large runs past the frame.
-            // Where the lead passes on it may have to stand back, to see it at all.
-            if !region.isGreatWeb, !world.isYoung, !region.isPassing || step % 3 != 0 { distance = min(distance, (region.isPassing ? 0.8 : 0.6) * world.radius) }
+            // Where the lead passes on it may have to stand back, to see it at all, but no further than where the whole body is seen from.
+            if !region.isGreatWeb, !world.isYoung { distance = min(distance, (!region.isPassing ? 0.6 : step % 3 == 0 ? 1.6 : 0.8) * world.radius) }
             view.eye = region.center + max(distance, 0.5) * direction
         }
         let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin, last: memory.visit(region.key)?.direction)

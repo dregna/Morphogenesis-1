@@ -119,6 +119,9 @@ public final class Renderer {
     private var surfacePipelines: [SurfaceParts: SurfacePipelines] = [:]
     /// `LimbFlow`s of all limbs, for each frame in flight.
     private var flowBuffers: [MTLBuffer]
+    private let breathing: BreathingPass
+    /// Everything about the limbs as they are drawn in the frame at hand, for shaders that call for `Limbs`.
+    private var drawnLimbs: [MTLBuffer] = []
     private let columnPipeline: MTLComputePipelineState
     private let placePipeline: MTLComputePipelineState
     /// The first finds what is in front, the second draws just that and what is empty, and the third all that lies before it.
@@ -172,6 +175,7 @@ public final class Renderer {
         flowBuffers = try (0..<Self.framesInFlight).map { _ in try Self.flowBuffer(device, count: 1 << 12) }
         library = try ShaderLibrary.make(device: device)
         shadows = try ShadowPass(device: device, tally: tally, library: library, framesInFlight: Self.framesInFlight)
+        breathing = try BreathingPass(device: device, library: library)
         occlusion = try OcclusionPass(device: device, library: library)
         filaments = try FilamentPass(device: device, tally: tally, library: library, queue: queue, framesInFlight: Self.framesInFlight)
         post = try PostChain(device: device, tally: tally, library: library)
@@ -270,7 +274,7 @@ public final class Renderer {
     public var stats: RenderStats {
         var stats = latest
         stats.limbs = store.limbs.count
-        stats.geometryBytes = store.bufferBytes + sheetStore.records.buffer.length + filaments.bytes + picture.bytes + shadows.geometryBytes + (indexBuffers + flowBuffers).reduce(0) { $0 + $1.length }
+        stats.geometryBytes = store.bufferBytes + sheetStore.records.buffer.length + filaments.bytes + picture.bytes + breathing.bytes + shadows.geometryBytes + (indexBuffers + flowBuffers).reduce(0) { $0 + $1.length }
         stats.targetBytes = (targets?.bytes ?? 0) + shadows.bytes + occlusion.bytes + post.bytes
         stats.stagingBytes = store.staging.allocatedBytes
         stats.gpuTime = gpuTime.value
@@ -367,7 +371,7 @@ public final class Renderer {
                 shadows.choose(index - 2, from: limbs)
             }
         }
-        let flows = store.flows(at: uniforms)
+        let flows = store.flows(at: uniforms, look: lookUniforms)
         latest.cullTime = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
 
         // From here on `slot` is this frame's, but until one of those in flight is complete its memory is not.
@@ -376,6 +380,7 @@ public final class Renderer {
         try picture.prepare(slot: slot)
         try filaments.prepare(slot: slot, sheets: sheetStore)
         if hasShadows { try shadows.prepare(slot: slot) }
+        try breathing.prepare(store, flows: flows)
         if flowBuffers[slot].length < flows.count * MemoryLayout<LimbFlow>.stride {
             flowBuffers[slot] = try Self.flowBuffer(device, count: flows.count * 3 / 2)
         }
@@ -411,20 +416,22 @@ public final class Renderer {
         latestFrame = (commands, hasUploads, finish)
         picture.fill(slot: slot)
         flows.withUnsafeBytes { if let bytes = $0.baseAddress { flowBuffers[slot].contents().copyMemory(from: bytes, byteCount: $0.count) } }
+        drawnLimbs = limbBuffers
+        drawnLimbs[2] = breathing.encode(uniforms, store: store, flows: flows, flowBuffer: flowBuffers[slot], look: lookUniforms, into: commands, timer: timer)
         if picture.hasCollarsToShape {
             let encoder = commands.makeComputeCommandEncoder()!
             encoder.label = "collars"
             timer?.start("collars", encoder)
-            picture.shapeCollars(uniforms, slot: slot, limbs: limbBuffers, columnPipeline: columnPipeline, placePipeline: placePipeline, with: encoder)
+            picture.shapeCollars(uniforms, slot: slot, limbs: drawnLimbs, columnPipeline: columnPipeline, placePipeline: placePipeline, with: encoder)
             timer?.stop(encoder)
             encoder.endEncoding()
         }
         filaments.fill(slot: slot)
-        filaments.shape(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer,
+        filaments.shape(uniforms, slot: slot, limbs: drawnLimbs, sheets: sheetStore.records.buffer,
                         flows: flowBuffers[slot], look: lookUniforms, into: commands, timer: timer)
         if hasShadows {
             shadows.fill(slot: slot)
-            shadows.draw(slot: slot, limbs: limbBuffers, indices: indexBuffers, into: commands, timer: timer) { lamp, encoder in
+            shadows.draw(slot: slot, limbs: drawnLimbs, indices: indexBuffers, into: commands, timer: timer) { lamp, encoder in
                 filaments.drawShadows(lamp, eye: uniforms, slot: slot, sheets: sheetStore.records.buffer, look: lookUniforms, with: encoder)
             }
         }
@@ -460,7 +467,7 @@ public final class Renderer {
         return SIMD3<Float>(simd_normalize(light / largest))
     }
 
-    /// Everything about the limbs, for shaders that call for `Limbs`.
+    /// Everything about the limbs at rest, for shaders that call for `Limbs`.
     var limbBuffers: [MTLBuffer] {
         [store.records.buffer, store.shapes.buffer, store.girths.buffer, store.origins.buffer]
     }
@@ -490,13 +497,13 @@ public final class Renderer {
         encoder.setDepthStencilState(depthStates.find)
         var uniforms = uniforms
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
-        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) {
+        picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) {
             $0.level <= 3 ? fineDepthPipeline : depthPipeline
         }
         timer?.stop(encoder)
         timer?.start("depth of sheets", encoder)
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 11)
-        filaments.drawDepth(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer, look: look, with: encoder)
+        filaments.drawDepth(uniforms, slot: slot, limbs: drawnLimbs, sheets: sheetStore.records.buffer, look: look, with: encoder)
         timer?.stop(encoder)
         encoder.endEncoding()
     }
@@ -526,11 +533,11 @@ public final class Renderer {
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 9)
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 11)
         encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
-        picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { _ in pipeline.limbs }
+        picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) { _ in pipeline.limbs }
         timer?.stop(encoder)
         timer?.start("strands", encoder)
         encoder.setFragmentTexture(targets.depthTile, index: 3)
-        filaments.drawSurface(uniforms, slot: slot, limbs: limbBuffers, sheets: sheetStore.records.buffer, look: look, pipelines: pipeline.sheets, with: encoder)
+        filaments.drawSurface(uniforms, slot: slot, limbs: drawnLimbs, sheets: sheetStore.records.buffer, look: look, pipelines: pipeline.sheets, with: encoder)
         timer?.stop(encoder)
 
         // The air, wherever there is nothing else.
@@ -551,7 +558,7 @@ public final class Renderer {
             timer?.start("hairs", encoder)
             encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 9)
             encoder.setCullMode(.back)
-            picture.draw(uniforms, slot: slot, limbs: limbBuffers, indices: indexBuffers, with: encoder) { grid in
+            picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) { grid in
                 Self.hairGrids.contains(grid) ? hairPipeline : nil
             }
             timer?.stop(encoder)

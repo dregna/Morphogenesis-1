@@ -37,7 +37,7 @@ struct GPUTypesTests {
             ]),
             Layout(LimbFlow.self, [
                 ("start", \.start), ("exit", \.exit), ("ahead", \.ahead), ("power", \.power), ("own", \.own), ("reach", \.reach), ("fade", \.fade),
-                ("kin", \.kin), ("ownKin", \.ownKin), ("vigor", \.vigor), ("ownVigor", \.ownVigor),
+                ("kin", \.kin), ("ownKin", \.ownKin), ("vigor", \.vigor), ("ownVigor", \.ownVigor), ("stir", \.stir),
             ]),
             Layout(CollarColumn.self, [
                 ("top", \.top), ("topHandle", \.topHandle), ("rimHandle", \.rimHandle), ("rim", \.rim),
@@ -101,7 +101,7 @@ struct GPUTypesTests {
                 ("hairLength", \.hairLength), ("hairDensity", \.hairDensity), ("hairLight", \.hairLight),
                 ("tipGlow", \.tipGlow), ("fineRadius", \.fineRadius), ("velvet", \.velvet), ("contact", \.contact),
                 ("filmDensity", \.filmDensity), ("fibreDensity", \.fibreDensity), ("filmGlow", \.filmGlow), ("filmPearl", \.filmPearl), ("filmShadow", \.filmShadow), ("laceCell", \.laceCell), ("laceWidth", \.laceWidth), ("laceWear", \.laceWear), ("scallop", \.scallop), ("ribGirth", \.ribGirth),
-                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath),
+                ("rimGirth", \.rimGirth), ("rootReach", \.rootReach), ("rimGlow", \.rimGlow), ("threadLength", \.threadLength), ("sprayLength", \.sprayLength), ("sprayGirth", \.sprayGirth), ("beadSize", \.beadSize), ("beadLight", \.beadLight), ("budSize", \.budSize), ("budShare", \.budShare), ("iridescence", \.iridescence), ("breath", \.breath), ("wave", \.wave), ("drape", \.drape), ("tipShare", \.tipShare), ("knotSize", \.knotSize), ("curlLength", \.curlLength), ("poreGroups", \.poreGroups), ("budPoint", \.budPoint), ("swell", \.swell),
                 ("variety", \.variety), ("hueWay", \.hueWay), ("hueLineage", \.hueLineage), ("hueVigor", \.hueVigor), ("hueDepth", \.hueDepth), ("wet", \.wet), ("wetLayer", \.wetLayer),
             ]),
         ]

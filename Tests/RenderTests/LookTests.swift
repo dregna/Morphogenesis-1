@@ -100,6 +100,11 @@ extension RenderTests {
     /// `frame`, and `records` and `flows` if there is a renderer that has some limbs.
     private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
         -> [SIMD2<Float>] {
+        try work(out: code, for: inputs, frames: [frame], of: renderer, look: look)[0]
+    }
+
+    /// The same for each of `frames`.
+    private func work(out code: String, for inputs: [SIMD4<Float>], frames: [FrameUniforms], of renderer: Renderer?, look: LookConfig = LookConfig()) throws -> [[SIMD2<Float>]] {
         let device = try renderer?.device ?? #require(MTLCreateSystemDefaultDevice())
         let library = try ShaderLibrary.make(device: device, appending: """
 
@@ -114,25 +119,28 @@ extension RenderTests {
             }
             """)
         let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "workOut")!)
-        var look = LookUniforms(look), frame = frame
-        let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!
-        let commands = (renderer?.queue ?? device.makeCommandQueue()!).makeCommandBuffer()!
-        renderer?.store.staging.flush(into: commands)
-        let encoder = commands.makeComputeCommandEncoder()!
-        encoder.setComputePipelineState(pipeline)
-        encoder.setBuffer(device.makeBuffer(bytes: inputs, length: 16 * inputs.count), offset: 0, index: 0)
-        encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 1)
-        encoder.setBuffer(output, offset: 0, index: 2)
-        encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 3)
-        encoder.setBuffer(renderer?.store.records.buffer ?? output, offset: 0, index: 4)
-        let flows = renderer?.store.flows(at: frame) ?? [LimbFlow()]
-        encoder.setBuffer(device.makeBuffer(bytes: flows, length: MemoryLayout<LimbFlow>.stride * max(flows.count, 1)), offset: 0, index: 5)
-        encoder.dispatchThreads(MTLSize(width: inputs.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
-        encoder.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        if let error = commands.error { throw error }
-        return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: SIMD2<Float>.self, capacity: inputs.count), count: inputs.count))
+        var look = LookUniforms(look)
+        return try frames.map { frame in
+            var frame = frame
+            let output = device.makeBuffer(length: 8 * inputs.count, options: .storageModeShared)!
+            let commands = (renderer?.queue ?? device.makeCommandQueue()!).makeCommandBuffer()!
+            renderer?.store.staging.flush(into: commands)
+            let encoder = commands.makeComputeCommandEncoder()!
+            encoder.setComputePipelineState(pipeline)
+            encoder.setBuffer(device.makeBuffer(bytes: inputs, length: 16 * inputs.count), offset: 0, index: 0)
+            encoder.setBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 1)
+            encoder.setBuffer(output, offset: 0, index: 2)
+            encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 3)
+            encoder.setBuffer(renderer?.store.records.buffer ?? output, offset: 0, index: 4)
+            let flows = renderer?.store.flows(at: frame, look: look) ?? [LimbFlow()]
+            encoder.setBuffer(device.makeBuffer(bytes: flows, length: MemoryLayout<LimbFlow>.stride * max(flows.count, 1)), offset: 0, index: 5)
+            encoder.dispatchThreads(MTLSize(width: inputs.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+            encoder.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            if let error = commands.error { throw error }
+            return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: SIMD2<Float>.self, capacity: inputs.count), count: inputs.count))
+        }
     }
 
     /// Heights of the weave at places on limbs, as the shaders work them out from close by.
@@ -346,6 +354,106 @@ extension RenderTests {
         #expect(zip(begins, ends).filter { abs($0 - $1) > 0.1 }.count > limbs.count / 4)
     }
 
+    /// Limbs swell by about a hundredth as crests pass, each when they get there. What is dormant is still, and so is a limb where it leaves its host and at its end.
+    @Test(.enabled(if: hasGPU, noGPU)) func onlyWhatIsAwakeSwells() throws {
+        let organism = grown(seed: 1, to: 600), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let steps = 16
+        var frame = FrameUniforms()
+        // From so near that all of it can be seen.
+        frame.focalPixels = 1e6
+        frame.tick = Int32(organism.tick + 1000)
+        let flows = renderer.store.flows(at: frame), limbs = renderer.store.limbs.filter { $0.record.host != LimbRecord.noLimb && $0.record.length > flows[$0.index].exit }
+        let places = limbs.flatMap { limb -> [SIMD4<Float>] in
+            let exit = flows[limb.index].exit
+            return (0...steps).map { SIMD4(Float(limb.index), (exit + (limb.record.length - exit) * Float($0) / Float(steps)), 0, 0) }
+        }
+        let code = "found.x = swellAt(frame, records[uint(p.x)], flows[uint(p.x)], p.y, look);"
+        // Several beats, in steps in which a crest goes less than its own length.
+        let frames = (0..<8).flatMap { beat in
+            (0..<16).map { part -> FrameUniforms in
+                (frame.beat, frame.beatPart) = (Int32(beat), Float(part) / 16)
+                return frame
+            }
+        }
+        var most = [Float](repeating: 1, count: places.count), least = most
+        for swells in try work(out: code, for: places, frames: frames, of: renderer) {
+            for (index, swell) in swells.enumerated() { (most[index], least[index]) = (max(most[index], swell.x), min(least[index], swell.x)) }
+        }
+        #expect(least.allSatisfy { $0 >= 1 } && most.max()! < 1.02 && most.max()! > 1.004)
+        var awake = 0, dormant = 0
+        for (index, limb) in limbs.enumerated() {
+            let along = most[index * (steps + 1)...index * (steps + 1) + steps]
+            #expect(along.first! < 1.0001 && along.last! < 1.0001)
+            if flows[limb.index].own == 0 {
+                dormant += 1
+                #expect(along.allSatisfy { $0 == 1 })
+            } else if flows[limb.index].own > 0.5, limb.record.length - flows[limb.index].exit > 8 * limb.record.scale {
+                awake += 1
+                #expect(along.max()! > 1.002)
+            }
+        }
+        #expect(awake > 4 && dormant > 100)
+    }
+
+    /// The girths a frame is drawn with are those at rest times how much each place swells, and those of all other limbs unchanged. So it is
+    /// too when the body has outgrown the memory they were in.
+    @Test(.enabled(if: hasGPU, noGPU)) func swollenGirthsAreThoseAtRestAndALittleMore() throws {
+        let organism = grown(seed: 1, to: 600), device = try #require(MTLCreateSystemDefaultDevice()), renderer = try Renderer(device: device), store = renderer.store
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        let breathing = try BreathingPass(device: device, library: ShaderLibrary.make(device: device))
+        var frame = FrameUniforms()
+        frame.focalPixels = 1e6
+        frame.tick = Int32(organism.tick + 1000)
+        let look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
+        let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
+        let awake = store.limbs.filter { flows[$0.index].stir > 0 }
+        let nodes = awake.flatMap { limb in (0..<(Int(limb.record.nodeCount) + 3)).map { (limb: limb, node: $0) } }
+        let places = nodes.map { SIMD4(Float($0.limb.index), (Float($0.node) - 1) * $0.limb.record.spacing, 0, 0) }
+        // At the moment at which one of them swells most.
+        let frames = (0..<128).map { part -> FrameUniforms in
+            (frame.beat, frame.beatPart) = (Int32(part / 16), Float(part % 16) / 16)
+            return frame
+        }
+        let all = try work(out: "found.x = swellAt(frame, records[uint(p.x)], flows[uint(p.x)], p.y, look);", for: places, frames: frames, of: renderer).map { $0.map(\.x) }
+        let moment = all.indices.max { all[$0].max()! < all[$1].max()! }!, swells = all[moment]
+        frame = frames[moment]
+        #expect(awake.count > 4 && awake.count < store.limbs.count && swells.max()! > 1.004)
+
+        for isLarger in [false, true] {
+            if isLarger { try store.girths.reserve(store.girths.capacity + 1, staging: store.staging) }
+            let bytes = breathing.bytes, commands = renderer.queue.makeCommandBuffer()!
+            store.staging.flush(into: commands)
+            try breathing.prepare(store, flows: flows)
+            #expect(breathing.bytes > bytes && breathing.bytes >= store.girths.buffer.length)
+            let swollen = breathing.encode(frame, store: store, flows: flows, flowBuffer: flowBuffer, look: look, into: commands, timer: nil)
+            #expect(swollen !== store.girths.buffer)
+            let length = store.girths.buffer.length, blit = commands.makeBlitCommandEncoder()!
+            let results = [store.girths.buffer, swollen].map { source -> MTLBuffer in
+                let copy = device.makeBuffer(length: length, options: .storageModeShared)!
+                blit.copy(from: source, sourceOffset: 0, to: copy, destinationOffset: 0, size: min(length, source.length))
+                return copy
+            }
+            blit.endEncoding()
+            commands.commit()
+            commands.waitUntilCompleted()
+            if let error = commands.error { throw error }
+            let count = length / MemoryLayout<NodeGirth>.stride
+            let girths = results.map { UnsafeBufferPointer(start: $0.contents().bindMemory(to: NodeGirth.self, capacity: count), count: count) }
+            var isSwollen = [Bool](repeating: false, count: count), worst: Float = 0
+            for (place, swell) in zip(nodes, swells) {
+                let slot = Int(place.limb.record.firstNode) + place.node, rest = girths[0][slot], now = girths[1][slot]
+                isSwollen[slot] = true
+                worst = max(worst, abs(now.before - swell * rest.before) / max(rest.before, 1e-6), abs(now.now - swell * rest.now) / max(rest.now, 1e-6))
+            }
+            #expect(worst < 1e-5, "\(worst) off")
+            let changed = store.limbs.filter { flows[$0.index].stir <= 0 }.flatMap { limb in
+                (0..<(Int(limb.record.nodeCount) + 3)).map { Int(limb.record.firstNode) + $0 }
+            }.filter { isSwollen[$0] || girths[0][$0].before != girths[1][$0].before || girths[0][$0].now != girths[1][$0].now }
+            #expect(changed.isEmpty, "\(changed.count) of limbs that are still")
+        }
+    }
+
     /// When a limb changes to another host its energy goes over from the one to the other, and so does that
     /// of all that grows on it. After that nothing is left of the change, as if the organism had just been loaded.
     @Test(.enabled(if: hasGPU, noGPU)) func energyDoesNotLeapToAnotherHost() throws {
@@ -384,6 +492,25 @@ extension RenderTests {
         let settled = shown(store, at: later), loaded = shown(fresh, at: later)
         // Life is told in steps, so power is only nearly the same, see `NodeStore.Settled.agrees`.
         #expect(settled.allSatisfy { abs($0.value.path - loaded[$0.key]!.path) < 0.01 && abs($0.value.power - loaded[$0.key]!.power) < 0.25 && abs($0.value.kin - loaded[$0.key]!.kin) < 1e-3 })
+    }
+
+    /// From too far off for single strands skin is as dark, and shows as much of its inside, as its strands and gaps do on average from close by.
+    /// Or it would turn pale as one leaves it.
+    @Test(.enabled(if: hasGPU, noGPU)) func skinIsTheSameMatterFromAfar() throws {
+        for radius in [Float(0.1), 0.3, 1, 3] {
+            let places = (0..<20_000).map { SIMD4(2 * Float.pi * (Float($0) * 0.618_034).truncatingRemainder(dividingBy: 1), 0.003 * radius * Float($0), radius, 0) }
+            for aperture in [Float(0), 0.5, 1] {
+                func mean(_ reach: String) throws -> SIMD2<Float> {
+                    let code = """
+                        Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { \(reach), \(reach) }, float2(0), \(aperture), 12345, look);
+                        found = { mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height)) * mix(0.55f, 1.0f, w.round), w.inside };
+                        """
+                    return try work(out: code, for: places).reduce(.zero, +) / Float(places.count)
+                }
+                let near = try mean("1e-6f"), far = try mean("100.0f")
+                #expect(abs(near.x - far.x) < 0.08 && abs(near.y - far.y) < 0.1, "\(radius) at \(aperture): \(near) from near, \(far) from afar")
+            }
+        }
     }
 
     /// However far crests have to go to be where another host has them, no light races along the limb or flashes.
@@ -448,6 +575,28 @@ extension RenderTests {
         let usual = SIMD3<Float>(Renderer.usualLight)
         for wrong in [SIMD3<Double>.zero, SIMD3(.nan, 1, 0), SIMD3(0, .infinity, 0)] { #expect(Renderer.direction(wrong) == usual) }
         for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
+    }
+
+    /// Pores come in groups: in some regions of an old limb stand many together, and in others few.
+    @Test(.enabled(if: hasGPU, noGPU)) func poresComeInGroups() throws {
+        // Regions of four pores by four, and in each the share of its places that lie in an open pore.
+        func regions(_ look: LookConfig) throws -> [Float] {
+            var spots: [SIMD4<Float>] = []
+            for region in 0..<64 {
+                for place in 0..<256 { spots.append(SIMD4((Float(region % 4) + (Float(place % 16) + 0.5) / 16) / 4, 4 * (Float(region / 4) + (Float(place / 16) + 0.5) / 16), 0, 0)) }
+            }
+            let found = try work(out: "Pores pores = poresAt(p.x, p.y, 1, look.poreCount, 8, 0.9f, 7, look); found = float2(pores.hollow > 0.5f && pores.ember == 0, 0);", for: spots, look: look)
+            return (0..<64).map { region in found[(256 * region)..<(256 * region + 256)].reduce(0) { $0 + $1.x } / 256 }
+        }
+        let shares = try regions(LookConfig()).sorted()
+        #expect(shares[6] < 0.4 * shares[57] && shares[57] > 0.15, "\(shares)")
+    }
+
+    /// The light of a growing tip belongs to the tip: a fifth of the way down its limb next to nothing is left of it, however short the limb is.
+    @Test(.enabled(if: hasGPU, noGPU)) func tipsDoNotLightTheirWholeLimb() throws {
+        let tips: [Float] = [0.3, 1, 3, 12, 40]
+        let found = try work(out: "found = float2(tipLight(p.x, p.x, 1, look), tipLight(p.x, 0.8f * p.x, 1, look));", for: tips.map { SIMD4($0, 0, 0, 0) })
+        for (tip, light) in zip(tips, found) { #expect(light.x > 0.9 && light.y < 0.12 * light.x, "a limb of \(tip): \(light)") }
     }
 
     /// The organism takes stock in steps. What is shown goes over from one to the next without a leap.

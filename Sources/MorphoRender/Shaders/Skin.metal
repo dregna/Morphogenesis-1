@@ -39,6 +39,8 @@ struct Weave {
     float round;
     /// How much of the inside is seen between the strands, and how deep within a pore the place is.
     float inside, deep;
+    /// The height of what is seen between the strands.
+    float floor;
     /// A strand's own shade, from -1 to 1.
     float tone;
     /// Nearness of a pore with an ember in it.
@@ -156,10 +158,13 @@ Pores poresAt(float turn, float along, float length, float count, float strands,
         uint name = scatter(scatter(seed, uint(int(row))), wrapped(int(column), int(count)));
         float4 h = fractions(name);
         bool isEmber = fractions(scatter(name, 5)).x < look.emberShare;
-        float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.6f + 0.28f * h.z);
+        float aside = 0.16f * (h.x - 0.5f), x = (q - row - 0.5f + 0.2f * (h.y - 0.5f)) / (0.46f + 0.42f * h.z);
         if (abs(x) >= 1) continue;
-        // Few are wide, many are narrow slits.
-        float wide = aperture * (0.13f + 0.26f * (isEmber ? 1.0f : h.w * sqrt(h.w)));
+        // Few are wide, more are narrow slits, and they come in groups with whole tissue between them.
+        float2 there = 2 * M_PI_F * float2(column / count, row * 0.13f) + 6.28f * fractions(scatter(seed, 9)).xy;
+        float group = smoothstep(-0.75f, 0.2f, 0.6f * sin(there.x + 1.3f * sin(there.y)) + 0.6f * sin(1.618f * there.y + 2 * there.x));
+        group = mix(1.0f, group, look.poreGroups);
+        float wide = aperture * (isEmber ? 0.39f : (0.08f + 0.32f * h.w) * group);
         // Strands do not part for a gap of less than their own width.
         wide *= smoothstep(0.6f, 1.8f, 2 * wide * strands);
         if (wide <= 0) continue;
@@ -254,8 +259,9 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         result.round = heap.round / heap.total;
         result.tone = heap.tone / heap.total;
         result.inside = heap.inside / heap.total;
+        result.floor = result.height;
     } else {
-        result.height = result.slope = result.round = result.tone = result.inside = 0;
+        result.floor = result.height = result.slope = result.round = result.tone = result.inside = 0;
     }
 
     // Too far off for single strands: what these are on average, and bundles of them as streaks that
@@ -276,9 +282,10 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
             streak *= streaks;
             sway.gathered *= streaks;
         }
-        result.height = mix(mix(0.22f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
-        result.inside = mix(mix(0.12f, 0.5f, hollow), result.inside, result.relief);
-        result.round = mix(0.6f, result.round, result.relief);
+        result.height = mix(mix(0.02f + 0.2f * streak + 0.2f * sway.gathered, -0.5f, hollow), result.height, result.relief);
+        result.inside = mix(mix(0.23f - 0.1f * streak, 0.5f, hollow), result.inside, result.relief);
+        result.floor = mix(mix(-0.7f, -1.4f, hollow), result.floor, result.relief);
+        result.round = mix(0.55f, result.round, result.relief);
         result.tone += far * streak;
     }
     return result;

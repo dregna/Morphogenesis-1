@@ -90,12 +90,12 @@ struct SheetChoice {
             add(StrandItem.fork, 12, length: reach, girth: 0.6 * girth, share: smooth(0.4, 1.2, seen))
             add(StrandItem.rim, 12, length: 0.3 * reach, girth: girth)
             add(StrandItem.root, 39, length: 2 * state.size, girth: 0.4 * girth, share: smooth(0.9, 2.2, seen))
-            add(StrandItem.thread, 13, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
+            add(StrandItem.thread, 13, length: 2 * look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         } else {
             let step = 1.6 * record.gauge
             add(StrandItem.arc, min(Int(record.length / step) + 1, 40), length: 1.5 * sheet.bounds.reach, girth: girth, share: smooth(0.1, 0.5, seen))
             add(StrandItem.webRim, 5, length: 0.6 * sheet.bounds.reach, girth: girth)
-            add(StrandItem.webThread, 4, length: look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
+            add(StrandItem.webThread, 4, length: 2 * look.threadLength * record.gauge, girth: 0.3 * girth, share: threads)
         }
     }
 
@@ -103,7 +103,7 @@ struct SheetChoice {
     private mutating func chooseTip(of limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, look: LookUniforms) {
         let record = limb.record, isGrowing = max(record.life.growing, record.lifeBefore.growing) > 0
         guard isGrowing || Float(record.seed >> 8 & 0xFFFF) / 0xFFFF < look.budShare, let end = limb.bounds.leaves.last else { return }
-        let reach = (1 + 1.2 * look.sprayLength) * record.scale + end.reach
+        let reach = (1 + 1.2 * max(look.sprayLength, look.curlLength)) * record.scale + end.reach
         guard max(record.life.glow, record.lifeBefore.glow) > 0.05 || !isGrowing, frustum.shows(end.center, reach) else { return }
         let scale = pixels(at: end.center, 0, frustum, frame)
         if isGrowing {
@@ -112,6 +112,7 @@ struct SheetChoice {
             let count = min(1.4 * (long - 7), Float(Self.hairs))
             guard count > 0 else { return }
             let level = long > 260 ? 2 : long > 70 ? 1 : 0
+            hairs[long > 120 ? 3 : 2].append(StrandItem(owner: UInt32(limb.index), kind: StrandItem.curl, index: 0, share: min(count, 1)))
             for index in 0..<Int(count.rounded(.up)) {
                 hairs[level].append(StrandItem(owner: UInt32(limb.index), kind: StrandItem.hair, index: UInt32(index), share: min(count - Float(index), 1)))
             }

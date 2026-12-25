@@ -109,13 +109,14 @@ extension RenderTests {
         }
     }
 
-    /// The very bytes that the program drew before there were palettes (3277d9f). They hold for one kind of GPU and one version of its driver, so
+    /// The very bytes that the program draws. They hold for one kind of GPU and one version of its driver, so
     /// elsewhere this says nothing.
     ///
-    /// After an update of the system take them again from what is known to draw alike: check out 025c792, the first commit that has this test (or a
+    /// After an update of the system take them again from what is known to draw alike: check out the last commit that changed the prints (or a
     /// later one for which it ran and passed), into a folder of its own, set the new version of the system there in the line below, and run
     /// `scripts/test.sh --filter theUsualPictureIsWhatItHasAlwaysBeen`. If it fails, its message begins with the prints it found: copy these to
-    /// here, and the version in any case. Then this must pass with the present code. Never copy what the present code itself has made.
+    /// here, and the version in any case. Then this must pass with the present code. Never copy what the present code itself has made,
+    /// unless the usual picture was changed by intent: `docs/VISUAL-REVIEW.md` says when and why.
     static let isWhereItWasDrawn: Bool = {
         var version = [CChar](repeating: 0, count: 64), size = 64
         sysctlbyname("kern.osrelease", &version, &size, nil, 0)
@@ -127,7 +128,7 @@ extension RenderTests {
         let prints = try pictures(of: organism, [.ivoryAmber], RenderProfile.Kind.allCases)[0].map { picture in
             String(picture.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)
         }
-        #expect(prints == ["ec189c698567430a", "341952083a51d64a", "ac3d48e5368a24b0", "da821ac30f0e7892", "24bedcda029498f3", "107079acf3ebc5a0"])
+        #expect(prints == ["8e3a88e7587d28fb", "7f9eee473c509882", "5b2dc511a40ee4a2", "249fcf5c360dab58", "2306fb879af70e56", "8ce85c7bf00b59a9"])
     }
 
     /// At a glance: over the whole picture, and in what is not background.

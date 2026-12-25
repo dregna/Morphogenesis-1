@@ -527,16 +527,18 @@ Tissue sheetTissue(Sheet sheet, constant FrameUniforms &frame, constant LookUnif
     tissue.sheen = look.sheen * mix(2.0f, 1.0f, mature);
     tissue.freshness = 1 - mature - old;
     tissue.moisture = 0.85f * look.wetLayer;
+    tissue.stray = 0;
     return tissue;
 }
 
-/// Tissue as it looks at a pixel of the whole picture, in the light and through the air.
-float4 litTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, float2 pixel, constant FrameUniforms &frame, constant LookUniforms &look,
+/// Tissue as it looks at a pixel of the whole picture, in the light and through the air. `isThin` for that of sheets.
+float4 litTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, float2 pixel, bool isThin, constant FrameUniforms &frame, constant LookUniforms &look,
                  constant ShadowUniforms &shadows, depth2d<float> fineShadow, depth2d<float> wideShadow, texture2d<float> occlusion) {
     float ambient = hasOcclusion ? occlusionAt(pixel, dot(place, frame.forward.xyz), occlusion).x : 1;
     KeyLight key = { 1, 1e6f };
     if (hasShadows) key = keyLight(place, smooth, pixel, frame, shadows, fineShadow, wideShadow, shadowTaps);
-    return float4(sound(throughAir(lightTissue(tissue, place, normal, smooth, key, ambient, frame, look), place, frame, look)), 1);
+    float3 color = lightTissue(tissue, place, normal, smooth, key, ambient, frame, look);
+    return float4(sound(throughAir(isThin ? mellowed(color, look) : color, tissue.emission, airTo(place, frame, look))), 1);
 }
 
 /// What the tissue of a sheet is like at one place.
@@ -719,7 +721,7 @@ fragment float4 sheetFirmFragment(SheetFragment in [[stage_in]], constant FrameU
     tissue.emission = emberColor(amber, in.hue, look) * 0.6f;
     // What glows inside looks amber also in the light.
     tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.8f * amber));
-    return litTissue(tissue, in.place, normal, smooth, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
+    return litTissue(tissue, in.place, normal, smooth, in.position.xy + frame.corner, true, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }
 
 // The film of a sheet is not one skin but several leaves with room between them, each with veins and windows of its own. One looks through all
@@ -818,14 +820,19 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     float3 forward = view * -1;
     float ahead = pow(saturate(dot(forward, frame.light.xyz) * 0.5f + 0.5f), 3.0f);
     Tissue tissue = sheetTissue(sheet, frame, look);
-    float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y);
+    float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y) * underRoof(key, look);
     // Fibres are paler than the film that holds them.
     tissue.albedo *= 0.55f + 0.9f * fibres;
-    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.62f * front * front + 0.10f + look.filmGlow * through * (0.45f + ahead)) + 1.6f * around);
+    float3 color = tissue.albedo * (look.key.rgb * key.share * (0.62f * front * front + 0.10f) + 1.6f * around);
+    // Light from behind makes a lantern of it.
+    float3 lantern = tissue.albedo * look.key.rgb * key.share * look.filmGlow * through * (0.45f + ahead);
     // What so thin a tissue scatters is a little cooler than the tissue.
-    color *= mix(look.cast.rgb, float3(1), saturate(film.wall + root));
+    float3 cast = mix(look.cast.rgb, float3(1), saturate(film.wall + root));
+    color *= cast;
+    lantern *= cast;
     // Walls that are lost in a pixel are still as bright as firm tissue.
     color *= 1 + 1.6f * film.firm * film.lost;
+    lantern *= 1 + 1.6f * film.firm * film.lost;
     // Pearl, as `interference` has it. Young film and thin margins have it, and most where one looks along it.
     float facingEye = abs(dot(normal, view)), edge = 1 - facingEye, grazing = edge * edge * (0.4f + 0.6f * edge);
     // In millionths of a metre, as in the wall of a bubble: this film is thinnest at its margin.
@@ -838,9 +845,8 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     color += look.key.rgb * key.share * look.filmPearl * 0.35f * pow(abs(dot(normal, between)), 40.0f);
     // Warm light from the limb and from the margin.
     float warm = in.heat * exp(-max(in.skin, 0.0f) / 3) + rimHeat(sheet, look) * (0.42f * pow(film.margin, 3.0f) + 0.16f * film.margin + 0.02f + 0.05f * drape.held) * (0.3f + 1.4f * film.cloud);
-    color += faintEmber(in.hue, look) * warm;
-
-    float3 seen = sound(throughAir(color, in.place, frame, look));
+    Air air = airTo(in.place, frame, look);
+    float3 seen = sound(throughAir(mellowed(color, look), mellowed(lantern, look) + faintEmber(in.hue, look) * warm, air));
     Veil veil = { seen * cover, cover * mix(look.stain.rgb, float3(1), cover) };
     if (leaves >= 0.002f) {
         // They belong to the sides of the sheet, whichever of these one looks at.
@@ -850,7 +856,7 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
         float held = 1 / (1 + 5 * max(dot(seen, 0.333f) - 0.45f, 0.0f));
         // Where the lace stands open one is to see through it: only the veins of the others cross there.
         float shut = 1 - 0.85f * film.open;
-        float3 glow = sound(throughAir(faintEmber(in.hue, look) * (0.22f * rimHeat(sheet, look) + 1.5f * in.heat), in.place, frame, look));
+        float3 glow = sound(throughAir(float3(0), faintEmber(in.hue, look) * (0.22f * rimHeat(sheet, look) + 1.5f * in.heat), air));
         for (int i = 0; i < 2; i++) {
             float height = apart * (i == 0 ? 1.0f : -1.618f);
             float3 way = toLeaf(view * -1, own, height);

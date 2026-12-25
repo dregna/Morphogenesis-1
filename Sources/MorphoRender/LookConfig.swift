@@ -176,6 +176,8 @@ public struct LookConfig: Codable, Equatable {
         public var occlusion: Float = 1.0
         /// How far away the limbs may be that do so, as a share of the height of the picture.
         public var occlusionReach: Float = 0.09
+        /// How much of the light of the surroundings limbs far above keep out, where they keep out the key light as well.
+        public var shelter: Float = 0.5
         /// How much two limbs that touch bend toward each other and darken where they meet; 0 is a hard line.
         public var contact: Float = 0.9
         /// How far from the line that is to be seen, as a share of the height of the picture.
@@ -240,6 +242,9 @@ public struct LookConfig: Codable, Equatable {
         public var hazeDensity: Float = 1.1
         /// How much it may hide at most.
         public var hazeLimit: Float = 0.9
+        /// How fast haze thickens before what shines in the open, embers and tips and films with light behind them, as a share of how fast it does before
+        /// all else.
+        public var hazeGlow: Float = 0.2
         /// Faint light that falls in from above.
         public var shafts: Float = 1.4
         /// Its colour.
@@ -334,8 +339,8 @@ public struct LookConfig: Codable, Equatable {
         public var sprayLength: Float = 1.5
         /// Their radius at scale 1.
         public var sprayGirth: Float = 0.0045
-        /// Radius of the knot in which a growing tip ends, in radii of the tip.
-        public var knotSize: Float = 1.6
+        /// Radius of the bud in which a growing tip ends, where it is widest, in radii of the tip.
+        public var knotSize: Float = 1.25
         /// Length of the long thin curl that goes on from there, at scale 1.
         public var curlLength: Float = 2.0
         /// Radius of the beads at their ends, in radii of the hair.
@@ -410,7 +415,7 @@ struct LookUniforms {
     var scatterDepth, innerWarmth, glow, glowReach: Float
     var glowThrough, birthGlow, birthGlowTime, healingGlow: Float
     var pulseGlow, crestSpacing, crestLength, emberGlow, emberShare: Float
-    var hazeStart, hazeDensity, hazeLimit, shafts: Float
+    var hazeStart, hazeDensity, hazeLimit, hazeGlow, shafts: Float
     var exposure, bloom, bloomThreshold, vignette: Float
     var grain, hairLength, hairDensity, hairLight: Float
     var tipGlow, fineRadius, velvet, contact: Float
@@ -419,7 +424,7 @@ struct LookUniforms {
     var scallop, ribGirth, rimGirth, rootReach: Float
     var rimGlow, threadLength, sprayLength, sprayGirth: Float
     var beadSize, beadLight, budSize, budShare: Float
-    var iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth: Float
+    var iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth, shelter: Float
     var variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
@@ -452,7 +457,7 @@ struct LookUniforms {
             as [(WritableKeyPath<LookUniforms, Float>, Float)] {
             self[keyPath: size] = min(max(self[keyPath: size], 0), most)
         }
-        for share in [\LookUniforms.filmShadow, \.budShare, \.laceWidth, \.iridescence, \.variety] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
+        for share in [\LookUniforms.filmShadow, \.shelter, \.hazeGlow, \.budShare, \.laceWidth, \.iridescence, \.variety] { self[keyPath: share] = min(max(self[keyPath: share], 0), 1) }
         laceCell = min(max(laceCell, 0.02), 2)
         rootReach = min(max(rootReach, 0.05), 5)
         // More than that would tear a sheet from what it lies against.
@@ -481,7 +486,7 @@ struct LookUniforms {
         (birthGlow, birthGlowTime, healingGlow) = (glow.birth, glow.birthTime, glow.healing)
         (pulseGlow, crestSpacing, crestLength, emberGlow, emberShare) = (glow.pulse, glow.crestSpacing, glow.crestLength, glow.embers * glow.strength, glow.emberShare)
         (hazeStart, hazeDensity) = (look.atmosphere.hazeStart, look.atmosphere.hazeDensity)
-        (hazeLimit, shafts) = (look.atmosphere.hazeLimit, look.atmosphere.shafts)
+        (hazeLimit, hazeGlow, shafts) = (look.atmosphere.hazeLimit, look.atmosphere.hazeGlow, look.atmosphere.shafts)
         (exposure, bloom, bloomThreshold) = (look.film.exposure, look.film.bloom, look.film.bloomThreshold)
         (vignette, grain) = (look.film.vignette, look.film.grain)
         (tipGlow, fineRadius, velvet, contact) = (glow.tip, tissue.fineRadius, tissue.velvet, light.contact)
@@ -492,7 +497,7 @@ struct LookUniforms {
         (rimGlow, threadLength, sprayLength, sprayGirth) = (sheets.rimGlow, filaments.threadLength, filaments.sprayLength, filaments.sprayGirth)
         (beadSize, beadLight, budSize, budShare) = (filaments.beadSize, filaments.beadLight, filaments.budSize, filaments.budShare)
         bead = color(filaments.bead)
-        (iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth) = (sheets.iridescence, sheets.breath, sheets.wave, sheets.drape, glow.tipShare, filaments.knotSize, filaments.curlLength, skin.poreGroups, filaments.budPoint, skin.swell, glow.glimmer, glow.undertow, sheets.leafDepth)
+        (iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth, shelter) = (sheets.iridescence, sheets.breath, sheets.wave, sheets.drape, glow.tipShare, filaments.knotSize, filaments.curlLength, skin.poreGroups, filaments.budPoint, skin.swell, glow.glimmer, glow.undertow, sheets.leafDepth, light.shelter)
         (shaft, thin, cast, stain) = (color(look.atmosphere.shaft), color(sheets.thin), color(sheets.cast), color(sheets.stain))
         let spectrum = look.spectrum
         (first, second, third, fourth) = (color(spectrum.first), color(spectrum.second), color(spectrum.third), color(spectrum.fourth))

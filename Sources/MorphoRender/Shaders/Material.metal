@@ -16,11 +16,14 @@ struct Tissue {
     float freshness;
     /// How thick the film of moisture on it is, in thousandths of a millimetre; 0 where it is dry.
     float moisture;
+    /// Light so spread out beneath the skin that haze hides it as soon as what the skin throws back. A limb far off goes into the dark with it, and
+    /// what shines in the open is left.
+    float3 stray;
 };
 
 Tissue mix(Tissue a, Tissue b, float t) {
     return { mix(a.albedo, b.albedo, t), mix(a.emission, b.emission, t), mix(a.openness, b.openness, t),
-             mix(a.translucency, b.translucency, t), mix(a.sheen, b.sheen, t), mix(a.freshness, b.freshness, t), mix(a.moisture, b.moisture, t) };
+             mix(a.translucency, b.translucency, t), mix(a.sheen, b.sheen, t), mix(a.freshness, b.freshness, t), mix(a.moisture, b.moisture, t), mix(a.stray, b.stray, t) };
 }
 
 // MARK: Air
@@ -38,12 +41,25 @@ float3 airColor(float3 ray, constant LookUniforms &look) {
     return color + look.shaft.rgb * look.shafts * 0.26f * cone * shaft * smoothstep(-0.7f, 0.7f, ray.y);
 }
 
-/// `color` as it looks from the eye, through the air in between. Distances count by that of the focus.
-float3 throughAir(float3 color, float3 place, constant FrameUniforms &frame, constant LookUniforms &look) {
-    float beyond = max(dot(place, frame.forward.xyz) / frame.focusDistance - look.hazeStart, 0.0f);
-    float veil = look.hazeLimit * (1 - exp(-look.hazeDensity * beyond));
-    return mix(color, airColor(normalize(place), look), veil);
+/// The air between the eye and a place.
+struct Air {
+    /// What it looks like by itself in that direction.
+    float3 color;
+    /// How much it hides of what is lit there, and how much of what shines there.
+    float veil, dimming;
+};
+
+/// Distances count by that of the focus. Light that the body makes itself comes much farther than that which it throws back: a lamp is still
+/// seen where nothing is that it shines on.
+Air airTo(float3 place, constant FrameUniforms &frame, constant LookUniforms &look) {
+    float beyond = dot(place, frame.forward.xyz) / frame.focusDistance - look.hazeStart;
+    if (beyond <= 0) return { float3(0), 0, 0 };
+    return { airColor(normalize(place), look), look.hazeLimit * (1 - exp(-look.hazeDensity * beyond)), look.hazeLimit * (1 - exp(-look.hazeDensity * look.hazeGlow * beyond)) };
 }
+
+/// Tissue as it looks from the eye, through the air in between: `color` is light that it throws back, and `own` that which it makes itself,
+/// or which shines through it from behind. On the way that loses more of its blue than of its red, as a lamp does in a mist.
+float3 throughAir(float3 color, float3 own, Air air) { return mix(color, air.color, air.veil) + own * max(1 - air.dimming * float3(0.8f, 1.0f, 1.3f), 0.0f); }
 
 // MARK: Light
 
@@ -65,8 +81,14 @@ float3 moistLight(Tissue tissue, float3 normal, float3 smooth, float3 view, floa
     return look.wet * colors * (dot(around, 0.333f) * (0.24f + 1.0f * edge * edge) + share * dot(look.key.rgb, 0.333f) * (0.05f + 0.14f * edge * edge * edge + 0.16f * mirrored));
 }
 
+/// The share of the light from all around that is left under other limbs. Where these stand far above, which only the shadow of the key light
+/// can tell, there is a roof over the place, and it is dark there on all sides. What touches it or nearly so is known better by `ambient`.
+float underRoof(KeyLight key, constant LookUniforms &look) {
+    return key.depth < 1e5f ? 1 - look.shelter * (1 - key.share) * smoothstep(1.0f, 9.0f, key.depth) : 1;
+}
+
 /// Tissue in the light of the scene. `normal` includes the relief and `smooth` does not; `ambient`
-/// is the share of the surroundings that neighbouring limbs leave open.
+/// is the share of the surroundings that neighbouring limbs leave open. Its own light is not in this.
 float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, KeyLight key, float ambient,
                    constant FrameUniforms &frame, constant LookUniforms &look) {
     float3 view = -normalize(place), light = frame.light.xyz;
@@ -75,6 +97,7 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
     float broad = saturate((dot(smooth, light) + look.wrap) / (1 + look.wrap));
     float direct = mix(facing, broad, 0.25f) * key.share * mix(1.0f, tissue.openness, 0.6f);
 
+    ambient *= underRoof(key, look);
     float open = ambient * tissue.openness;
     float3 around = mix(look.ambientLow.rgb, look.ambientHigh.rgb, 0.5f + 0.5f * normal.y) * open;
     // Light that bounces about in warm crevices comes out warmer.
@@ -96,7 +119,17 @@ float3 lightTissue(Tissue tissue, float3 place, float3 normal, float3 smooth, Ke
     float shine = pow(saturate(dot(normal, between)), look.shineWidth * exp2(1.3f * tissue.freshness));
     color += tissue.sheen * shine * key.share * tissue.openness * look.key.rgb;
     if (look.wet > 0 && tissue.moisture > 0) color += moistLight(tissue, normal, smooth, view, key.share, look.ambientHigh.rgb * ambient, frame, look) * tissue.openness;
-    return color + tissue.emission;
+    return color + tissue.stray;
+}
+
+/// Light that thin tissue throws back. In full light it never does all of it: the more there is, the more goes in, and that comes out again
+/// warmer. So a bright fold keeps its form and its colour instead of burning out to white.
+float3 mellowed(float3 color, constant LookUniforms &look) {
+    float bright = max3(color.r, color.g, color.b), over = bright - 0.6f;
+    if (over <= 0) return color;
+    float share = (0.6f + over / (1 + 1.8f * over)) / bright;
+    float3 warm = look.champagne.rgb / max(max3(look.champagne.r, look.champagne.g, look.champagne.b), 1e-3f);
+    return color * share * mix(warm, float3(1), share);
 }
 
 // MARK: Living light
@@ -309,11 +342,11 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     // The wave beneath the skin shines through strands and gaps alike, most where tissue is thin.
     float below = look.undertow * flow.undertow * flow.power * (1 - dying);
     float3 faint = faintEmber(hue, look);
-    tissue.emission += below * faint * (0.09f + 0.12f * (1 - crest) + 0.95f * weave.inside * (1 - 0.4f * down) + 0.9f * weave.glint);
+    tissue.stray = below * faint * (0.09f + 0.12f * (1 - crest) + 0.95f * weave.inside * (1 - 0.4f * down) + 0.9f * weave.glint);
     // Even where nothing glows, light that got in elsewhere comes back warm.
     float3 stray = mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
     if (look.variety > 0) stray = mix(stray, livingColor(hue, look), 0.6f * look.variety);
-    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
+    tissue.stray += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
     // From close by one sees the light itself between the finest fibres.
     if (weave.glint > 0) tissue.emission += weave.glint * (look.glimmer * (0.4f + 0.6f * life.vigor) * (1 - dying) * faint + 0.35f * emberColor(inside, hue, look));
     return tissue;

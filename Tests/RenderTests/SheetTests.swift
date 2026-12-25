@@ -5,7 +5,7 @@ import simd
 @testable import MorphoRender
 
 /// Lets the GPU work out sheets and strands just as for a picture, and reads them back.
-private final class SheetReader {
+final class SheetReader {
     /// `spot` is across and out, and in z the index of the sheet. Tells where the tissue is at rest, and how far above the skin.
     static let kernel = """
 

@@ -243,9 +243,10 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
             share = smoothstep(-0.12f, 0.12f, share);
             // Their light and colour go over evenly meanwhile, or strands of the one would stand out on the other like teeth.
             float even = smoothstep(0.0f, 1.0f, in.hostShare);
-            float3 emission = mix(tissue.emission, below.emission, even), albedo = mix(tissue.albedo, below.albedo, even);
+            float3 emission = mix(tissue.emission, below.emission, even), stray = mix(tissue.stray, below.stray, even), albedo = mix(tissue.albedo, below.albedo, even);
             tissue = mix(tissue, below, share);
             tissue.emission = mix(tissue.emission, emission, 0.8f);
+            tissue.stray = mix(tissue.stray, stray, 0.8f);
             tissue.albedo = mix(tissue.albedo, albedo, 0.5f);
             rise = mix(rise, hostRise, share);
         } else {
@@ -271,8 +272,9 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     ambient *= 1 - 0.8f * touch;
     key.share *= 1 - 0.6f * touch;
     tissue.emission *= 1 - 0.7f * touch;
+    tissue.stray *= 1 - 0.7f * touch;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
-    return float4(sound(throughAir(color, in.place, frame, look)), 1);
+    return float4(sound(throughAir(color, tissue.emission, airTo(in.place, frame, look))), 1);
 }
 
 /// The background, behind all limbs.

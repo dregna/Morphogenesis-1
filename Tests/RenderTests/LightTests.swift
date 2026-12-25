@@ -1,0 +1,171 @@
+import CoreGraphics
+import Foundation
+import Metal
+import MorphoCamera
+import Testing
+import simd
+@testable import MorphoCore
+@testable import MorphoRender
+
+/// Light from within: how far it is seen, and what it makes of buds and folds.
+extension RenderTests {
+    /// What a renderer shows of an organism, as linear light: red, green and blue of each pixel.
+    private func light(of organism: Organism, _ renderer: Renderer, from pose: CameraPose, lamp: SIMD3<Double> = noon, look: LookConfig) throws -> [SIMD3<Float>] {
+        renderer.look = look
+        let bytes = [UInt8](try Offscreen.render(renderer, pose: pose, light: lamp, simTime: organism.time).dataProvider!.data! as Data)
+        return (0..<bytes.count / 4).map { pixel -> SIMD3<Float> in
+            let red = UInt32(bytes[4 * pixel + 2]), green = UInt32(bytes[4 * pixel + 1]), blue = UInt32(bytes[4 * pixel])
+            return LookConfig.color(red << 16 | green << 8 | blue)
+        }
+    }
+
+    private func renderer(of organism: Organism) throws -> Renderer {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        var profile = RenderProfile.interactive
+        (profile.width, profile.height) = (480, 270)
+        renderer.profile = profile
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        return renderer
+    }
+
+    /// Nothing but light that the body makes itself, in clear dark.
+    private var ownLight: LookConfig {
+        var look = LookConfig()
+        (look.light.key, look.light.rim, look.light.ambientLow, look.light.ambientHigh) = (.zero, .zero, .zero, .zero)
+        (look.atmosphere.deep, look.atmosphere.haze, look.atmosphere.shaft) = (.zero, .zero, .zero)
+        look.film.grain = 0
+        return look
+    }
+
+    /// The largest fans, each seen broadside.
+    private func fans(of organism: Organism, _ count: Int) -> [CameraPose] {
+        organism.fans.filter { $0.vitality > 0.5 }.sorted { $0.reach * $0.root.length > $1.reach * $1.root.length }.prefix(count).compactMap { fan in
+            guard let limb = organism.branch(id: fan.branch) else { return nil }
+            func at(_ u: Double, _ v: Double) -> SIMD3<Double> { fan.point(along: u, out: v, on: limb) }
+            let middle = at(0.5, 0.6), size = simd_distance(at(0.2, 0.9), at(0.8, 0.9)) + fan.reach
+            let normal = simd_normalize(simd_cross(at(0.7, 0.6) - at(0.3, 0.6), at(0.5, 0.9) - at(0.5, 0.3)))
+            return CameraPose(position: middle + 1.6 * size * normal, forward: -normal, up: simd_normalize(simd_cross(normal, abs(normal.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 0, 1))), fovY: 0.6,
+                              focusDistance: 1.6 * size, aperture: 0)
+        }
+    }
+
+    /// Haze counts by the distance in focus. So the same view with the focus nearer is the same tissue farther away, pixel by pixel.
+    /// The light spread out beneath the skin of limbs goes with the skin, so that limbs sink into the dark behind the films that hang from them.
+    @Test(.enabled(if: hasGPU, noGPU)) func farFilmsKeepTheirLight() throws {
+        let organism = grown(seed: 4, to: 700), renderer = try renderer(of: organism)
+        var own = ownLight, beneath = ownLight
+        (own.glow.innerWarmth, own.glow.undertow) = (0, 0)
+        // Only what lies beneath the skin, and no sheet that shines before it.
+        (beneath.glow.strength, beneath.glow.glimmer, beneath.film.bloom) = (0, 0, 0)
+        var lit = LookConfig()
+        // No light that a body makes, nor any that comes through a film from behind.
+        (lit.glow.strength, lit.glow.innerWarmth, lit.glow.undertow, lit.glow.glimmer, lit.sheets.glow) = (0, 0, 0, 0, 0)
+        (lit.atmosphere.deep, lit.atmosphere.haze, lit.atmosphere.shaft) = (.zero, .zero, .zero)
+        func total(_ pose: CameraPose, _ times: Double, _ look: LookConfig) throws -> Float {
+            var pose = pose
+            pose.focusDistance /= times
+            return try light(of: organism, renderer, from: pose, look: look).reduce(0) { $0 + $1.x }
+        }
+        let views = fans(of: organism, 4)
+        #expect(views.count == 4)
+        for view in views {
+            let near = try total(view, 1, own), shares = try [2.0, 3, 5].map { try total(view, $0, own) / near }
+            #expect(near > 50, "\(near)")
+            // It fades, or there would be no depth in it, but at three times the distance half of it is left.
+            #expect(shares[0] < 0.95 && shares[1] < shares[0] && shares[2] < shares[1], "\(shares)")
+            #expect(shares[1] > 0.4 && shares[2] > 0.2, "\(shares)")
+            // What is only shone upon goes into the haze as ever.
+            let faded = try total(view, 3, lit) / total(view, 1, lit)
+            #expect(faded < 0.4 && faded < 0.7 * shares[1], "\(faded)")
+        }
+        renderer.profile.hasSheets = false
+        let sunk = try total(views[0], 3, beneath) / total(views[0], 1, beneath)
+        #expect(sunk < 0.35, "\(sunk)")
+    }
+
+    /// A bud comes out of the skin of its limb without a step, swells once, and draws to a point.
+    @Test(.enabled(if: hasGPU, noGPU)) func budsHaveNoRing() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
+        try reader.take(organism)
+        let growing = Array(reader.renderer.store.limbs.filter { min($0.record.life.growing, $0.record.life.glow) > 0.8 }.prefix(40))
+        #expect(growing.count > 10)
+        let curls = try reader.strands(growing.map { StrandItem(owner: UInt32($0.index), kind: StrandItem.curl, index: 0, share: 1) }, points: 64)
+        for (limb, curl) in zip(growing, curls) {
+            let points = Array(curl), branch = organism.branch(id: limb.id)!, girth = Float(branch.tissueRadius(at: branch.length))
+            let widest = points.indices.max { points[$0].radius < points[$1].radius }!
+            #expect(points[widest].radius < 1.5 * girth, "\(points[widest].radius / girth) of \(limb.id)")
+            // Up to there it rises and from there it falls.
+            for index in points.indices.dropLast() {
+                let (a, b) = (points[index], points[index + 1]), rise = b.radius - a.radius, slope = rise / max(b.along - a.along, 1e-6)
+                #expect(index < widest ? rise > -1e-6 : rise < 1e-6, "\(limb.id), \(index)")
+                // Where it has the girth of the limb it is nearly parallel to it.
+                if a.radius <= girth && b.radius > girth { #expect(slope < 0.35, "\(limb.id): \(slope)") }
+                // Never so steep as to be a bead on a thread.
+                if index >= widest { #expect(slope > -0.8, "\(limb.id): \(slope)") }
+            }
+        }
+    }
+
+    /// What is white throws back as much blue as red.
+    private func isWhite(_ color: SIMD3<Float>) -> Bool { color.z > 0.62 && color.z > 0.72 * color.x }
+
+    @Test(.enabled(if: hasGPU, noGPU)) func budsAreNoWhiteBeads() throws {
+        let organism = grown(seed: 4, to: 700), renderer = try renderer(of: organism)
+        // Without the hairs around it, and what glows at their ends.
+        var look = LookConfig()
+        (look.filaments.sprayGirth, look.filaments.beadLight, look.film.bloom) = (0, 0, 0)
+        let growing = organism.branches.filter { $0.state == .growing && $0.glow > 0.8 && $0.scale > 0.15 }.prefix(12)
+        #expect(growing.count > 5)
+        var white = 0, warm = 0
+        for limb in growing {
+            let end = limb.sample(at: limb.length).position, ahead = simd_normalize(end - limb.sample(at: max(limb.length - 0.3 * limb.scale, 0)).position)
+            let girth = limb.tissueRadius(at: limb.length), side = simd_normalize(simd_cross(ahead, abs(ahead.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0)))
+            let target = end + girth * ahead, distance = 20 * girth
+            // From the lamp's side.
+            let out = simd_normalize(noon - simd_dot(noon, ahead) * ahead + 0.01 * side)
+            let pose = CameraPose(position: target + distance * out, forward: -out, up: ahead, fovY: 0.3, focusDistance: distance, aperture: 0)
+            let found = try light(of: organism, renderer, from: pose, look: look)
+            // The middle of the picture, three girths high and two wide.
+            for y in 65..<205 { for x in 195..<285 {
+                let color = found[y * 480 + x]
+                if isWhite(color) { white += 1 }
+                if color.x > 0.2 && color.x > 1.8 * color.z { warm += 1 }
+            } }
+        }
+        #expect(warm > 3000, "\(warm)")
+        #expect(white < warm / 20, "\(white) white, \(warm) warm")
+    }
+
+    /// In full light, straight from in front.
+    @Test(.enabled(if: hasGPU, noGPU)) func litFoldsKeepTheirWarmth() throws {
+        let organism = grown(seed: 4, to: 700), renderer = try renderer(of: organism)
+        var sheets = 0, white = 0, bright = 0
+        var without = renderer.profile
+        without.hasSheets = false
+        let with = renderer.profile
+        for view in fans(of: organism, 8) {
+            let lamp = simd_normalize(-view.forward + 0.3 * view.up)
+            renderer.profile = without
+            let bare = try light(of: organism, renderer, from: view, lamp: lamp, look: LookConfig())
+            renderer.profile = with
+            let full = try light(of: organism, renderer, from: view, lamp: lamp, look: LookConfig())
+            for (a, b) in zip(bare, full) where simd_distance(a, b) > 0.15 {
+                sheets += 1
+                if isWhite(b) { white += 1 }
+                if b.x > 0.45 { bright += 1 }
+            }
+        }
+        #expect(sheets > 20_000, "\(sheets)")
+        #expect(white < sheets / 200, "\(white) white of \(sheets)")
+        // Yet they are bright.
+        #expect(bright > sheets / 4, "\(bright) bright of \(sheets)")
+    }
+
+    /// Under limbs far above it is darker on all sides, but not under what lies close by, nor in the open.
+    @Test(.enabled(if: hasGPU, noGPU)) func limbsFarAboveMakeARoof() throws {
+        let found = try work(out: "found = float2(underRoof({ p.x, p.y }, look), 0);",
+                             for: [SIMD4(0, 0.3, 0, 0), SIMD4(0, 4, 0, 0), SIMD4(0, 20, 0, 0), SIMD4(1, 20, 0, 0), SIMD4(1, 1e6, 0, 0), SIMD4(0.6, 1e6, 0, 0)]).map(\.x)
+        #expect(found[0] == 1 && found[3] == 1 && found[4] == 1 && found[5] == 1, "\(found)")
+        #expect(found[1] < 1 && found[2] < found[1] && found[2] > 0.3, "\(found)")
+    }
+}

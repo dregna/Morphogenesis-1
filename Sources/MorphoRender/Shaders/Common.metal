@@ -133,7 +133,7 @@ struct LookUniforms {
     float scatterDepth, innerWarmth, glow, glowReach;
     float glowThrough, birthGlow, birthGlowTime, healingGlow;
     float pulseGlow, crestSpacing, crestLength, emberGlow, emberShare;
-    float hazeStart, hazeDensity, hazeLimit, shafts;
+    float hazeStart, hazeDensity, hazeLimit, hazeGlow, shafts;
     float exposure, bloom, bloomThreshold, vignette;
     float grain, hairLength, hairDensity, hairLight;
     float tipGlow, fineRadius, velvet, contact;
@@ -142,7 +142,7 @@ struct LookUniforms {
     float scallop, ribGirth, rimGirth, rootReach;
     float rimGlow, threadLength, sprayLength, sprayGirth;
     float beadSize, beadLight, budSize, budShare;
-    float iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth;
+    float iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth, shelter;
     float variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer;
 };
 

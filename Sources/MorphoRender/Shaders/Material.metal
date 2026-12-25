@@ -58,8 +58,9 @@ Air airTo(float3 place, constant FrameUniforms &frame, constant LookUniforms &lo
 }
 
 /// Tissue as it looks from the eye, through the air in between: `color` is light that it throws back, and `own` that which it makes itself,
-/// or which shines through it from behind. On the way that loses more of its blue than of its red, as a lamp does in a mist.
-float3 throughAir(float3 color, float3 own, Air air) { return mix(color, air.color, air.veil) + own * max(1 - air.dimming * float3(0.8f, 1.0f, 1.3f), 0.0f); }
+/// or which shines through it from behind. That grows weaker on the way and keeps its hue: distance counts by the focus, and what lies far off
+/// must not change colour because the eye looks at something else.
+float3 throughAir(float3 color, float3 own, Air air) { return mix(color, air.color, air.veil) + own * (1 - air.dimming); }
 
 // MARK: Light
 
@@ -81,8 +82,9 @@ float3 moistLight(Tissue tissue, float3 normal, float3 smooth, float3 view, floa
     return look.wet * colors * (dot(around, 0.333f) * (0.24f + 1.0f * edge * edge) + share * dot(look.key.rgb, 0.333f) * (0.05f + 0.14f * edge * edge * edge + 0.16f * mirrored));
 }
 
-/// The share of the light from all around that is left under other limbs. Where these stand far above, which only the shadow of the key light
-/// can tell, there is a roof over the place, and it is dark there on all sides. What touches it or nearly so is known better by `ambient`.
+/// The share of the light from all around that is left deep in the shadow of the key light. Known is only how far a place lies behind what the lamp
+/// meets first, here from 1 to 9 units of the world: that can be a limb far above, or the lit side of the same limb if it is a stout one, whose
+/// far side is darkened so as well. What touches the place or nearly so is known better by `ambient`.
 float underRoof(KeyLight key, constant LookUniforms &look) {
     return key.depth < 1e5f ? 1 - look.shelter * (1 - key.share) * smoothstep(1.0f, 9.0f, key.depth) : 1;
 }

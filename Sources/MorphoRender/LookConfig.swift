@@ -176,7 +176,8 @@ public struct LookConfig: Codable, Equatable {
         public var occlusion: Float = 1.0
         /// How far away the limbs may be that do so, as a share of the height of the picture.
         public var occlusionReach: Float = 0.09
-        /// How much of the light of the surroundings limbs far above keep out, where they keep out the key light as well.
+        /// How much of the light of the surroundings is kept from places that lie far behind what shades them from the key light: a limb high above, or the
+        /// lit side of the same stout limb.
         public var shelter: Float = 0.5
         /// How much two limbs that touch bend toward each other and darken where they meet; 0 is a hard line.
         public var contact: Float = 0.9
@@ -244,7 +245,7 @@ public struct LookConfig: Codable, Equatable {
         public var hazeLimit: Float = 0.9
         /// How fast haze thickens before what shines in the open, embers and tips and films with light behind them, as a share of how fast it does before
         /// all else.
-        public var hazeGlow: Float = 0.2
+        public var hazeGlow: Float = 0.16
         /// Faint light that falls in from above.
         public var shafts: Float = 1.4
         /// Its colour.

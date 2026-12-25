@@ -191,10 +191,10 @@ extension LookConfig {
     /// All numbers that a palette may have of its own: how strong something is, never where or what form it has.
     public static let strengths: [WritableKeyPath<LookConfig, Float>] = [
         \.tissue.aging, \.tissue.strandContrast, \.tissue.gapOpenness, \.tissue.poreOpenness, \.tissue.sheen, \.tissue.shineWidth, \.tissue.velvet, \.tissue.scatterDepth,
-        \.light.wrap, \.light.occlusion,
+        \.light.wrap, \.light.occlusion, \.light.shelter,
         \.glow.strength, \.glow.tip, \.glow.through, \.glow.birth, \.glow.healing, \.glow.pulse, \.glow.embers, \.glow.innerWarmth,
         \.spectrum.variety, \.spectrum.way, \.spectrum.lineage, \.spectrum.vigor, \.spectrum.depth, \.spectrum.wet, \.spectrum.layer,
-        \.atmosphere.hazeStart, \.atmosphere.hazeDensity, \.atmosphere.hazeLimit, \.atmosphere.shafts,
+        \.atmosphere.hazeStart, \.atmosphere.hazeDensity, \.atmosphere.hazeLimit, \.atmosphere.hazeGlow, \.atmosphere.shafts,
         \.film.exposure, \.film.bloom, \.film.bloomThreshold, \.film.vignette,
         \.hairs.brightness, \.sheets.density, \.sheets.fibres, \.sheets.glow, \.sheets.pearl, \.sheets.iridescence, \.sheets.shadow, \.sheets.rimGlow,
         \.filaments.beadLight,

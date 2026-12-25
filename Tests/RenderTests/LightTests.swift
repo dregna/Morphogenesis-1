@@ -71,19 +71,63 @@ extension RenderTests {
         for view in views {
             let near = try total(view, 1, own), shares = try [2.0, 3, 5].map { try total(view, $0, own) / near }
             #expect(near > 50, "\(near)")
-            // It fades, or there would be no depth in it, but at three times the distance half of it is left.
+            // It fades, or there would be no depth in it, but at three times the distance the better part of what one is to see is left.
             #expect(shares[0] < 0.95 && shares[1] < shares[0] && shares[2] < shares[1], "\(shares)")
             #expect(shares[1] > 0.4 && shares[2] > 0.2, "\(shares)")
             // What is only shone upon goes into the haze as ever.
             let faded = try total(view, 3, lit) / total(view, 1, lit)
             #expect(faded < 0.4 && faded < 0.7 * shares[1], "\(faded)")
         }
+        // A film with the lamp behind it is a lantern. What comes through is what it has more than one that lets nothing through.
+        var shut = LookConfig()
+        (shut.atmosphere.deep, shut.atmosphere.haze, shut.atmosphere.shaft) = (.zero, .zero, .zero)
+        // A weak lamp and nothing else, so that the film of the picture is far from full and twice the light is twice as bright.
+        shut.light.key *= 0.4
+        (shut.light.rim, shut.light.ambientLow, shut.light.ambientHigh) = (.zero, .zero, .zero)
+        (shut.glow.strength, shut.glow.innerWarmth, shut.glow.undertow, shut.glow.glimmer, shut.film.bloom, shut.film.grain) = (0, 0, 0, 0, 0, 0)
+        let open = shut
+        shut.sheets.glow = 0
+        func through(_ times: Double) throws -> Float {
+            try views.reduce(0) { sum, view in
+                var pose = view
+                pose.focusDistance /= times
+                let lamp = simd_normalize(view.forward + 0.2 * view.up)
+                let pictures = try [open, shut].map { try light(of: organism, renderer, from: pose, lamp: lamp, look: $0).reduce(0) { $0 + $1.x } }
+                return sum + pictures[0] - pictures[1]
+            }
+        }
+        let bare = try through(1), share = try through(3) / bare
+        #expect(bare > 200, "\(bare)")
+        #expect(share > 0.5 && share < 0.95, "through films: \(share)")
         renderer.profile.hasSheets = false
         let sunk = try total(views[0], 3, beneath) / total(views[0], 1, beneath)
         #expect(sunk < 0.35, "\(sunk)")
     }
 
-    /// A bud comes out of the skin of its limb without a step, swells once, and draws to a point.
+    /// What shines keeps its hue, however far off it is. Distance counts by the focus, so else all that lies behind would change colour as the eye
+    /// looks at something nearer.
+    @Test(.enabled(if: hasGPU, noGPU)) func farLightKeepsItsHue() throws {
+        var frame = FrameUniforms()
+        frame.forward = SIMD4(0, 0, -1, 0)
+        frame.focusDistance = 2
+        let ember = LookConfig().glow.ember, places = [0.5, 5, 10, 20].map { SIMD4<Float>(0, 0, -2 * $0, 0) }
+        func left(_ channel: String) throws -> [Float] {
+            try work(out: "Air air = airTo(p.xyz, frame, look); found = float2((throughAir(float3(0), look.ember.rgb, air) - throughAir(float3(0), float3(0), air)).\(channel), 0);",
+                     for: places, frame: frame).map(\.x)
+        }
+        let found = try [left("r"), left("g"), left("b")]
+        for (channel, own) in zip(found, [ember.x, ember.y, ember.z]) {
+            #expect(abs(channel[0] / own - 1) < 1e-3)
+            for i in 1..<places.count {
+                let share = channel[i] / own, red = found[0][i] / ember.x
+                #expect(share > 0.08 && share < 1, "\(share)")
+                #expect(abs(share / red - 1) < 0.02, "at \(places[i].z / -2) times the focus \(share) is left, and of red \(red)")
+            }
+        }
+    }
+
+    /// A bud goes on where its limb ends: it lies along the axis of that and comes out of its skin nearly parallel to it, so that no strand has a
+    /// kink there. Then it swells once and draws to a point.
     @Test(.enabled(if: hasGPU, noGPU)) func budsHaveNoRing() throws {
         let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 700)
         try reader.take(organism)
@@ -92,14 +136,33 @@ extension RenderTests {
         let curls = try reader.strands(growing.map { StrandItem(owner: UInt32($0.index), kind: StrandItem.curl, index: 0, share: 1) }, points: 64)
         for (limb, curl) in zip(growing, curls) {
             let points = Array(curl), branch = organism.branch(id: limb.id)!, girth = Float(branch.tissueRadius(at: branch.length))
-            let widest = points.indices.max { points[$0].radius < points[$1].radius }!
+            let tip = points.indices.last { points[$0].along <= points[0].tone + 1e-6 }!, widest = points.indices[tip...].max { points[$0].radius < points[$1].radius }!
             #expect(points[widest].radius < 1.5 * girth, "\(points[widest].radius / girth) of \(limb.id)")
-            // Up to there it rises and from there it falls.
+            let drawn = try reader.limbs(points.map { SIMD4(Float(limb.index), max(points[0].tone - $0.along, 0), 0, 0) })
+            func turn(_ a: StrandPoint, _ b: StrandPoint) -> Double {
+                let (a, b) = (SIMD3(Double(a.forth.x), Double(a.forth.y), Double(a.forth.z)), SIMD3(Double(b.forth.x), Double(b.forth.y), Double(b.forth.z)))
+                return acos(min(simd_dot(simd_normalize(a), simd_normalize(b)), 1))
+            }
+            let neck = (tip...widest).min { points[$0].radius < points[$1].radius }!
+            // Within the limb it never stands off its skin, and the slope between them is that of a kink of three and a half degrees.
+            for index in 0..<tip {
+                let (a, b) = (points[index], points[index + 1]), off = (b.radius - drawn[index + 1].w) - (a.radius - drawn[index].w)
+                let place = SIMD3(Float(b.place.vector.x), Float(b.place.vector.y), Float(b.place.vector.z)), axis = SIMD3(drawn[index + 1].x, drawn[index + 1].y, drawn[index + 1].z)
+                #expect(simd_distance(place, axis) < 0.03 * girth, "\(limb.id): \(simd_distance(place, axis) / girth)")
+                #expect(abs(b.radius / drawn[index + 1].w - 1) < 0.12, "\(limb.id): \(b.radius / drawn[index + 1].w)")
+                #expect(abs(off / max(b.along - a.along, 1e-6)) < 0.06, "\(limb.id): \(off / max(b.along - a.along, 1e-6))")
+            }
+            // Beyond that there is no corner either.
+            for index in max(tip - 1, 1)..<widest {
+                let (a, b, c) = (points[index - 1], points[index], points[index + 1])
+                let slopes = ((b.radius - a.radius) / max(b.along - a.along, 1e-6), (c.radius - b.radius) / max(c.along - b.along, 1e-6))
+                #expect(abs(slopes.1 - slopes.0) < 0.12, "\(limb.id): \(slopes)")
+                #expect(turn(b, c) < 0.12, "\(limb.id): \(turn(b, c))")
+            }
+            // From the neck, which a limb that tapers has at its end, it rises, and from the widest place it falls.
             for index in points.indices.dropLast() {
                 let (a, b) = (points[index], points[index + 1]), rise = b.radius - a.radius, slope = rise / max(b.along - a.along, 1e-6)
-                #expect(index < widest ? rise > -1e-6 : rise < 1e-6, "\(limb.id), \(index)")
-                // Where it has the girth of the limb it is nearly parallel to it.
-                if a.radius <= girth && b.radius > girth { #expect(slope < 0.35, "\(limb.id): \(slope)") }
+                if index >= neck { #expect(index < widest ? rise > -1e-6 : rise < 1e-6, "\(limb.id), \(index)") }
                 // Never so steep as to be a bead on a thread.
                 if index >= widest { #expect(slope > -0.8, "\(limb.id): \(slope)") }
             }
@@ -139,7 +202,7 @@ extension RenderTests {
     /// In full light, straight from in front.
     @Test(.enabled(if: hasGPU, noGPU)) func litFoldsKeepTheirWarmth() throws {
         let organism = grown(seed: 4, to: 700), renderer = try renderer(of: organism)
-        var sheets = 0, white = 0, bright = 0
+        var sheets = 0, white = 0, bright = 0, folds: [SIMD3<Float>] = []
         var without = renderer.profile
         without.hasSheets = false
         let with = renderer.profile
@@ -153,15 +216,20 @@ extension RenderTests {
                 sheets += 1
                 if isWhite(b) { white += 1 }
                 if b.x > 0.45 { bright += 1 }
+                folds.append(b)
             }
         }
         #expect(sheets > 20_000, "\(sheets)")
         #expect(white < sheets / 200, "\(white) white of \(sheets)")
         // Yet they are bright.
         #expect(bright > sheets / 4, "\(bright) bright of \(sheets)")
+        // The brightest hundredth of all: warm, and not all alike, or there would be no structure in it.
+        let best = folds.sorted { $0.sum() > $1.sum() }.prefix(folds.count / 100), mean = best.reduce(.zero, +) / Float(best.count)
+        #expect(mean.z < 0.6 * mean.x, "\(mean)")
+        #expect(mean.x > 0.6, "\(mean)")
     }
 
-    /// Under limbs far above it is darker on all sides, but not under what lies close by, nor in the open.
+    /// Far behind what shades it a place is darker on all sides, but not close behind it, nor in the open.
     @Test(.enabled(if: hasGPU, noGPU)) func limbsFarAboveMakeARoof() throws {
         let found = try work(out: "found = float2(underRoof({ p.x, p.y }, look), 0);",
                              for: [SIMD4(0, 0.3, 0, 0), SIMD4(0, 4, 0, 0), SIMD4(0, 20, 0, 0), SIMD4(1, 20, 0, 0), SIMD4(1, 1e6, 0, 0), SIMD4(0.6, 1e6, 0, 0)]).map(\.x)

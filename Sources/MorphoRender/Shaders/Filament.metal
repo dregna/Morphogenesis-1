@@ -25,6 +25,7 @@ struct StrandPoint {
     float along;
     packed_float3 side;
     float heat;
+    /// `tone` is that of a rib among the others. For the curl at a tip, which has none, it is how far behind the tip of its limb it begins.
     float share, tone, cool, light, hue;
 };
 
@@ -256,24 +257,34 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         float3 way = unit(last, normalize(here.first)), normal = bearing(limbs, limb, limb.tip, way), bend = way - unit(longer, way);
         float3 axis = unit(cross(way, bend + (0.1f + 0.2f * h.y) * normal), normal);
         float whole = look.curlLength * scale * (0.7f + 0.5f * h.w) * awake, turn = 2 * M_PI_F * (1.1f + 0.7f * h.x);
-        // It begins within the limb, comes out of its skin at a slant too shallow to show, and is widest a little beyond the tip.
+        // It begins within the limb and goes along its axis, as stout as that but for a little. So it comes out of the skin nearly parallel to it,
+        // goes on from the tip the way the limb was going, and swells only then.
         int knot = int(budPart * count);
-        float back = min(1.6f * size, 0.2f * scale), ahead = 4.6f * size, widest = 0.9f * size;
-        float3 place = here.place - back * way;
-        (first = normal, tone = back);
+        float back = min(1.6f * size, 0.2f * scale), ahead = 5.2f * size, widest = 2.2f * size, slant = 0.05f, part = (back + ahead) / knot;
+        Station before = station(limbs, limb, max(limb.tip - 0.5f * back / record.spacing, 0.0f));
+        float3 straight = unit(here.place - before.place, way), place = here.place;
+        // The girth from the tip to the widest place, as a curve that begins with the slope of the limb.
+        float begin = girth + 0.5f * slant * back, rise = (clamp((girth - before.radius) / (0.5f * back), -0.5f, 0.2f) + slant) * widest, most = look.knotSize * girth;
+        Station low = station(limbs, limb, max(limb.tip - back / record.spacing, 0.0f));
+        (first = bearing(limbs, limb, max(limb.tip - back / record.spacing, 0.0f), normalize(low.first)), tone = back);
         for (int i = 0; i <= count; i++) {
-            float t = saturate(float(i - knot) / (count - knot)), s = min(float(i) / knot, 1.0f) * (back + ahead) - back;
-            float y = s < widest ? (widest - s) / (widest + back) : (s - widest) / (ahead - widest), full = s < widest ? 1 - 0.36f * y * y : 1 - y * y;
-            places[i] = place;
+            float t = saturate(float(i - knot) / (count - knot)), s = min(float(i) / knot, 1.0f) * (back + ahead) - back, stout;
+            if (s <= 0) {
+                Station within = station(limbs, limb, max(limb.tip + s / record.spacing, 0.0f));
+                stout = within.radius + slant * (s + 0.5f * back);
+                places[i] = within.place;
+            } else {
+                float y = s / widest, z = (s - widest) / (ahead - widest);
+                stout = y < 1 ? begin + y * (rise + y * (3 * (most - begin) - 2 * rise + y * (rise - 2 * (most - begin)))) : most * max(1 - z * z, 0.0f);
+                if (i <= knot) place += normalize(mix(straight, way, smoothstep(0.0f, ahead, s))) * min(part, s);
+                places[i] = place;
+            }
             // Of the matter of the limb, and clear as a hair only toward its end.
             cools[i] = 0.55f + 0.45f * t * t;
             float stem = mix(thin, 0.35f * thin, t);
-            radii[i] = length(float2(stem, look.knotSize * girth * full)) * awake;
+            radii[i] = length(float2(stem * smoothstep(0.0f, ahead, s), stout)) * awake;
             heats[i] = look.glow * awake * exp(-7 * t);
-            if (i < knot) {
-                place += way * (back + ahead) / knot;
-                continue;
-            }
+            if (i < knot) continue;
             float2 step = curling(t, 0.2f);
             // A little to the other side first.
             way = turnedBy(way, axis, (1.9f * (t - 0.22f) * exp(-3 * t) * 3 + turn * step.y) / (count - knot));

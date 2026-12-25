@@ -19,6 +19,17 @@ final class SheetReader {
             result[id] = float4(p.place, p.skin);
         }
 
+        /// The axis of a limb and its girth as drawn. `spot` has the index of the limb and how far that is behind its tip.
+        kernel void readLimb(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
+                             const device LimbRecord *records [[buffer(1)]], const device NodeShape *shapes [[buffer(2)]],
+                             const device NodeGirth *girths [[buffer(3)]], const device float4 *origins [[buffer(4)]],
+                             const device float4 *spots [[buffer(5)]], device float4 *result [[buffer(9)]]) {
+            Limbs limbs = { records, shapes, girths, origins, frame };
+            Limb limb = limbAt(limbs, uint(spots[id].x));
+            Station here = station(limbs, limb, limb.tip - spots[id].y / limb.record.spacing);
+            result[id] = float4(here.place, here.radius);
+        }
+
         /// The hue there, and in y and z those of its two limbs at that height.
         kernel void readHue(uint id [[thread_position_in_grid]], constant FrameUniforms &frame [[buffer(0)]],
                             const device float4 *spots [[buffer(5)]], const device SheetRecord *sheets [[buffer(7)]], device float4 *result [[buffer(9)]],
@@ -50,12 +61,13 @@ final class SheetReader {
         """
 
     let renderer: Renderer
-    private let rest: MTLComputePipelineState, hue: MTLComputePipelineState, edge: MTLComputePipelineState, pipelines: SheetPipelines
+    private let rest: MTLComputePipelineState, limb: MTLComputePipelineState, hue: MTLComputePipelineState, edge: MTLComputePipelineState, pipelines: SheetPipelines
 
     init(device: MTLDevice) throws {
         renderer = try Renderer(device: device)
         let library = try ShaderLibrary.make(device: device, appending: Self.kernel)
         rest = try device.makeComputePipelineState(function: library.makeFunction(name: "readRest")!)
+        limb = try device.makeComputePipelineState(function: library.makeFunction(name: "readLimb")!)
         hue = try device.makeComputePipelineState(function: library.makeFunction(name: "readHue")!)
         edge = try device.makeComputePipelineState(function: library.makeFunction(name: "readEdge")!)
         pipelines = try SheetPipelines(device: device, library: library)
@@ -104,6 +116,16 @@ final class SheetReader {
             encoder.setBuffer(input, offset: 0, index: 5)
             if let girths { encoder.setBuffer(girths, offset: 0, index: 3) }
             encoder.setComputePipelineState(rest)
+            encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        }
+    }
+
+    /// As the kernel `readLimb` tells them.
+    func limbs(_ spots: [SIMD4<Float>]) throws -> [SIMD4<Float>] {
+        let input = renderer.device.makeBuffer(bytes: spots, length: spots.count * 16)!
+        return try work(spots.count, SIMD4<Float>.self) { encoder, _ in
+            encoder.setBuffer(input, offset: 0, index: 5)
+            encoder.setComputePipelineState(limb)
             encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         }
     }
@@ -179,7 +201,7 @@ final class SheetReader {
     }
 }
 
-private extension PackedVector {
+extension PackedVector {
     var vector: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) }
 }
 

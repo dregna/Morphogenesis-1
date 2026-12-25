@@ -28,6 +28,21 @@ import simd
         #expect(!flat.regions.contains { $0.key.kind == .vault })
     }
 
+    /// From where it comes to stand there may be nothing below, though there was from the place that was found. Then its gaze begins higher.
+    @Test func itsGazeDoesNotBeginInEmptyWater() throws {
+        let wall = limbs((-8...8).map { (SIMD3(0, -15, 1.2 * Double($0)), SIMD3(0, 15, 1.2 * Double($0))) })
+        let scout = ViewScout(world: wall, aspect: 16.0 / 9), eye = SIMD3(8.0, 0, 0), roof = SIMD3(0.0, 9, 0)
+        func clear(_ gaze: SIMD3<Double>) -> Double { scout.picture(from: eye, toward: gaze, fovY: 0.9).clear }
+        let outward = SIMD3(1.0, 0.2, 0.3)
+        try #require(clear(eye + 15 * simd_normalize(outward)) < 0.1 && clear(roof) > 0.25)
+        #expect(clear(scout.firstGaze(from: eye, along: outward, risingTo: roof, fovY: 0.9)) > 0.1)
+        // Where there is something to see it begins low.
+        let inward = SIMD3(-1.0, 0.1, 0)
+        try #require(clear(eye + 15 * simd_normalize(inward)) > 0.25)
+        let gaze = scout.firstGaze(from: eye, along: inward, risingTo: roof, fovY: 0.9)
+        #expect(simd_dot(simd_normalize(gaze - eye), simd_normalize(inward)) > 0.999)
+    }
+
     /// It goes in there, and while it glides on beneath the arches its gaze rises slowly into the roof.
     @Test func itLooksUpSlowlyInAHall() throws {
         var seen = 0

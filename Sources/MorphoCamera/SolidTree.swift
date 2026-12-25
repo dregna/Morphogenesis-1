@@ -207,7 +207,11 @@ struct SolidTree: Sendable {
                             for at in first..<min(first + Self.leafSize, solids.count) {
                                 switch solids[at].kind {
                                 case .limb:
-                                    if let t = Self.meetsCone(solids[at], from, way), t < limb.distance { limb = (t, at) }
+                                    if var t = Self.meetsCone(solids[at], from, way), t < limb.distance {
+                                        // Beside the thin end of what tapers one is within the cylinder, but not within the limb.
+                                        if t == 0 { t = Self.entersTaper(solids[at], from, way, within: limb.distance) }
+                                        if t < limb.distance { limb = (t, at) }
+                                    }
                                 case .sheet:
                                     if let t = Self.meetsTriangle(solids[at], from, way), t < sheet.distance { sheet = (t, at) }
                                 case .ahead: break
@@ -268,6 +272,20 @@ struct SolidTree: Sendable {
         }
         // Along the axis.
         return [meetsBall(oa, way, radius), meetsBall(from - solid.b.xyz, way, radius)].compactMap { $0 }.min()
+    }
+
+    /// Where a way that begins within the cylinder enters the limb itself: at once if it begins in it, and infinitely far if it goes past.
+    private static func entersTaper(_ solid: Solid, _ from: SIMD3<Float>, _ way: SIMD3<Float>, within limit: Float) -> Float {
+        let slope = abs(solid.b.w - solid.a.w) / max(simd_distance(solid.a.xyz, solid.b.xyz), 1e-6), careful = 1 / (1 + slope * slope).squareRoot()
+        let end = min(limit, simd_distance(solid.a.xyz, solid.b.xyz) + 2 * max(solid.a.w, solid.b.w))
+        var t: Float = 0
+        for _ in 0..<32 {
+            let gap = distance(solid, from + t * way, padded: false).0
+            if gap <= 1e-3 * max(solid.a.w, solid.b.w) { return t }
+            t += careful * gap
+            if t >= end { return .infinity }
+        }
+        return t
     }
 
     private static func meetsBall(_ offset: SIMD3<Float>, _ way: SIMD3<Float>, _ radius: Float) -> Float? {

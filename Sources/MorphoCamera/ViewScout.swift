@@ -104,6 +104,17 @@ struct ViewScout {
         return result
     }
 
+    /// Where the gaze begins that is to rise to the roof of a vault: as low as wished, but not in empty water.
+    func firstGaze(from eye: SIMD3<Double>, along low: SIMD3<Double>, risingTo high: SIMD3<Double>, fovY: Double) -> SIMD3<Double> {
+        let (from, to) = (simd_normalize(low), simd_normalize(high - eye)), distance = simd_distance(high, eye)
+        for step in 0..<5 {
+            let gaze = eye + distance * simd_normalize(from + Double(step) / 5 * (to - from))
+            // With less than this in view a stay counts as dull.
+            if picture(from: eye, toward: gaze, fovY: fovY).clear > 0.1 { return gaze }
+        }
+        return high
+    }
+
     /// How much of a thing's own colour the haze leaves, by its distance as a multiple of that in focus. As the renderer's
     /// usual look has it (`hazeStart`, `hazeDensity`, `hazeLimit`).
     static func clearness(at depth: Double) -> Double { 0.1 + 0.9 * exp(-1.1 * max(depth - 0.92, 0)) }

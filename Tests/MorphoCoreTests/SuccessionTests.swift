@@ -412,9 +412,65 @@ struct SuccessionTests {
         #expect(organism.stats.living > 500 && organism.soundLeaders > 0)
     }
 
+    /// A body moves on by some three million units in a year. The same body that far away, with the same water about it, must sense,
+    /// touch and hang its sheets as it would have here.
+    @Test func aLifeGoesOnAsWellFarAway() {
+        // A multiple of the 200 units after which the cells of the water come again, and of the hash's blocks.
+        let shift = SIMD3<Double>(29, -13, 2) * 102_400
+        let lives = (0..<2).map { _ in Organism(seed: 1, config: .endless) }
+        for life in lives { life.advance(ticks: 20_000) }
+        lives[1].move(by: shift)
+        #expect(lives[0].membranes.count > 20 && lives[0].fans.count > 20)
+        let births = lives[0].events.count(of: .branch)
+        for life in lives { life.advance(ticks: 1000) }
+        #expect(lives[0].events.count(of: .branch) > births + 50)
+        #expect(lives[0].branches.map(\.id) == lives[1].branches.map(\.id))
+        #expect(lives[0].branches.map(\.contact) == lives[1].branches.map(\.contact))
+        #expect(lives[0].membranes.map(\.id) == lives[1].membranes.map(\.id) && lives[0].fans.map(\.id) == lives[1].fans.map(\.id))
+        #expect(zip(lives[0].membranes, lives[1].membranes).allSatisfy { abs($0.size - $1.size) < 1e-3 })
+        let strays = zip(lives[0].branches, lives[1].branches).map {
+            simd_distance($0.sample(at: $0.length).position + shift, $1.sample(at: $1.length).position)
+        }
+        #expect(strays.max()! < 1e-3)
+    }
+
     @Test func theSameSeedGivesTheSameLife() {
         let lives = (0..<2).map { _ in Organism(seed: 3, config: .endless) }
         for life in lives { life.advance(ticks: 20_000) }
         #expect(lives[0].stateDigest() == lives[1].stateDigest())
+    }
+}
+
+private extension Organism {
+    /// The same body elsewhere, and what waves there are in the water along with it.
+    func move(by shift: SIMD3<Double>) {
+        for branch in branches {
+            for index in branch.line.stations.indices { branch.line.stations[index].position += shift }
+            branch.line.last.position += shift
+            for (index, handle) in branch.tissueHandles.enumerated() {
+                let node = index * Branch.tissueStride
+                Self.replace(handle, in: &tissue, at: branch.line.station(node).position, branch: branch.id, node: node)
+            }
+        }
+        for web in membranes {
+            for (index, handle) in web.handles.enumerated() {
+                Self.replace(handle, in: &veil, at: veil.position(of: handle) + shift, branch: web.id, node: index)
+            }
+        }
+        for fan in fans {
+            for (index, handle) in fan.handles.enumerated() {
+                Self.replace(handle, in: &veil, at: veil.position(of: handle) + shift, branch: -fan.id, node: index)
+            }
+        }
+        for index in economy.environment.waves.indices {
+            economy.environment.waves[index].phase -= simd_dot(economy.environment.waves[index].direction, shift)
+        }
+    }
+
+    /// Whatever is put in after something was taken out gets the same handle.
+    static func replace(_ handle: SpatialHash.Handle, in hash: inout SpatialHash, at place: SIMD3<Double>, branch: Int, node: Int) {
+        let radius = hash.radius(of: handle)
+        hash.remove(handle)
+        #expect(hash.insert(position: place, radius: radius, branch: branch, node: node) == handle)
     }
 }

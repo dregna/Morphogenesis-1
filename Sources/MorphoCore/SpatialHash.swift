@@ -7,14 +7,37 @@ import simd
 ///
 /// `query` returns entries in order of branch and node, so what they report depends only
 /// on which balls are present, not on the history of insertions.
+///
+/// Places are kept in single precision, as seen from the middle of the block of space in which they lie, so that they are as
+/// exact however far away a life has gone. All that stays within 2048 units of the origin lies in the block about it.
 struct SpatialHash {
     struct Entry: Equatable {
+        /// From the middle of its block.
         fileprivate var x, y, z: Float
         fileprivate(set) var radius: Float
         fileprivate var branch32, node32: Int32
-        var position: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) }
+        fileprivate var block: Block
+        var position: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) + block.middle }
         var branch: BranchID { Int(branch32) }
         var node: Int { Int(node32) }
+    }
+
+    /// A cube of space 4096 units wide, by its number in each direction, 21 bits each. They suffice for four billion units.
+    fileprivate struct Block: Equatable {
+        private static let width = 4096.0
+        private var packed: UInt64
+
+        init(around point: SIMD3<Double>) {
+            let place = (point / Self.width).rounded(.toNearestOrAwayFromZero)
+            func bits(_ value: Double) -> UInt64 { UInt64(bitPattern: Int64(value)) & 0x1F_FFFF }
+            packed = bits(place.x) << 42 | bits(place.y) << 21 | bits(place.z)
+        }
+
+        var middle: SIMD3<Double> {
+            if packed == 0 { return .zero }
+            func number(_ shift: UInt64) -> Double { Double(Int64(bitPattern: packed << shift) >> 43) }
+            return SIMD3(number(1), number(22), number(43)) * Self.width
+        }
     }
 
     /// Stable until the entry is removed.
@@ -46,8 +69,9 @@ struct SpatialHash {
         // Sparse, so that the cells a search visits, most of them empty, seldom share a bucket
         // with others.
         if count == buckets.count / 4 { rehash() }
-        let entry = Entry(x: Float(position.x), y: Float(position.y), z: Float(position.z),
-                          radius: Float(radius), branch32: Int32(branch), node32: Int32(node))
+        let block = Block(around: position), place = SIMD3<Float>(position - block.middle)
+        let entry = Entry(x: place.x, y: place.y, z: place.z, radius: Float(radius),
+                          branch32: Int32(branch), node32: Int32(node), block: block)
         let slot = Slot(entry: entry, key: 0, next: -1)
         let handle: Handle
         if firstFree >= 0 {
@@ -99,12 +123,13 @@ struct SpatialHash {
     func collect(around point: SIMD3<Double>, reach: Double, opaque: Bool = false, finest: Double = 0,
                  into result: inout [Entry]) {
         result.removeAll(keepingCapacity: true)
-        let centre = SIMD3<Float>(point)
+        let block = Block(around: point), centre = SIMD3<Float>(point - block.middle)
         let extent = Float(reach)
         var engulfed = false
         func consider(_ entry: Entry) {
             let limit = extent + entry.radius
-            let square = simd_length_squared(SIMD3(entry.x, entry.y, entry.z) - centre)
+            let way = entry.block == block ? SIMD3(entry.x, entry.y, entry.z) - centre : SIMD3<Float>(entry.position - point)
+            let square = simd_length_squared(way)
             guard limit >= 0, square <= limit * limit else { return }
             result.append(entry)
             let depth = entry.radius - extent

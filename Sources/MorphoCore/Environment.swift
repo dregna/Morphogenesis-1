@@ -7,7 +7,7 @@ import simd
 /// Reading and taking are local. Because emptied places recover slowly, regions fall
 /// into rest and wake again out of this field, at no fixed times.
 struct Environment {
-    private struct Wave {
+    struct Wave {
         var direction: SIMD3<Double>
         var frequency, phase, amplitude: Double
     }
@@ -20,7 +20,7 @@ struct Environment {
         var rate: Double
     }
 
-    private let waves: [Wave]
+    var waves: [Wave]
     private let recovery: Double
     private let capacity: Double
     /// Share of each cell's energy that has been taken, 0 to 1.

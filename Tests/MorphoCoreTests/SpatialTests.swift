@@ -8,10 +8,10 @@ import simd
         var position: SIMD3<Double>, radius: Double, branch: Int, node: Int
     }
 
-    private func balls(_ count: Int, seed: UInt64 = 1) -> [Ball] {
+    private func balls(_ count: Int, seed: UInt64 = 1, about center: SIMD3<Double> = .zero) -> [Ball] {
         var random = RandomStream(seed: seed, label: "balls")
         return (0..<count).map { index in
-            Ball(position: SIMD3(random.range(-9, 9), random.range(-9, 9), random.range(-9, 9)),
+            Ball(position: center + SIMD3(random.range(-9, 9), random.range(-9, 9), random.range(-9, 9)),
                  radius: 0.01 * exp(random.range(0, 6)), branch: index % 17, node: index)
         }
     }
@@ -21,18 +21,29 @@ import simd
             .sorted { ($0.branch, $0.node) < ($1.branch, $1.node) }.map(\.node)
     }
 
-    @Test func queriesFindExactlyWhatIsInReach() {
+    /// A life without a centre goes some three million units in a year. The second place lies where the hash changes the origin of
+    /// its coordinates, in all three directions.
+    @Test(arguments: [.zero, SIMD3(2048, -2048, 6144), SIMD3(3e6, -1e5, 2.5e5), SIMD3(-1e8, 1e8, 3)] as [SIMD3<Double>])
+    func queriesFindExactlyWhatIsInReach(about center: SIMD3<Double>) {
         var hash = SpatialHash()
-        var balls = balls(3000)
+        var balls = balls(3000, about: center)
         var handles = balls.map {
             hash.insert(position: $0.position, radius: $0.radius, branch: $0.branch, node: $0.node)
         }
         func check() {
+            #expect(zip(balls, handles).allSatisfy { simd_distance(hash.position(of: $1), $0.position) < 3e-4 })
             var random = RandomStream(seed: 9, label: "points")
             for index in 0..<150 {
-                let point = SIMD3(random.range(-12, 12), random.range(-12, 12), random.range(-12, 12))
+                let point = center + SIMD3(random.range(-12, 12), random.range(-12, 12), random.range(-12, 12))
                 let reach = [0, 0.3, 1, 4, 40][index % 5]
-                #expect(hash.query(point, reach: reach).map(\.node) == expected(balls, point, reach))
+                let found = hash.query(point, reach: reach).map(\.node)
+                if center == .zero {
+                    #expect(found == expected(balls, point, reach))
+                } else {
+                    // Places are kept to a ten-thousandth or so: what lies within reach by that much is found, and nothing beyond.
+                    let possible = expected(balls, point, reach + 3e-4)
+                    #expect(Set(expected(balls, point, reach - 3e-4)).isSubset(of: found) && possible.filter(Set(found).contains) == found)
+                }
             }
             #expect(hash.count == balls.count)
         }
@@ -49,7 +60,7 @@ import simd
             balls.remove(at: index)
         }
         check()
-        for var ball in self.balls(500, seed: 2) {
+        for var ball in self.balls(500, seed: 2, about: center) {
             ball.node += 10_000
             balls.append(ball)
             _ = hash.insert(position: ball.position, radius: ball.radius, branch: ball.branch, node: ball.node)

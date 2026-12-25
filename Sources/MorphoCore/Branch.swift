@@ -181,7 +181,7 @@ public final class Branch {
     /// The centreline on a lattice of equal arc-length spacing. The tip usually lies
     /// beyond the last node; `sample(at:)` reaches it. Nodes are rebuilt as they are read.
     public var nodes: NodeList { NodeList(line: line, surface: surface) }
-    private(set) var line: Centreline
+    var line: Centreline
     /// Structural radius along the branch.
     var taper: Taper
     /// Structural radius at the base, the largest of the branch, regardless of decay.

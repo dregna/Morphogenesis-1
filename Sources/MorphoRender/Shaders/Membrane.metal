@@ -759,6 +759,8 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     // Where walls are too fine to be drawn one by one, they are here.
     cover = mix(cover, 0.85f, film.firm * film.lost);
     cover *= (1 - film.open) * sheet.shown;
+    // Where at a single point nothing can be reckoned there is no film. One bad pixel would darken half the picture, as light spreads in the lens.
+    if ((as_type<uint>(cover) & 0x7f800000) == 0x7f800000) cover = 0;
     if (cover < 0.002f) discard_fragment();
 
     KeyLight key = { 1, 1e6f };

@@ -1,3 +1,4 @@
+import MorphoCore
 import simd
 
 /// The part of space that a picture, or one tile of it, shows, for spheres.
@@ -98,7 +99,50 @@ struct Culling {
     static func collar(of limb: NodeStore.Limb, frame: FrameUniforms) -> SurfacePiece? {
         let tip = limb.tip(at: frame), root = limb.root(at: frame)
         guard limb.record.host != LimbRecord.noLimb, root.width > 0, root.exit < tip else { return nil }
+        // An heir that has become one with the end on which it stood has none, see `mergedAt` in the shaders: it is a tube down to where it is broken off.
+        let life = limb.life(at: frame)
+        guard life.front <= -Float(Branch.witheringReach) || life.front < -0.45 * life.mostRoom || life.mostRoom <= 0 else { return nil }
         return SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.collar, from: 0, to: min(root.end, tip))
+    }
+
+    /// Where a limb is broken off its rows lie closely, and move on with the front: were they those of the tube, the rim would lie now here, now there between
+    /// two of them. So they do where it gives way to its heir, and there they stay in place.
+    private struct Edge {
+        /// As places on the limb, like those of pieces.
+        let ends: [Float]
+        let level: Int
+        let center: SIMD3<Float>, reach: Float
+        var from: Float { ends.first! }
+        var to: Float { ends.last! }
+    }
+    static let edgePieces = 8
+
+    /// In ascending order; they do not overlap.
+    private func edges(of limb: NodeStore.Limb, tip: Float, frustum: Frustum, frame: FrameUniforms) -> [Edge] {
+        let record = limb.record
+        guard max(record.life.front, record.lifeBefore.front) > -Float(Branch.witheringReach) else { return [] }
+        let life = limb.life(at: frame), spacing = record.spacing, start = max(life.front, 0)
+        var end = life.front + max(1.05 * life.mostRoom, life.foot - life.front), edges: [Edge] = []
+        func add(_ from: Float, _ to: Float, _ ends: () -> [Float]) {
+            let from = from / spacing, to = min(to / spacing, tip), cell = Float(LimbBounds.leafCells)
+            guard from < to else { return }
+            let last = limb.bounds.count(at: 0) - 1
+            let leaves = (min(Int(from / cell), last)...min(Int(to / cell), last)).map { limb.bounds[0, $0] }
+            let center = leaves.reduce(SIMD3<Float>.zero) { $0 + $1.center } / Float(leaves.count), girth = leaves.reduce(0) { max($0, $1.girth) }
+            let reach = leaves.reduce(Float(0)) { max($0, simd_distance($1.center, center) + $1.reach + 1.2 * $1.girth) }
+            let scale = magnification(center, reach, frustum, frame)
+            guard (to - from) * spacing * scale > 3 else { return }
+            edges.append(Edge(ends: [from] + ends().map { $0 / spacing }.filter { $0 > from && $0 < to } + [to],
+                              level: level(girth * scale, tolerance(center, reach, frustum, frame), frame), center: center, reach: reach))
+        }
+        let hasFork = life.fork < LimbLife.noFork / 10 && life.fork - life.front < Float(Branch.witheringReach), before = life.fork - 1, beyond = life.fork + 3
+        if hasFork { end = min(end, before) }
+        add(start, end) {
+            // Closest where an heir begins, whose wall may be broken off just beyond that.
+            (1..<Self.edgePieces).map { start + (end - start) * Float($0 * $0) / Float(Self.edgePieces * Self.edgePieces) }
+        }
+        if hasFork { add(max(before, start), beyond) { [life.fork + 1] } }
+        return edges
     }
 
     private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, detail: Detail) {
@@ -125,9 +169,17 @@ struct Culling {
             pieces[level - Self.levels.lowerBound].append(
                 SurfacePiece(limb: index, kind: kind, from: from, to: to))
         }
+        let edges = edges(of: limb, tip: tip, frustum: frustum, frame: frame)
+        for edge in edges where frustum.shows(edge.center, edge.reach) {
+            for (from, to) in zip(edge.ends, edge.ends.dropFirst()) { add(edge.level, SurfacePiece.tube, from, to) }
+        }
         /// Returns false if the stretch has to be halved.
         func cover(_ stretch: Stretch, from: Float, to: Float, isLeaf: Bool) -> Bool {
             let to = min(to, tip)
+            if let edge = edges.first(where: { from < $0.to && to > $0.from }) {
+                // What is broken off is drawn by itself, and the rest up to there.
+                return (from >= edge.from || cover(stretch, from: from, to: edge.from, isLeaf: isLeaf)) && (to <= edge.to || cover(stretch, from: edge.to, to: to, isLeaf: isLeaf))
+            }
             guard from < to, frustum.shows(stretch.center, stretch.reach + 1.2 * stretch.girth) else { return true }
             let scale = magnification(stretch.center, stretch.reach + stretch.girth, frustum, frame)
             let pixels = stretch.girth * scale, tolerance = tolerance(stretch.center, stretch.reach + stretch.girth, frustum, frame)

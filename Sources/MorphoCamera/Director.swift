@@ -304,9 +304,9 @@ public final class Director {
         }
         state.plan = plan
         guard plan.stage == .ready, let shot = plan.shot, state.shot.map({ isOver($0) }) ?? true || plan.isOrdered && state.isOrdered else { return }
-        if !plan.isOrdered, !plan.isDetour, world.region(shot.key)?.isPassing != true, plan.failed.contains(.observe) || plan.behaviour == .observe {
+        if !plan.isOrdered, !plan.isDetour, world.region(shot.key)?.isPassing != true, let sought = plan.sought {
             // It looked for a view of a passing, and found none.
-            for region in world.regions where state.memory.awaits(region) { state.memory.miss(region.key) }
+            for region in world.regions where sought.contains(region.key) && state.memory.awaits(region) { state.memory.miss(region.key) }
         }
         begin(shot, in: world, body, isDetour: plan.isDetour)
     }

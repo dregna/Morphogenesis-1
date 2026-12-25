@@ -39,6 +39,8 @@ final class NodeStore {
             return (record.lengthBefore + (record.length - record.lengthBefore) * progress) / record.spacing
         }
 
+        func life(at frame: FrameUniforms) -> LimbLife { record.lifeBefore.mixed(with: record.life, frame.progress(since: record.lifeTick, over: record.lifeTicks)) }
+
         func root(at frame: FrameUniforms) -> LimbRoot {
             LimbRoot(record.rootBefore, record.root, frame.progress(since: record.rootTick, over: record.rootTicks))
         }

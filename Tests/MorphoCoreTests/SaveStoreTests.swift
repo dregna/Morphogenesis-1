@@ -433,6 +433,33 @@ import Testing
         }
     }
 
+    /// Whatever has it for a moment only, like a child of this process that has not yet become the program it is to be, is waited for.
+    @Test func aLockHeldForAMomentIsWaitedFor() throws {
+        try withStore { store in
+            let file = store.directory.appendingPathComponent("session.lock")
+            var held: FileLock? = try FileLock(file)
+            let release = DispatchQueue(label: "release")
+            release.asyncAfter(deadline: .now() + 0.02) { held = nil }
+            let clock = ContinuousClock(), begin = clock.now
+            // Far more time than it takes, for a machine that is busy.
+            _ = try FileLock(file, patience: 20)
+            #expect(begin.duration(to: clock.now) >= .milliseconds(15))
+            release.sync { #expect(held == nil) }
+        }
+    }
+
+    /// One that is really in use is refused all the same, and nobody waits long to be told.
+    @Test func aLockThatIsKeptIsRefusedPromptly() throws {
+        try withStore { store in
+            #expect(try store.beginSession() == false)
+            let other = SaveStore(directory: store.directory), clock = ContinuousClock()
+            let waits = (0..<5).map { _ in clock.measure { #expect(throws: SaveError.inUse) { try other.beginSession() } } }
+            #expect(waits.min()! >= .milliseconds(30) && waits.min()! < .milliseconds(250), "\(waits)")
+            try store.endSession()
+            #expect(try other.beginSession() == false)
+        }
+    }
+
     @Test func manyThreadsMaySaveAtOnce() throws {
         try withStore { store in
             let save = save(ticks: 10)

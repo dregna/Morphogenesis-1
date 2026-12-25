@@ -163,6 +163,8 @@ struct Plan: Codable, Equatable {
     }
     /// Behaviours for which nothing was found.
     var failed: [Behaviour] = []
+    /// The passings of the lead that it has looked for a view of. Nil too in states saved before there was this.
+    var sought: [RegionKey]?
 
     /// Whether the looks fit together.
     private var isComposed: Bool {

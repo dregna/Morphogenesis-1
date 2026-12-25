@@ -84,6 +84,9 @@ StrandSpot ribAt(Limbs limbs, Limb limb, Sheet sheet, RibWay way, uint k, float 
     if (high < wanted) spot.place += (wanted - high) * (1 - w * w * w * w) * (high > 1e-3f * wanted ? off / high : there.outside);
     // Where the limb itself comes out of another it is no strand of its skin yet.
     float begins = mix(limb.record.rootBefore.end, limb.record.root.end, progress(limbs.frame, limb.record.rootTick, limb.record.rootTicks)) * limb.record.spacing;
+    // It becomes one as that withers away, and is one when the limb stands alone.
+    LimbLife life = lifeOf(limb.record, limbs.frame);
+    if (life.front > -witheringReach) begins *= smoothstep(0.45f, 0.95f, -life.front / max(mostRoom(life), 1e-3f));
     spot.radius = mix(smoothstep(begins, begins + 1.2f * there.whole, arc), 1.0f, w);
     spot.root = 1 - smoothstep(0.0f, 2.5f, d / way.leave);
     spot.share = 1;

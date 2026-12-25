@@ -13,6 +13,8 @@ struct SurfacePoint {
     /// On a collar: where the host's skin would be, and how far this one gives way to it.
     SkinPlace hostSkin;
     float hostAge, hostShare;
+    /// The greater of `RingCorner.sunk` and `gone`.
+    float sunk;
 };
 
 struct RingCorner {
@@ -24,6 +26,8 @@ struct RingCorner {
     float withered, tilt;
     /// Where on the limb it lies, and how far within the hollow of an end that is broken off: 0 at the rim.
     float along, sunk;
+    /// How far it has shrunk away where an axis ends in its heir.
+    float gone;
 };
 
 /// What is left of the girth of a withered end at an angle about the limb, `gap` ahead of the front: bundles of fibres stand on for a while when what
@@ -66,10 +70,41 @@ float mergedAt(LimbLife life) {
     return life.front <= -witheringReach || life.front >= 0 || most <= 0 ? 0 : 1 - smoothstep(0.45f * most, 0.95f * most, -life.front);
 }
 
-/// How far its base has sunk in, once nothing is left around it.
+/// How far its base has sunk in, once nothing is left around it: altogether when the first of its own wall is broken off.
 float fallenAt(LimbLife life) {
     float most = mostRoom(life);
-    return life.front <= -witheringReach || most <= 0 ? 0 : 1 - smoothstep(0.3f * most, 0.65f * most, -life.front);
+    return life.front <= -witheringReach || most <= 0 ? 0 : 1 - smoothstep(leastBroken * most, 0.75f * most, -life.front);
+}
+
+/// How far ahead of the front a withered end is broken off at an angle about the limb.
+float breakAt(float angle, LimbLife life, uint seed) {
+    float room = roomAt(angle, life), share = brokenAt(angle, life.front, seed);
+    // An heir waits until all of the wall behind it has gone, and then goes unevenly itself.
+    if (life.front < 0) share = mix(leastBroken, share, smoothstep(-leastBroken * room, -0.1f * room, life.front));
+    float broken = max(room * share, max(life.foot - life.front, 1e-3f));
+    // At the very beginning of a limb a break is so deep at once that rows of its skin lie within it.
+    return life.front < 0 && broken < 0.008f * mostRoom(life) - life.front ? min(broken, -life.front) : broken;
+}
+
+/// How deep within the hollow of a broken end a place of the skin lies: 0 at the rim and outside, 1 where nothing is seen any more. It goes by the
+/// place on the limb alone, and so does not depend on how finely, or by which piece, the skin is drawn there.
+float withinAt(LimbLife life, SkinPlace skin, uint seed) {
+    if (life.front <= -witheringReach) return 0;
+    float broken = breakAt(atan2(skin.bearing.y, skin.bearing.x), life, seed);
+    // The same share of the way in from the rim as in `ringCorner`. While it is short, at the base of an heir, the wall closes the end as its cap has before.
+    float way = broken - max(-life.front, 0.0f), turned = 0;
+    float in = broken - (skin.along - life.front);
+    if (way > 0 && in > 0) turned = max(smoothstep(0.0f, mix(0.2f, 0.5f, saturate(way / 6)), in / way), life.front < 0 ? 1 - smoothstep(0.5f, 3.0f, way) : 0);
+    // The round base of an heir, as it sinks in.
+    float base = life.front < 0 ? fallenAt(life) * max(smoothstep(0.0f, mix(3.0f, 0.5f, fallenAt(life)), -skin.along), 1 - smoothstep(0.0f, 0.008f * mostRoom(life), abs(skin.along))) : 0;
+    return max(turned, base);
+}
+
+/// How much of its girth is left to an axis that is broken off close before its heir. Beyond the fork it is the heir that breaks: the last of the axis draws in
+/// as it becomes short, and when the heir's base falls in, all of it has gone.
+float overAt(LimbLife life, float broken) {
+    float ahead = life.fork - life.front, most = mostRoom(life);
+    return smoothstep(0.0f, 4.0f, ahead - broken) * smoothstep(0.5f * most, 0.75f * most, ahead);
 }
 
 /// The corner of the ring at `u` for column `column` of a grid of 2^level columns.
@@ -98,20 +133,29 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     corner.withered = witheredAt(front, corner.along);
     corner.tilt = 0;
     corner.sunk = 0;
+    if (life.fork < 1e5f && front > -witheringReach && corner.along > life.fork) {
+        // What an axis has beyond its heir draws back into the fork, from its tip on, before the break comes there. Its girth runs out toward its end, or that
+        // would go from ring to ring in leaps.
+        float most = mostRoom(life), left = saturate((life.fork - front - 0.6f * most) / max(20 - 0.6f * most, 1.0f));
+        if (left < 1) {
+            float reach = max(limb.tip * limb.record.spacing - life.fork, 0.0f) * left;
+            corner.radius *= smoothstep(0.0f, max(0.4f * reach, 1e-3f), life.fork + reach - corner.along);
+            u = min(u, (life.fork + reach) / limb.record.spacing);
+            corner.here = station(limbs, limb, u);
+        }
+        // Here for what lies further ahead than anything withers, and below for the rest.
+        if (corner.withered <= 0) corner.radius *= overAt(life, breakAt(angle, life, limb.record.seed));
+    }
+    corner.gone = 0;
     if (corner.withered > 0) {
         // Before it would run out to a point it is broken off, and one sees into the hollow.
         float spacing = limb.record.spacing, last = float(limb.record.nodeCount - 1), gap = corner.along - front;
-        float room = roomAt(angle, life), share = brokenAt(angle, front, limb.record.seed);
-        // An heir waits until all of the wall behind it has gone, and then goes unevenly itself.
-        if (front < 0) share = mix(leastBroken, share, smoothstep(-leastBroken * room, -0.1f * room, front));
-        float broken = max(room * share, max(life.foot - front, 1e-3f));
-        // Beyond the fork it is the heir that breaks. The last of the axis before it draws in as it becomes short, and
-        // when the heir's base falls in, all of it has gone.
+        float room = roomAt(angle, life), broken = breakAt(angle, life, limb.record.seed);
         bool hasFork = life.fork < 1e5f;
-        float ahead = life.fork - front, most = mostRoom(life), over = 1;
+        float over = 1;
         if (hasFork) {
             last = min(last, life.fork / spacing);
-            over = smoothstep(0.0f, 4.0f, ahead - broken) * smoothstep(0.5f * most, 0.75f * most, ahead);
+            over = overAt(life, broken);
         }
         if (gap < broken) {
             float first = max(-front, 0.0f), out = saturate((gap - first) / max(broken - first, 1e-6f));
@@ -128,13 +172,7 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
         }
         if (hasFork) {
             corner.radius *= over;
-            // What it has beyond the fork draws back into it meanwhile.
-            float left = saturate((ahead - 0.6f * most) / max(15 - 0.6f * most, 1.0f));
-            if (left < 1 && corner.along > life.fork + 12 * left) {
-                u = min(u, last + 12 * left / spacing);
-                corner.here = station(limbs, limb, u);
-                corner.radius = 0;
-            }
+            if (corner.along < life.fork + 1) corner.gone = 1 - over;
             if (over <= 0 || (over < 1 && corner.radius * size < 1)) {
                 // All in one point, or slivers would be left along the bent axis.
                 corner.radius = 0;

@@ -127,7 +127,8 @@ struct JourneyStatistics {
             }
         }
         guard sampled else { return }
-        let nearest = journey.organism.nearestSurface(to: pose.position, within: 5)?.distance ?? 5
+        // To what is drawn: a limb that withers stands there with the girth it had.
+        let nearest = journey.world.distance(to: pose.position, within: 5) ?? 5
         leastClearance = min(leastClearance, nearest / pose.focusDistance)
         if nearest < 0 { inside += 1 }
         let picture = journey.world.composition(of: pose, aspect: aspect)

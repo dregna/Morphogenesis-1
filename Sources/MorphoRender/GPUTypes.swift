@@ -73,6 +73,9 @@ struct LimbLife: Equatable {
     /// So far ahead of the front its end may be broken off, in eight directions about it, see `EndRoom`.
     var roomA = SIMD4<Float>.zero, roomB = SIMD4<Float>.zero
 
+    /// The most room there is in any direction.
+    var mostRoom: Float { max(roomA.max(), roomB.max()) }
+
     func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
         // Without key paths, which take long: this is done for every limb in every frame.
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }

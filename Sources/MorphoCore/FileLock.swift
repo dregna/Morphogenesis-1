@@ -8,16 +8,22 @@ final class FileLock {
     /// The directories that got a new entry when that of the lock was made, and are not yet seen on the disk.
     private var unsettled: [URL]
 
-    /// Throws `SaveError.inUse` if somebody else has it. The file stays behind, empty: if it
+    /// Throws `SaveError.inUse` if somebody else has it, and still has it after so many seconds of `patience`: a child of a process that has just let go of it
+    /// may hold it for a moment longer, until it becomes the program it is to be. The file stays behind, empty: if it
     /// were deleted, two could hold a lock on two files of that name.
-    init(_ url: URL) throws {
+    init(_ url: URL, patience: Double = 0.05) throws {
         unsettled = try SafeFile.makeDirectory(url.deletingLastPathComponent())
         // Not to be inherited by programs that are started, which would keep it.
         let file = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
         guard file >= 0 else { throw SafeFile.failure() }
+        let clock = ContinuousClock(), end = clock.now + .seconds(patience)
         while flock(file, LOCK_EX | LOCK_NB) != 0 {
             if errno == EINTR { continue }
-            let error = errno == EWOULDBLOCK ? SaveError.inUse : SafeFile.failure()
+            let isHeld = errno == EWOULDBLOCK, error = isHeld ? SaveError.inUse : SafeFile.failure()
+            if isHeld, clock.now < end {
+                usleep(2000)
+                continue
+            }
             close(file)
             throw error
         }

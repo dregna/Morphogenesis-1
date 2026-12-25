@@ -15,6 +15,7 @@ SurfacePoint tubePoint(Limbs limbs, Limb limb, float u, uint column, uint level)
     // The pattern goes on over the rim as it was, and has no strands of no width where all of it draws together.
     if (corner.withered > 0) point.skin.radius = max(corner.sunk > 0 ? corner.here.radius : corner.radius, 0.3f);
     point.age = ageAt(limbs, limb, u);
+    point.sunk = max(corner.sunk, corner.gone);
     return point;
 }
 
@@ -25,6 +26,13 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     if (row == 0) return point;
     RingCorner corner = ringCorner(limbs, limb, piece.from, column, grid.level);
     Dome dome = domeAt(corner.here, corner.radius, looksBack);
+    float fallen = looksBack ? fallenAt(lifeOf(limb.record, limbs.frame)) : 0;
+    if (fallen > 0) {
+        // As it sinks in it keeps within the rim, however the limb widens there.
+        dome.slope *= 1 - fallen;
+        dome.center = corner.here.place - corner.radius * tan(dome.slope) * dome.axis;
+        dome.radius = corner.radius / cos(dome.slope);
+    }
     float angle = mix(dome.slope, M_PI_2_F, float(row) / float(grid.rows));
     point.normal = cos(angle) * corner.out + sin(angle) * dome.axis;
     point.place = dome.center + dome.radius * point.normal;
@@ -32,7 +40,6 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     // Not quite 0 at the end, where all strands meet.
     point.skin.radius = max(dome.radius * cos(angle), 0.05f * corner.radius);
     point.skin.along += (looksBack ? -1 : 1) * dome.radius * (angle - dome.slope);
-    float fallen = looksBack ? fallenAt(lifeOf(limb.record, limbs.frame)) : 0;
     if (fallen > 0) {
         // Once the wall in which it stood has gone, its round base sinks in, until one looks into a hollow.
         float3 axis = dome.axis;
@@ -61,6 +68,7 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
             point.skin = { normalize(mix(point.skin.bearing, plain.skin.bearing, merged) + 1e-6f), mix(point.skin.along, plain.skin.along, merged), mix(point.skin.radius, plain.skin.radius, merged) };
             point.age = mix(point.age, plain.age, merged);
             point.hostShare *= 1 - merged;
+            point.sunk = merged * plain.sunk;
         }
         return point;
     }
@@ -76,7 +84,7 @@ struct SurfaceVertex {
     float coverage, age;
     /// `SkinPlace`: bearing, along, radius.
     float4 skin, hostSkin;
-    float hostAge, hostShare;
+    float hostAge, hostShare, sunk;
     /// `swellAt` of the limb and of the host.
     float2 swell;
     /// `Flow` of the limb and of the host, and `hueAt`.
@@ -111,6 +119,7 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.hostSkin = float4(point.hostSkin.bearing, point.hostSkin.along, point.hostSkin.radius);
     out.hostAge = point.hostAge;
     out.hostShare = point.hostShare;
+    out.sunk = point.sunk;
     out.limb = piece.limb;
     out.swell = swellAt(frame, records[piece.limb], flows[piece.limb], point.skin.along, look);
     Flow flow = flowAt(flows[piece.limb], point.skin.along);
@@ -259,6 +268,8 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
             float share = 3.2f * (in.hostShare - 0.5f) + other.height - own.height;
+            // What is left of the host in the depth of the pores goes with the collar.
+            if (hasWithered) share -= 2 * mergedAt(lifeOf(limb, frame));
             share = smoothstep(-0.12f, 0.12f, share);
             // Their light and colour go over evenly meanwhile, or strands of the one would stand out on the other like teeth.
             float even = smoothstep(0.0f, 1.0f, in.hostShare);
@@ -292,10 +303,19 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     tissue.emission *= 1 - 0.7f * touch;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
     if (hasWithered) {
+        // On the slivers of triangles into which skin is drawn together or folded there, what is given at the corners may come out far beyond all of them. No
+        // tissue is as bright as that, and the lens would make a star of it.
+        color = min(color, 6.0f);
         // Where an end is dull nothing glitters, not even an edge on which the skin turns over: no more light comes from it than from what is matt. Nor where
         // the skin is drawn together so closely that what lies between its corners is no place on the limb.
         float front = lifeOf(limb, frame).front;
         if (front > -witheringReach && (witheredAt(front, skin.along) > 0.3f || skin.along > tipOf(limb, frame) + 1)) color = min(color, 4 * min(tissue.albedo, 0.3f) + min(tissue.emission, 0.3f));
+        // Within the hollow nothing lives, and no light comes: the less, the deeper. Which way the torn wall is turned there makes no difference.
+        float within = in.hostShare < 1 ? withinAt(lifeOf(limb, frame), skin, limb.seed) : 0;
+        if (in.hostShare > 0 && limb.host != noLimb) within = mix(within, withinAt(lifeOf(records[limb.host], frame), hostSkin, records[limb.host].seed), in.hostShare);
+        // Nor on the sides of a splinter, where the wall goes from one that stands to one that has fallen.
+        within = max(within, smoothstep(0.1f, 0.6f, in.sunk));
+        if (within > 0) color = mix(color, min(tissue.albedo, 0.3f) * look.ambientLow.rgb * 0.5f * (1 - within), smoothstep(0.0f, 0.5f, within));
     }
     return float4(sound(throughAir(color, in.place, frame, look)), 1);
 }

@@ -44,7 +44,7 @@ struct Planner {
 
     /// Nothing came of it: another behaviour.
     private func fail(_ plan: inout Plan) {
-        plan = Plan(isOrdered: plan.isOrdered, failed: plan.failed + [plan.behaviour])
+        plan = Plan(isOrdered: plan.isOrdered, failed: plan.failed + [plan.behaviour], sought: plan.sought)
         // If nothing at all can be done, everything may be tried again, since the camera moves and the organism grows.
         if plan.failed.count > 6 { plan.failed = [] }
     }
@@ -61,6 +61,8 @@ struct Planner {
                                               tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
             plan.behaviour = grammar.choose(context, without: plan.failed + (seesOnlyTheWhole ? Self.near : []), &random)
             if hasPassingToSee, !seesOnlyTheWhole, !plan.failed.contains(.observe) { plan.behaviour = .observe }
+            let awaited = plan.behaviour == .observe ? world.regions.filter { memory.awaits($0) }.map(\.key) : []
+            if !awaited.isEmpty { plan.sought = awaited }
         }
         let behaviour = plan.behaviour, model = InterestModel(world: world, memory: memory, time: time)
         let near: (SIMD3<Double>, Double)?

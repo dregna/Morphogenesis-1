@@ -61,6 +61,10 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     float alongPixel = length(float2(dfdx(in.skin.z), dfdy(in.skin.z)));
     if (facing < 0 || height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
 
+    // None are left where the skin is dull and dead.
+    float left = 1 - smoothstep(0.0f, 0.3f, witheredAt(lifeOf(records[in.limb], frame).front, along));
+    if (left <= 0) discard_fragment();
+
     WeaveLevel level = weaveLevel(radius, look);
     float width = level.width.x, cell = 4 * width, spot = along / cell, first = floor(spot), light = 0;
     for (int k = -1; k <= 1; k++) {
@@ -95,5 +99,7 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
         light *= max(smoothstep(6.0f, 30.0f, room), 0.5f * behind.x * behind.x * smoothstep(2.0f, 8.0f, room));
     }
     float3 color = look.hairLight * (look.rim.rgb * 0.3f + 0.16f * look.key.rgb * look.ivory.rgb * saturate(0.4f + dot(normalize(edge), frame.light.xyz)));
+    // The usual ones to the bit as ever.
+    if (left < 1) light *= left;
     return float4(sound(throughAir(color, in.place, frame, look)), 1) * light;
 }

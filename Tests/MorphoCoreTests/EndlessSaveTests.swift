@@ -194,3 +194,33 @@ import Testing
         #expect(Plausible.distance >= 0.2 * 100 * 365 * 86_400)
     }
 }
+
+/// The form of the end that withers from behind.
+@Suite struct WornEndTests {
+    /// Not a smooth point, not the same on two axes, and nothing on it ever becomes thicker again.
+    @Test func theWitheredEndIsAStumpAndNeverGrowsBack() {
+        var config = SimConfig.endless
+        config.structuralThickness = 1
+        var taper = Taper(scale: 1, config: config, isLeading: true)
+        taper.length = 120
+        func radii(_ rear: Double, _ seed: UInt64?, isSeedling: Bool = false) -> [Double] {
+            let surface = Surface(taper: taper, hasHorn: true, decay: 0, rear: rear, worn: seed, isSeedling: isSeedling)
+            return stride(from: 0, through: 60, by: 0.25).map { surface.radius(at: $0) }
+        }
+        for isSeedling in [false, true] {
+            let steps = stride(from: 0.0, through: 30, by: 0.5).map { radii($0, 7, isSeedling: isSeedling) }
+            for (a, b) in zip(steps, steps.dropFirst()) { #expect(zip(a, b).allSatisfy { $0 >= $1 - 1e-9 }) }
+        }
+        // The seed itself is what it always was, until it withers.
+        #expect(radii(0, 7, isSeedling: true) == radii(0, nil))
+        // Waists: places where the end is thinner than behind them.
+        let waists = [UInt64](1...12).map { seed in
+            let end = radii(10, seed).dropFirst(40).prefix(60)
+            return zip(end, end.dropFirst()).filter { $1 < $0 }.count
+        }
+        #expect(waists.filter { $0 > 0 }.count >= 6, "\(waists)")
+        #expect(radii(10, 1) != radii(10, 2))
+        // It falls away gradually, also where the front goes on by as much in one step as it ever does.
+        for seed in [UInt64](1...12) { #expect(zip(radii(10, seed), radii(10.8, seed)).allSatisfy { $0 - $1 < 0.35 }) }
+    }
+}

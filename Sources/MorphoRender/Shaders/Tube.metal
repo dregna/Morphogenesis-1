@@ -6,9 +6,12 @@ SurfacePoint tubePoint(Limbs limbs, Limb limb, float u, uint column, uint level)
     SurfacePoint point = {};
     point.place = corner.here.place + corner.radius * corner.out;
     point.normal = skinNormal(corner.here, corner.out, corner.radius);
+    // Into the hollow of a broken end the skin turns over its rim.
+    if (corner.sunk > 0) point.normal = -normalize(normalize(corner.here.first) + 0.7f * (1 - corner.sunk) * corner.out);
+    else if (corner.tilt != 0) point.normal = normalize(point.normal - corner.tilt * cross(normalize(corner.here.first), corner.out));
     point.forth = normalize(corner.here.first);
     point.coverage = corner.coverage;
-    point.skin = { float2(cos(corner.angle), sin(corner.angle)), max(u, 0.0f) * limb.record.spacing, corner.radius };
+    point.skin = { float2(cos(corner.angle), sin(corner.angle)), corner.along, corner.radius };
     point.age = ageAt(limbs, limb, u);
     return point;
 }
@@ -179,11 +182,11 @@ float3 gradientOf(float byX, float byY, float3 dx, float3 dy, float3 normal, flo
 }
 
 /// How wide the pores of a limb stand open: the stouter and the older the wider.
-float poreAperture(const device LimbRecord &limb, float radius, float age, constant FrameUniforms &frame, constant LookUniforms &look) {
+float poreAperture(const device LimbRecord &limb, float radius, float along, float age, constant FrameUniforms &frame, constant LookUniforms &look) {
     LimbLife life = lifeOf(limb, frame);
     float stout = smoothstep(0.0f, 1.0f, 0.5f + 0.25f * log2(max(radius, 1e-6f) / look.poreGirth));
     float old = 1 - exp(-age / look.poreAge);
-    return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout);
+    return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout + 0.9f * witheredAt(life.front, along) * smoothstep(0.0f, 0.5f, stout));
 }
 
 /// Pores open a little as a crest passes, by more than the limb swells.
@@ -207,7 +210,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     float3 rise = 0;
     Weave own, other;
     if (in.hostShare < 1) {
-        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, in.age, frame, look) * opened(in.swell.x), limb.seed, look);
+        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, skin.along, in.age, frame, look) * opened(in.swell.x), limb.seed, look);
         tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
         rise = own.slope * across;
     }
@@ -218,7 +221,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float ax = dfdx(hostSkin.along), ay = dfdy(hostSkin.along);
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
-                      poreAperture(host, hostSkin.radius, in.hostAge, frame, look) * opened(in.swell.y), host.seed, look);
+                      poreAperture(host, hostSkin.radius, hostSkin.along, in.hostAge, frame, look) * opened(in.swell.y), host.seed, look);
         Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {

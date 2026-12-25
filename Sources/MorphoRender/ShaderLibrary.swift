@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import MorphoCore
 
 /// The shaders, compiled from their sources when they are needed: there is no offline compiler.
 enum ShaderLibrary {
@@ -16,6 +17,7 @@ enum ShaderLibrary {
             #define nodesPerPage \(NodeStore.nodesPerPage)u
             #define nearDistance \(Frustum.near)f
             #define longestFoot \(Rooting.longestFoot)f
+            #define witheringReach \(Float(Branch.witheringReach))f
 
             """
         for file in files {

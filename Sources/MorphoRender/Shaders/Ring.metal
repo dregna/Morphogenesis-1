@@ -20,7 +20,28 @@ struct RingCorner {
     /// Out from the centreline.
     float3 out;
     float radius, coverage, angle;
+    /// How far the tissue there is withered, and by how much of its radius the skin rises there with the angle.
+    float withered, tilt;
+    /// Where on the limb it lies, and how far within the hollow of an end that is broken off: 0 at the rim.
+    float along, sunk;
 };
+
+/// What is left of the girth of a withered end at an angle about the limb, `gap` ahead of the front: bundles of fibres stand on for a while when what
+/// lay between them is gone.
+float frayAt(float angle, float along, float gap, uint seed) {
+    float turn = angle / (2 * M_PI_F);
+    float broad = valueNoise(float2(turn * 5, along * 0.05f), 5, seed), fine = valueNoise(float2(turn * 14, along * 0.12f), 14, seed + 1);
+    float back = 0.62f * witheringReach * smoothstep(0.3f, 0.75f, broad) + 0.2f * witheringReach * fine;
+    float stands = smoothstep(back - 1, back + 5, gap), ridges = 1 - smoothstep(0.0f, witheringReach, gap);
+    return mix(0.55f, 1.0f, stands) * (1 - 0.22f * ridges * smoothstep(0.3f, 0.7f, valueNoise(float2(turn * 31, along * 0.2f), 31, seed + 2)));
+}
+
+/// So far ahead of the front a withered end is broken off, as a share of the most: a rim of splinters. It changes slowly as the front goes on.
+float brokenAt(float angle, float front, uint seed) {
+    float turn = angle / (2 * M_PI_F);
+    float broad = valueNoise(float2(turn * 4, front * 0.07f), 4, seed + 3), fine = valueNoise(float2(turn * 17, front * 0.1f), 17, seed + 4);
+    return 0.25f + 0.4f * broad + 0.35f * fine * fine;
+}
 
 /// The corner of the ring at `u` for column `column` of a grid of 2^level columns.
 ///
@@ -42,6 +63,33 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     if (own > 2 && (column >> (level - own)) % 2 == 1) index -= float(own) - wanted;
     float angle = 2 * M_PI_F * index / float(1u << own);
     corner.angle = angle;
+    corner.along = max(u, 0.0f) * limb.record.spacing;
+    float front = mix(limb.record.lifeBefore.front, limb.record.life.front, progress(limbs.frame, limb.record.lifeTick, limb.record.lifeTicks));
+    corner.withered = witheredAt(front, corner.along);
+    corner.tilt = 0;
+    corner.sunk = 0;
+    if (corner.withered > 0) {
+        // Before it would run out to a point it is broken off, and one sees into the hollow. What stands on it stands further ahead than that.
+        float spacing = limb.record.spacing, last = float(limb.record.nodeCount - 1), gap = corner.along - front;
+        float most = min(0.5f * witheringReach, 2.2f * station(limbs, limb, clamp((front + 0.75f * witheringReach) / spacing, 0.0f, last)).radius);
+        float broken = most * brokenAt(angle, front, limb.record.seed);
+        if (gap < broken) {
+            float out = saturate(gap / broken);
+            corner.sunk = 1 - out;
+            corner.along = front + broken + 0.6f * most * (1 - out * out);
+            u = clamp(corner.along / spacing, 0.0f, last);
+            corner.here = station(limbs, limb, u);
+            size = limbs.frame.focalPixels / max(length(corner.here.place), 1e-9f);
+            // The wall within is as far out as the rim is.
+            corner.radius = station(limbs, limb, clamp((front + broken) / spacing, 0.0f, last)).radius * sqrt(out);
+            gap = broken;
+        }
+        float at = front + gap;
+        float before = frayAt(angle - 0.08f, at, gap, limb.record.seed), after = frayAt(angle + 0.08f, at, gap, limb.record.seed);
+        float left = frayAt(angle, at, gap, limb.record.seed);
+        corner.tilt = clamp((after - before) / (0.16f * left), -2.5f, 2.5f);
+        corner.radius = max(corner.radius * left, limbs.frame.minimumRadius / size);
+    }
 
     float3 tangent = normalize(corner.here.first);
     float3 normal = bearing(limbs, limb, u, tangent);

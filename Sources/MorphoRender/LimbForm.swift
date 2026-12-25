@@ -5,7 +5,8 @@ import simd
 /// see where limbs touch.
 final class LimbForm {
     let id: BranchID
-    let mother: BranchID?
+    /// The limb on which it stands. Nil for the first of all, and from when that limb has withered away beneath it.
+    var mother: BranchID?
     /// In ascending order.
     var children: [LimbForm] = []
     /// The update in which its rooting was last to be looked at, see `SceneBuilder.addTouched`.
@@ -42,6 +43,8 @@ final class LimbForm {
     private var lifeTick: Int?
     private static let lifeEase = 30
     private var endLength: Float = 0
+    /// Where the front of withering stands on it, see `Organism.witheringFront`.
+    var front = -Float(Branch.witheringReach)
     /// As last sent.
     var ending: Float { life.ending }
 
@@ -257,7 +260,7 @@ final class LimbForm {
     /// that nothing leaps, a limb goes over to its present state from the one in which it is shown.
     private func updateLife(from branch: Branch, start: Int, ending: Float) {
         let now = LimbLife(glow: Float(branch.glow), vigor: Float(branch.vigor), damage: Float(branch.damage), porosity: Float(branch.porosity),
-                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending)
+                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending, front: front)
         if let lifeTick {
             let share = min(Double(start - lifeTick) / Double(Self.lifeEase), 1)
             lifeBefore = lifeBefore.mixed(with: life, Float(share))

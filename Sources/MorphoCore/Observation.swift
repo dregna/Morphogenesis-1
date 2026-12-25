@@ -21,11 +21,23 @@ extension Branch {
         return (0..<line.count).map { surface.radius(at: Double($0) * spacing) }
     }
 
+    /// So far ahead of its front withering can be seen in the tissue.
+    public static let witheringReach = 16.0
+
     /// The radius of the tissue at arc length `s`.
     public func tissueRadius(at s: Double) -> Double { surfaceRadius(at: s) }
 }
 
 extension Organism {
+    /// Where on a limb the front of withering stands, in arc length from its base, or by how much it has yet to come; never less than
+    /// `-Branch.witheringReach`, and that in lives in which nothing withers. Every change is among `changedBranches`.
+    public func witheringFront(on branch: Branch) -> Double {
+        guard branch.hasSuccession else { return -Branch.witheringReach }
+        // It sets in little by little: the young founder stands on a sound horn.
+        let founder = branches[0], onset = founder.forebear == nil ? min(max(founder.rear / 8, 0), 1) : 1
+        return min(max(branch.rear - (1 - onset) * Branch.witheringReach, -Branch.witheringReach), branch.length)
+    }
+
     /// Nodes from one point of an `outline` to the next.
     public static let outlineStride = Branch.tissueStride
 

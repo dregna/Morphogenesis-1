@@ -1,3 +1,4 @@
+import MorphoCore
 import simd
 
 // The types that Swift and the shaders share. Each has one definition here and one in
@@ -62,13 +63,15 @@ struct LimbLife: Equatable {
     var growing: Float = 0
     /// How far its end has gone over into the fan around it, see `LimbRecord.endLength`.
     var ending: Float = 0
+    /// Where the front of withering stands, as an arc length: from there on less and less of the tissue is withered, and at `Branch.witheringReach` none.
+    var front = -Float(Branch.witheringReach)
 
     func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
         // Without key paths, which take long: this is done for every limb in every frame.
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }
         return LimbLife(glow: mix(glow, other.glow), vigor: mix(vigor, other.vigor), damage: mix(damage, other.damage),
                         porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing),
-                        ending: mix(ending, other.ending))
+                        ending: mix(ending, other.ending), front: mix(front, other.front))
     }
 }
 

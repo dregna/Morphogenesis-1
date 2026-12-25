@@ -23,7 +23,7 @@ struct GPUTypesTests {
             Layout(LimbRoot.self, [("exit", \.exit), ("end", \.end), ("seat", \.seat), ("width", \.width)]),
             Layout(LimbLife.self, [
                 ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
-                ("growing", \.growing), ("ending", \.ending),
+                ("growing", \.growing), ("ending", \.ending), ("front", \.front),
             ]),
             Layout(LimbRecord.self, [
                 ("firstNode", \.firstNode), ("nodeCount", \.nodeCount), ("host", \.host), ("spacing", \.spacing),

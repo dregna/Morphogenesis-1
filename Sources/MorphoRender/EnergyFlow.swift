@@ -60,14 +60,15 @@ extension LimbFlow {
 
     /// On the way from what was to `self`, of which `t` is over. Where crests would have to cross a great
     /// distance they would race. So the limb goes dark first, and is lit again when they are in place.
-    func following(_ former: LimbFlow, _ t: Float) -> LimbFlow {
+    /// Not so a limb whose host has withered away beneath it: there it is dark already, further out all stays as it is, and the whole body gets its light from there.
+    func following(_ former: LimbFlow, _ t: Float, isAlone: Bool = false) -> LimbFlow {
         guard t < 1 else { return self }
         func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {
             let y = min(max((x - low) / (high - low), 0), 1)
             return y * y * (3 - 2 * y)
         }
         func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
-        let isFar = smooth(0.5, 2, abs(ahead - former.ahead) + abs(exit - former.exit)), half = 0.5 - 0.43 * isFar
+        let isFar = isAlone ? 0 : smooth(0.5, 2, abs(ahead - former.ahead) + abs(exit - former.exit)), half = 0.5 - 0.43 * isFar
         let crossed = smooth(0.5 - half, 0.5 + half, t), over = smooth(0, 1, t), dip = 1 - (1 - 2 * t) * (1 - 2 * t)
         var flow = self
         flow.exit = mix(former.exit, exit, crossed)
@@ -135,7 +136,7 @@ extension NodeStore.Limb {
             flow.ownKin += 0.618 * flow.kin
         }
         guard let former else { return flow }
-        return flow.following(former.flow, frame.progress(since: former.tick, over: LimbFlow.change))
+        return flow.following(former.flow, frame.progress(since: former.tick, over: LimbFlow.change), isAlone: host == nil)
     }
 }
 

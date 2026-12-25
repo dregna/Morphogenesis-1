@@ -55,9 +55,16 @@ public final class SceneBuilder {
             forms[branch.id] = form
             if let mother = branch.parent { forms[mother]!.children.append(form) }
         }
+        // An heir stands by itself once the axis that bore it has withered up to there.
+        for branch in changed {
+            guard let form = forms[branch.id], form.mother != branch.parent else { continue }
+            form.mother.flatMap { forms[$0] }?.children.removeAll { $0 === form }
+            form.mother = branch.parent
+        }
         let updated = withThickenedMothers(changed, in: organism)
         let updatedForms = updated.map { forms[$0.id]! }
         Self.inParallel(updated.count) { index in
+            updatedForms[index].front = Float(organism.witheringFront(on: updated[index]))
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
             }
@@ -67,7 +74,9 @@ public final class SceneBuilder {
         var unrooted = isWhole ? Array(forms.values) : []
         if !isWhole {
             round += 1
-            for form in updatedForms where !form.changedLeaves.isEmpty { addTouched(by: form, to: &unrooted) }
+            for form in updatedForms where !form.changedLeaves.isEmpty || form.mother == nil && form.rooting.host != nil {
+                addTouched(by: form, to: &unrooted)
+            }
         }
         let rooting = unrooted.sorted { $0.id < $1.id }
         var results = [Rooting](repeating: Rooting(), count: rooting.count)
@@ -153,7 +162,7 @@ public final class SceneBuilder {
     private func ancestors(of form: LimbForm) -> [LimbForm] {
         var ancestors: [LimbForm] = []
         ancestors.reserveCapacity(Self.ancestry)
-        while ancestors.count < Self.ancestry, let id = (ancestors.last ?? form).mother { ancestors.append(forms[id]!) }
+        while ancestors.count < Self.ancestry, let mother = (ancestors.last ?? form).mother.flatMap({ forms[$0] }) { ancestors.append(mother) }
         return ancestors
     }
 

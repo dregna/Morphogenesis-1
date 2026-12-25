@@ -213,6 +213,10 @@ struct Surface: Equatable {
     /// How much longer decay takes to get from the tip to the base than it takes at any one place.
     var wave = Surface.usualWave
     static let usualWave = 0.5
+    /// The chance by which the end wears that withers from behind, see `wear`. Nil where nothing withers so, and the horn begins at `rear`.
+    var worn: UInt64?
+    /// Whether it began as the horn of a seed. Where it withers, that stays as it is up to where it breaks off.
+    var isSeedling = true
     /// Length of the rounded end beyond that. It draws in as the withering comes near, or the last of it would be parted from the rest.
     var stubLength: Double { stump.map { max(min(2 * taper.radius(at: $0), $0 - rear), 1e-6) } ?? 0 }
 
@@ -225,15 +229,41 @@ struct Surface: Equatable {
             // A smooth minimum of limb and cone. Neither ever shrinks in life, so this
             // does not either.
             guard s >= rear else { return 0 }
-            let cone = taper.tipRadius + Self.hornSlope * (s - rear)
-            let ratio = min(radius, cone) / max(radius, cone)
-            radius = min(radius, cone) / pow(1 + ratio * ratio * ratio * ratio, 0.25)
+            if let worn {
+                if isSeedling { radius = Self.narrowed(radius, to: taper.tipRadius + Self.hornSlope * s) }
+                // The seed itself is whole until it begins to wither, and then the break sets in little by little.
+                let onset = isSeedling ? (rear > 0 ? 1 + 2 / rear : .infinity) : 1, plain = Self.hornSlope * (s - rear) * onset
+                // Where the break is much wider than the limb it says nothing.
+                if plain < 8 * radius { radius = Self.narrowed(radius, to: taper.tipRadius + Self.wear(at: s, seed: worn) * plain) }
+            } else {
+                radius = Self.narrowed(radius, to: taper.tipRadius + Self.hornSlope * (s - rear))
+            }
         }
         guard decay > 0 else { return radius }
         guard let stump else { return radius * (1 - Self.localDecay(decay, at: s, length: taper.length, wave: wave)) }
         guard s > stump else { return radius }
         let x = min((s - stump) / stubLength, 1)
         return radius * (1 - Self.localDecay(decay, at: s - stump, length: taper.length - stump, wave: wave) * x * x * (3 - 2 * x))
+    }
+
+    /// The smooth minimum of limb and cone.
+    private static func narrowed(_ radius: Double, to cone: Double) -> Double {
+        let ratio = min(radius, cone) / max(radius, cone)
+        return min(radius, cone) / pow(1 + ratio * ratio * ratio * ratio, 0.25)
+    }
+
+    /// What withers from behind goes sooner in some places than in others, so that the end has knots and waists and is no smooth point. This is how many
+    /// times wider it is at a place than a horn that began at the front: 0.6 to 1.2, and no more, or the tissue would fall away in leaps as the front
+    /// goes on. It belongs to the tissue and never changes, so that nothing becomes thicker again.
+    static func wear(at s: Double, seed: UInt64) -> Double {
+        func noise(_ x: Double, _ octave: UInt64) -> Double {
+            let cell = x.rounded(.down), t = x - cell
+            func value(_ index: Double) -> Double {
+                Double(RandomStream.identity(ofChild: Int(index), of: seed ^ octave) >> 11) * 0x1p-53
+            }
+            return value(cell) + (value(cell + 1) - value(cell)) * t * t * (3 - 2 * t)
+        }
+        return 0.6 + 0.42 * noise(s / 5, 1) + 0.18 * noise(s / 2, 2)
     }
 
     /// How far out a place lies on the part that decays from the tip, 0 to 1.
@@ -254,8 +284,9 @@ struct Surface: Equatable {
 extension Branch {
     var surface: Surface {
         guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay) }
-        // Further ahead of the front than this the horn is wider than any limb.
-        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump, wave: Succession.wave)
+        // Further ahead of the front than this the break is wider than any limb.
+        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump, wave: Succession.wave,
+                       worn: identity, isSeedling: forebear == nil)
     }
 
     /// Radius of the tissue at arc length `s`.

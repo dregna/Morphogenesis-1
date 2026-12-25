@@ -189,8 +189,11 @@ extension Organism {
         for branch in branches {
             if let mother = branch.mother { branch.rear = mother.rear - branch.attachS }
             // Only where the horn can be seen.
-            guard -branch.rear * Surface.hornSlope < 3 * branch.radius else { continue }
-            branch.refresh(&tissue)
+            if -branch.rear * Surface.hornSlope < 3 * branch.radius {
+                branch.refresh(&tissue)
+            } else if branch.rear < -Branch.witheringReach {
+                continue
+            }
             changed.append(branch)
         }
         markChanged(changed)

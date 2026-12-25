@@ -34,6 +34,12 @@ struct Centreline: Equatable {
         last = origin
     }
 
+    /// The same course elsewhere. For tests.
+    mutating func move(by shift: SIMD3<Double>) {
+        for index in stations.indices { stations[index].position += shift }
+        last.position += shift
+    }
+
     var origin: Station { stations[0] }
     var lastBend: SIMD2<Double> { SIMD2<Double>(bends[count - 1]) }
 

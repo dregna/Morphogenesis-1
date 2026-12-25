@@ -401,6 +401,9 @@ public final class Branch {
         return tissueHandles.count > known
     }
 
+    /// The same limb elsewhere, apart from its balls in the tissue. For tests.
+    func move(by shift: SIMD3<Double>) { line.move(by: shift) }
+
     /// Puts a ball at the last node.
     func settle(in tissue: inout SpatialHash) {
         let node = line.count - 1

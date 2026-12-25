@@ -20,7 +20,7 @@ struct Environment {
         var rate: Double
     }
 
-    private let waves: [Wave]
+    private var waves: [Wave]
     private let recovery: Double
     private let capacity: Double
     /// Share of each cell's energy that has been taken, 0 to 1.
@@ -56,6 +56,11 @@ struct Environment {
         demand = deficits
         yield = config.environmentYield
         isBoundless = config.succession != nil
+    }
+
+    /// Moves the waves. The cells come again every 200 units, so by a multiple of that it is the same water elsewhere. For tests.
+    mutating func move(by shift: SIMD3<Double>) {
+        for index in waves.indices { waves[index].phase -= simd_dot(waves[index].direction, shift) }
     }
 
     /// What grows back everywhere, 0 to 1.

@@ -190,11 +190,11 @@ The gap named above is closed: while a limb goes over to another host its light 
 
 The cathedral was tried again, this time for what drawing can do about it: to stand inside the body and look up, with great limbs overhead that go into the dark, threads close by, and films that glow far off. It is filmed in seed 396631521 at 3000 s, along the same way before and after, with the key light where it usually is, so that one looks toward it. 3500 places and directions were drawn at random beside its limbs, and the way begins at one of the nine that a rough count of limbs and films put first.
 
-**Short of it:** haze hid the light of a film as it hid what the film throws back. Of their own light alone, four large fans in seed 4 at 700 s, seen broadside, had 25 to 57 % left at twice the distance, 9 to 27 % at three times and 4 to 8 % at five times. Then it was also too faint to bloom. Level of detail had no part in it.
+**Short of it:** haze hid the light of a film as it hid what the film throws back. Four large fans in seed 4 at 700 s were seen broadside, with nothing lit but by the body's own light. Of that light the views had 25 to 57 % left at twice the distance, 9 to 27 % at three times and 4 to 8 % at five times. These are figures of the whole view, with all else that shines in it, and not of the fan alone. Then it was also too faint to bloom. Level of detail had no part in it.
 
 **Changed:**
 
-- What shines in the open, and light that comes through a film from behind, goes farther through haze than all else (`atmosphere.hazeGlow`) and keeps its hue on the way. The same four fans now have 80 to 90 %, 64 to 78 % and 40 to 60 % left at two, three and five times the distance. In all its light, a fan in seed 1 at 900 s is 1.7 times as bright as it was at three times the distance, and 7 % less bright from near, both by its red.
+- What shines in the open, and light that comes through a film from behind, goes farther through haze than all else (`atmosphere.hazeGlow`) and keeps its hue on the way. The same four views, again as a whole, now have 80 to 90 %, 64 to 78 % and 40 to 60 % left at two, three and five times the distance. In all its light, a fan in seed 1 at 900 s is 1.7 times as bright as it was at three times the distance, and 7 % less bright from near, both by its red.
 - Light spread out beneath the skin of a limb goes into the haze with the skin. So far limbs sink into the dark, and the films and embers on them stay.
 - Deep in the shadow of the key light the light of the surroundings is weaker too (`light.shelter`). What is known there is only how far a place lies behind what the lamp meets first, from 1 to 9 units: that can be a limb high above, or the lit side of the same stout limb. So the undersides overhead, which were grey, are dark, and so is the far side of every stout limb.
 - The knot at a growing tip is a bud. The skin of the limb goes on over it, its strands run together to a point, and between them one sees into thin tissue with light in it. It has no bead, no ring, and no white (`filaments.knotSize`).
@@ -210,6 +210,6 @@ The cathedral was tried again, this time for what drawing can do about it: to st
 
 **Left as it is:** no motes; threads and embers do already what these would be for, and they were not tried. A lit fold no longer blooms.
 
-**GPU:** interactive, 1920 × 1080, 21 stills in turn with the version before, the lowest of three rounds for each view: 16.92 → 16.91 ms (no change). One view is over 30 ms, a web in seed 1 at 900 s: 31.9 ms, before as after. Without any film it would still take 31, so the time goes into the skin of its limbs.
+**GPU:** interactive, 1920 × 1080, 21 stills in turn with the version before, the lowest of three rounds for each view: 16.92 → 16.91 ms (no change). One view is over 30 ms, a web in seed 1 at 900 s: 31.9 ms, before as after. At an earlier state of this round it took about 31 without any film (31.3 and 30.8 in two rounds), which points to the skin of its limbs. That was not measured again at the end.
 
 ![The cathedral, a lit fold and a bud, before and after](review/9-cathedral.jpg)

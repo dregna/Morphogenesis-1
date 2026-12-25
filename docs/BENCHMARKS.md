@@ -1,6 +1,10 @@
 # Benchmarks
 
-What MORPHOGENESIS costs on the machine it is made for: Intel Core i5-10600 (6 cores, 12 threads), 40 GB, AMD Radeon Pro 5300 with 4 GB of its own, macOS 26.6.2. All figures are measured, none estimated. The raw results are in [`bench/`](bench): the JSON files as the tool wrote them, one for each test and each long life (`reached` and `isFinished` were added by hand to the first four soaks, as the tool did not record them yet), and the text files with what the tools printed, for all else. Each section names its files.
+What MORPHOGENESIS costs on the machine it is made for: Intel Core i5-10600 (6 cores, 12 threads), 40 GB, AMD Radeon Pro 5300 with 4 GB of its own, macOS 26.6.2. All figures are measured, none estimated. The raw results are in [`bench/`](bench), but for the few named below: the JSON files as the tool wrote them, one for each test and each long life (`reached` and `isFinished` were added by hand to the first four soaks, as the tool did not record them yet), and the text files with what the tools printed. Each section names its files.
+
+**What has no raw file here, or cannot be repeated from here:** the figure of 40,000 living limbs before buds were there, and the second runs of the long lives as far as they went beyond 20,000 s, are taken from notes and have no file. `bench/limit-small-budgets.txt` was made with a small program that is not in this repository.
+
+**What the figures are of.** All of them are of lives with one trunk (`SimConfig.standard`), and of the drawing of 23 December 2026. Since then new lives grow without a centre (`SimConfig.endless`), and the drawing has become dearer: by 4.4 % and then by 12.5 % on the GPU, measured on stills, see [VISUAL-REVIEW.md](VISUAL-REVIEW.md). Neither has been measured here again.
 
 **The machine was not quiet.** An average of 2.6 to 3.8 threads wanted to run in the minute before the tests (`loadBefore` in the files), on 12 threads of the processor. So these are figures of a machine in use. They may be a little worse than those of a quiet one, single slow frames above all. How much was not measured.
 
@@ -202,7 +206,7 @@ What stops growth without end is the organism's own: where limbs in want have bo
 
 So there were at most 5,691 living, of 6,000, and 10,243 present, of 12,000. So at the usual budgets the total stayed below them in all six.
 
-**Resting buds count among the living, and among those present.** With a small budget they can bring the total to twice the budget and more: with 700 limbs, first threshold 3 and eight seeds there were up to 1,950 living in the first burst (2.8 times the budget) and up to 1,394 after 900 s (twice). In six of the eight more than the 1,500 allowed were present for 1 to 2 % of the time after 800 s, 1,727 at most. Without the buds there were never more than 707 living, nor after 800 s more than 1,348 present (`bench/limit-small-budgets.txt`). A bud has not grown and has a little upkeep. If it is not fed it withers.
+**Resting buds count among the living, and among those present.** With a small budget they can bring the total to twice the budget and more: with 700 limbs, first threshold 3 and eight seeds there were up to 1,950 living in the first burst (2.8 times the budget) and up to 1,394 after 900 s (twice). In six of the eight more than the 1,500 allowed were present for 1 to 2 % of the time after 800 s, 1,727 at most. Without the buds there were never more than 707 living, nor after 800 s more than 1,348 present (`bench/limit-small-budgets.txt`). A bud has not grown and has a little upkeep. If it is not fed it withers. The tests hold what is awake to the budget. The total with buds they only hold to three times a small budget (`Tests/MorphoCoreTests/BudTests.swift`).
 
 ## What was made faster
 

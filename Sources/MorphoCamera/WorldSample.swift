@@ -20,6 +20,8 @@ public struct WorldSample: Sendable {
         var isRoot = false
         /// How much has withered away at its base. `length` and `points` are of what is left, `attachS` of its children counts from where the base was.
         var gone = 0.0
+        /// Whether tissue has begun to wither from its tip, though it may live.
+        var isWasting = false
     }
 
     struct Sheet: Sendable {
@@ -103,7 +105,7 @@ public final class WorldObserver {
                                isLiving: branch.isLiving, isDormant: branch.state == .dormant,
                                isRegeneration: branch.isRegeneration, isEngulfed: branch.isEngulfed, childCount: branch.children.count,
                                tipDirection: isGrowing ? branch.sample(at: branch.length).frame.tangent : .zero,
-                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step))
+                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step, isWasting: branch.decay > 0))
         }
         let sheets = fans(of: organism) + webs(of: organism)
         let news = organism.events.recent, known = Set(passings.map(\.id))

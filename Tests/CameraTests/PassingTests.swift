@@ -40,7 +40,7 @@ import simd
         let director = Director(seed: seed), dt = 1.0 / 30
         var round = 0, now = world(0, [])
         func looksForGrowth(_ plan: Plan) -> Bool { !plan.isOrdered && !plan.isDetour && (plan.behaviour == .observe && plan.stage != .choose || plan.failed.contains(.observe)) }
-        while director.state.plan.map(looksForGrowth) != true, round < 100_000 {
+        while director.state.plan.map(looksForGrowth) != true, round < 300_000 {
             _ = director.update(world: now, dt: dt)
             round += 1
         }

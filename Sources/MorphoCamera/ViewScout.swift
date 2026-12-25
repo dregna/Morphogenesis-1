@@ -30,6 +30,8 @@ struct ViewScout {
         var light = 0.0
         /// Seen through a sheet.
         var film = 0.0
+        /// Seen through three sheets or more, one behind another.
+        var veils = 0.0
         /// Mean of the logarithm of the distance to what is seen, the middle of the picture counting most.
         var depth: Double?
         /// Where the middle of all that is filled lies, from -1 to 1 to the right and upward.
@@ -43,8 +45,20 @@ struct ViewScout {
         return simd_normalize(mixed + max(0.15 - simd_dot(mixed, -forward), 0) * -forward)
     }
 
+    /// How many different sheets a line of sight goes through, up to three.
+    private func layers(behind first: SolidTree.Hit, from eye: SIMD3<Double>, along way: SIMD3<Double>, within limit: Double) -> Int {
+        var owners = [first.owner], at = first.distance
+        for _ in 0..<6 where owners.count < 3 {
+            at += 0.03
+            guard at < limit, let next = world.tree.cast(from: eye + at * way, along: way, within: limit - at).sheet else { break }
+            at += next.distance
+            if !owners.contains(next.owner) { owners.append(next.owner) }
+        }
+        return owners.count
+    }
+
     /// In focus is the subject; or with `depths` whatever is seen on the whole, as far as that is within these.
-    func picture(from eye: SIMD3<Double>, toward subject: SIMD3<Double>, fovY: Double, columns: Int = 14, rows: Int = 8, depths: ClosedRange<Double>? = nil) -> Picture {
+    func picture(from eye: SIMD3<Double>, toward subject: SIMD3<Double>, fovY: Double, columns: Int = 14, rows: Int = 8, depths: ClosedRange<Double>? = nil, countsVeils: Bool = false) -> Picture {
         let way = subject - eye, distance = max(simd_length(way), 1e-9), forward = way / distance
         let side = simd_cross(forward, SIMD3(0, 1, 0)), right = simd_length(side) > 1e-3 ? simd_normalize(side) : perpendicular(to: forward), up = simd_cross(right, forward)
         let half = tan(fovY / 2), light = light(for: forward), limit = distance + 4 * world.radius
@@ -56,7 +70,10 @@ struct ViewScout {
             for column in 0..<columns {
                 let x = (2 * (Double(column) + 0.5) / Double(columns) - 1) * half * aspect, y = (2 * (Double(row) + 0.5) / Double(rows) - 1) * half
                 let direction = simd_normalize(forward + x * right + y * up), hits = world.tree.cast(from: eye, along: direction, within: limit)
-                if hits.sheet != nil { result.film += share }
+                if let sheet = hits.sheet {
+                    result.film += share
+                    if countsVeils, layers(behind: sheet, from: eye, along: direction, within: min(hits.limb?.distance ?? limit, 3 * distance)) >= 3 { result.veils += share }
+                }
                 guard let first = [hits.limb, hits.sheet].compactMap({ $0?.distance }).min() else { continue }
                 result.filled += share
                 seen.append(first)
@@ -103,7 +120,8 @@ struct ViewScout {
     /// The value of looking at a region from `eye`, about 0 to 1, or nil if that is no place to be.
     func value(of region: Region, from eye: SIMD3<Double>, toward subject: SIMD3<Double>, wish: Wish) -> Double? {
         let way = eye - subject, distance = simd_length(way), toEye = way / max(distance, 1e-9)
-        let berth = Self.berth(at: distance)
+        // Within something there is less room, and what is near belongs to it.
+        let berth = (region.isWithin ? 0.5 : 1) * Self.berth(at: distance)
         if let near = world.tree.nearest(to: eye, within: berth), near.distance < berth { return nil }
         // How much of it is in sight.
         var seen = 0
@@ -113,15 +131,15 @@ struct ViewScout {
         }
         let sight = Double(seen) / Double(region.samples.count)
         guard sight > 0.34 else { return nil }
-        let picture = picture(from: eye, toward: subject, fovY: wish.fovY)
-        let isBody = region.key.kind == .body
+        let picture = picture(from: eye, toward: subject, fovY: wish.fovY, countsVeils: region.layers > 1)
+        let isBody = region.key.kind == .body, isSkin = region.key.kind == .skin
         // Neither a wall, nor something in the haze.
-        guard picture.filled < 0.965, isBody || picture.clear > 0.1 else { return nil }
+        guard picture.filled < 0.965 || isSkin, isBody || picture.clear > 0.1 else { return nil }
 
         func within(_ x: Double, _ low: Double, _ from: Double, _ to: Double, _ high: Double) -> Double {
             x < from ? min(max((x - low) / (from - low), 0), 1) : x > to ? min(max((high - x) / (high - to), 0), 1) : 1
         }
-        let fill = isBody ? 1 : min(picture.clear / 0.25, 1) * (wish.inside ? within(picture.filled, 0.3, 0.6, 0.92, 1.02) : within(picture.filled, 0.05, 0.3, 0.68, 0.98))
+        let fill = isBody ? 1 : min(picture.clear / 0.25, 1) * (region.key.kind == .vault ? within(picture.filled, 0.2, 0.35, 0.75, 0.97) : isSkin ? within(picture.filled, 0.4, 0.8, 1, 1.1) : wish.inside ? within(picture.filled, 0.3, 0.6, 0.92, 1.02) : within(picture.filled, 0.05, 0.3, 0.68, 0.98))
         let open = 1 - min(picture.blocked / 0.22, 1)
         var value = 1.5 * sight + 1.5 * fill + 1.2 * open + 0.8 * picture.layers + 1.1 * min(picture.light / 0.55, 1)
         var most = 6.1
@@ -146,6 +164,11 @@ struct ViewScout {
             }
             value += 0.8 * (length > 0 ? breadth / length : 1)
             most += 0.8
+        }
+        if region.layers > 1 {
+            // Veils behind veils are what it came for.
+            value += 2 * min(picture.veils / 0.15, 1)
+            most += 1
         }
         if let last = wish.last {
             value += 0.7 * min((1 - simd_dot(last, toEye)) / 0.6, 1)

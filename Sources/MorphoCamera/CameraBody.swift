@@ -125,6 +125,7 @@ public struct CameraBody: Codable, Equatable, Sendable {
         var strongest = Limits.acceleration * scale * 0.88 * aim.briskness, haste = aim.briskness
         let pace = simd_length(velocity)
         let hard = Self.hardBerth(focus: scale), reach = max(aim.berth, 2 * hard) * 1.5 + 0.8 * fastest + pace * pace / strongest
+        wanted = slowed(wanted, before: 0.5 * strongest, keeping: hard, in: world)
         let near = world.tree.nearest(to: position, within: reach)
         if let near {
             let gap = near.distance - hard, soft = max(aim.berth, 2 * hard) - hard
@@ -158,6 +159,25 @@ public struct CameraBody: Codable, Equatable, Sendable {
             if inward > most { velocity += bare.away * (inward - most) }
         }
         position += velocity * h
+    }
+
+    /// What lies ahead is heeded before it is the nearest thing of all: while it hurries off from one limb, that one is the
+    /// nearer for long, and the next would come upon it too late to slow down gently. So `wanted` leads toward that no faster
+    /// than what can be stopped before it with an acceleration of `gentle`.
+    private func slowed(_ wanted: SIMD3<Double>, before gentle: Double, keeping berth: Double, in world: WorldView) -> SIMD3<Double> {
+        let pace = simd_length(velocity)
+        guard pace > 0.1 * focusDistance else { return wanted }
+        let way = velocity / pace, far = pace * pace / gentle + 0.5 * pace
+        var wanted = wanted
+        for step in 1...3 {
+            let along = far * Double(step) / 3, place = position + along * way
+            guard let next = world.tree.nearest(to: place, within: far / 3 + berth), simd_dot(next.away, way) < 0 else { continue }
+            let offset = place - max(next.distance, 0) * next.away - position, distance = simd_length(offset)
+            guard distance > berth, simd_dot(offset, way) > 0 else { continue }
+            let toward = offset / distance, most = (gentle * max(distance - berth - 0.2 * pace, 0)).squareRoot(), inward = simd_dot(wanted, toward)
+            if inward > most { wanted -= (inward - most) * toward }
+        }
+        return wanted
     }
 
     /// The shortest turn may lead over the vertical, and the picture would arrive upside down. So for a wide turn the

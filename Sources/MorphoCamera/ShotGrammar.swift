@@ -50,28 +50,34 @@ struct ShotGrammar: Codable, Equatable {
         switch (last, next) {
         case (_, .discover): return 0
         case (.establish, .approach): return 5
-        case (.establish, .observe), (.establish, .traverse): return 1.6
+        case (.establish, .traverse): return 5
+        case (.establish, .observe): return 1.6
         case (.establish, .circumnavigate): return 1.2
         case (.establish, .follow): return 1
         case (.approach, .microscopic): return 3.6
-        case (.approach, .traverse), (.approach, .follow), (.approach, .observe): return 1.6
+        case (.approach, .traverse): return 2.4
+        case (.approach, .follow), (.approach, .observe): return 1.6
         case (.approach, .approach): return 1.1
         case (.approach, .reveal), (.approach, .circumnavigate): return 0.8
         case (.follow, .microscopic), (.follow, .approach): return 1.8
-        case (.follow, .traverse), (.follow, .reveal), (.follow, .observe): return 1.3
+        case (.follow, .traverse): return 2
+        case (.follow, .reveal), (.follow, .observe): return 1.3
         case (.traverse, .microscopic), (.traverse, .approach): return 2
         case (.traverse, .follow), (.traverse, .observe), (.traverse, .traverse): return 1.3
         case (.traverse, .reveal): return 1.2
         case (.observe, .microscopic): return 2.4
-        case (.observe, .approach), (.observe, .follow), (.observe, .traverse): return 1.5
+        case (.observe, .traverse): return 2.2
+        case (.observe, .approach), (.observe, .follow): return 1.5
         case (.observe, .reveal): return 1.3
-        case (.microscopic, .reveal): return 3.2
-        case (.microscopic, .microscopic): return 1.4
+        case (.microscopic, .reveal): return 3.6
+        // Long in the small, and only then all at once back to the whole.
+        case (.microscopic, .microscopic): return 2.2
         case (.microscopic, .approach), (.microscopic, .traverse): return 1.5
         case (.microscopic, .follow), (.microscopic, .observe): return 0.8
-        case (.reveal, .circumnavigate): return 2
+        case (.reveal, .circumnavigate): return 0.8
         case (.reveal, .approach): return 3
-        case (.reveal, .establish), (.reveal, .traverse), (.reveal, .observe): return 1.2
+        case (.reveal, .traverse): return 3
+        case (.reveal, .establish), (.reveal, .observe): return 0.8
         case (.circumnavigate, .approach): return 3.4
         case (.circumnavigate, .traverse), (.circumnavigate, .observe), (.circumnavigate, .follow): return 1.4
         case (.circumnavigate, .establish): return 0.5
@@ -95,7 +101,7 @@ struct ShotGrammar: Codable, Equatable {
             case .establish, .reveal:
                 if context.isInside { return (next, 0) }
                 weight *= isWide && next == .reveal ? 0.05 : 1
-                weight *= 0.5 + min(context.sinceWhole / 330, 2.5) + 1.5 * min(context.change, 1.5)
+                weight *= 0.3 + min(context.sinceWhole / 420, 2.5) + 1.5 * min(context.change, 1.5)
                 if context.hasBeenInside { weight *= 5 }
             case .circumnavigate:
                 if context.isInside { return (next, 0) }
@@ -103,7 +109,7 @@ struct ShotGrammar: Codable, Equatable {
             case .follow: weight *= context.tips
             case .observe: weight *= 0.2 + 1.3 * context.events
             case .microscopic: weight *= isWide ? 0.15 : 1
-            case .traverse: weight *= context.isInside ? 2 : 1
+            case .traverse: weight *= context.isInside ? 2.5 : 1.2
             case .approach, .discover: break
             }
             return (next, weight)

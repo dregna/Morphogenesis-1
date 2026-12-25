@@ -193,7 +193,7 @@ public final class Director {
         let berth = 0.3 * world.radius, side = state.random.unit() < 0.5 ? 1.0 : -1.0
         let points = (0...10).map { view.subject + simd_quatd(angle: side * 0.07 * Double($0), axis: SIMD3(0, 1, 0)).act(view.eye - view.subject) * (1 - 0.012 * Double($0)) }
         var shot = Shot(behaviour: .establish, key: .body, limb: 0, what: "the whole organism", why: "to see what there is", travel: Route([view.eye]), stay: Route(points),
-                        pace: 0.05, stayTime: 42, gazeFrom: view.subject, gaze: view.subject, gazeEnd: view.subject, fovY: 0.6, bank: 0, place: SIMD2(0.05, 0) - Planner.balance(of: scout.picture(from: view.eye, toward: view.subject, fovY: 0.6).mass),
+                        pace: 0.05, stayTime: 20, gazeFrom: view.subject, gaze: view.subject, gazeEnd: view.subject, fovY: 0.6, bank: 0, place: SIMD2(0.05, 0) - Planner.balance(of: scout.picture(from: view.eye, toward: view.subject, fovY: 0.6).mass),
                         lightFloor: 0.15, anchor: world.center, bodyRadius: world.radius, berth: berth, stayBerth: berth)
         shot.isStaying = true
         state.shot = shot
@@ -320,7 +320,11 @@ public final class Director {
     }
 
     /// Whether there has been nothing to see for so long. A movement is first given time to turn to where there is something.
-    private func isDull(_ shot: Shot, for seconds: Double) -> Bool { state.dull > seconds && (shot.isStaying || shot.elapsed > 16) }
+    private func isDull(_ shot: Shot, for seconds: Double) -> Bool {
+        // On its way into a hall or a curl it passes close by much that hides the view for a moment.
+        let patience = !shot.isStaying && state.clear > 0.12 && (shot.key.kind == .vault || shot.key.kind == .coil) ? 2.5 : 1
+        return state.dull > patience * seconds && (shot.isStaying || shot.elapsed > 16)
+    }
 
     private func isOver(_ shot: Shot) -> Bool {
         if shot.isLost || state.stuck > 4 || isDull(shot, for: 6) || shot.barrier != nil { return true }
@@ -349,7 +353,7 @@ public final class Director {
         state.hasBeenInside = state.hasBeenInside && shot.key.kind != .body
         if state.insideUntil > 0, state.time >= state.insideUntil { (state.insideUntil, state.hasBeenInside) = (-1, true) }
         // Now and then it goes in to stay for some minutes, until it no longer knows how large everything is.
-        if shot.behaviour == .traverse, state.insideUntil < 0, state.time - state.insideSince > 800, !state.holdsWhole, state.random.unit() < 0.55 {
+        if shot.behaviour == .traverse, state.insideUntil < 0, state.time - state.insideSince > 500, !state.holdsWhole, state.random.unit() < 0.7 {
             state.insideUntil = state.time + state.random.range(200, 380)
             state.insideSince = state.insideUntil
         }
@@ -432,7 +436,8 @@ public final class Director {
         }
 
         // What to look at.
-        let drift = smooth(min(shot.elapsed / shot.stayTime, 1))
+        // Into a vault its gaze rises for the first two thirds, and then rests there.
+        let drift = smooth(min(shot.elapsed / (shot.key.kind == .vault ? 0.66 * shot.stayTime : shot.stayTime), 1))
         var look: SIMD3<Double>, focus: Double, isArriving = true
         if shot.isStaying {
             let point = moved(shot.gaze + gazeShift + drift * (shot.gazeEnd - shot.gaze), of: shot, at: 1)
@@ -489,7 +494,9 @@ public final class Director {
         watchFront(from: body, before: focus, in: world, for: dt)
         // Also if tissue closes in on it, if what stands before it takes up much of the picture, or if all lies in the haze.
         let isCramped = near < 0.5 * CameraBody.hardBerth(focus: body.focusDistance)
-        let isDull = shot.isOrdered != true && !world.isNewborn && (shot.isStaying && (isCramped || state.hidden > 0.7) || state.front > 0.4 || state.filled > 0.975 || !isNearing && state.clear < (isArriving ? 0.09 : 0.04))
+        // But the skin of a stout limb is to fill the picture.
+        let isWall = shot.key.kind == .skin && isArriving
+        let isDull = shot.isOrdered != true && !world.isNewborn && (shot.isStaying && (isCramped || state.hidden > 0.7 && region?.isWithin != true) || state.front > 0.4 || state.filled > 0.975 && !isWall || !isNearing && state.clear < (isArriving ? 0.09 : 0.04))
         state.dull = isDull ? state.dull + dt : max(state.dull - 2 * dt, 0)
         let nearness = smooth((state.front - 0.22) / 0.2)
         // If all that is in view lies in the haze behind what should be in focus, then rather that.

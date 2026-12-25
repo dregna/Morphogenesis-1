@@ -29,7 +29,7 @@ public struct WorldView: Sendable {
     let tree: SolidTree
     let roadmap: Roadmap
 
-    /// Takes about a tenth of a second for a grown organism, and up to a quarter where the processor is busy (of that `coils` 1 ms, `vaults` 3 to 7), so do it off the thread that draws.
+    /// Takes about a tenth of a second for a grown organism, and up to a quarter where the processor is busy (of that `coils` 1 ms, `vaults` about 10), so do it off the thread that draws.
     public init(_ sample: WorldSample) {
         (time, tick, revision, events) = (sample.time, sample.tick, sample.revision, sample.events)
         // All of it is worked out as seen from near the body, for much is measured in single precision, and only then moved to where the body is.
@@ -163,6 +163,7 @@ private extension Region {
         region.center += shift
         for index in region.samples.indices { region.samples[index] += shift }
         if let stand { region.stand = stand + shift }
+        if let foot { region.foot = foot + shift }
         return region
     }
 }

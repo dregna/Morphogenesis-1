@@ -72,8 +72,9 @@ extension RegionFinder {
         for (_, place) in under.prefix(10) {
             var best: (worth: Double, region: Region)?
             for step in 0..<6 {
-                // Not straight up, where a picture has no horizon.
-                let turn = Double(step) * .pi / 3 + place.position.x, level = SIMD3(cos(turn), 0, sin(turn)), forward = 0.6 * level + SIMD3(0, 0.8, 0)
+                // Not straight up, where a picture has no horizon. First across the middle of the body, and from there all around: by where it is in the body
+                // and not in the world, or the halls would hang on how far that has gone.
+                let turn = Double(step) * .pi / 3 + atan2(center.z - place.position.z, center.x - place.position.x), level = SIMD3(cos(turn), 0, sin(turn)), forward = 0.6 * level + SIMD3(0, 0.8, 0)
                 let right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward)
                 var limbs: [BranchID: (count: Int, look: Double)] = [:], over: Set<BranchID> = [], points: [SIMD3<Double>] = [], sum = 0.0, films = 0, glow = 0.0
                 for ray in 0..<28 {

@@ -71,9 +71,9 @@ extension RenderTests {
         for view in views {
             let near = try total(view, 1, own), shares = try [2.0, 3, 5].map { try total(view, $0, own) / near }
             #expect(near > 50, "\(near)")
-            // It fades, or there would be no depth in it, but at three times the distance the better part of what one is to see is left.
+            // It fades, or there would be no depth in it, but more than three fifths are left at three times the distance, and more than a third at five times.
             #expect(shares[0] < 0.95 && shares[1] < shares[0] && shares[2] < shares[1], "\(shares)")
-            #expect(shares[1] > 0.4 && shares[2] > 0.2, "\(shares)")
+            #expect(shares[1] > 0.6 && shares[2] > 0.35, "\(shares)")
             // What is only shone upon goes into the haze as ever.
             let faded = try total(view, 3, lit) / total(view, 1, lit)
             #expect(faded < 0.4 && faded < 0.7 * shares[1], "\(faded)")
@@ -223,7 +223,7 @@ extension RenderTests {
         #expect(white < sheets / 200, "\(white) white of \(sheets)")
         // Yet they are bright.
         #expect(bright > sheets / 4, "\(bright) bright of \(sheets)")
-        // The brightest hundredth of all: warm, and not all alike, or there would be no structure in it.
+        // The brightest hundredth of all is warm as well, and still bright.
         let best = folds.sorted { $0.sum() > $1.sum() }.prefix(folds.count / 100), mean = best.reduce(.zero, +) / Float(best.count)
         #expect(mean.z < 0.6 * mean.x, "\(mean)")
         #expect(mean.x > 0.6, "\(mean)")

@@ -66,11 +66,7 @@ public final class SceneBuilder {
         Self.inParallel(updated.count) { index in
             let front = organism.witheringFront(on: updated[index])
             updatedForms[index].front = Float(front)
-            // Half way to the first limb, so that its joint keeps the skin on which it lies; and on beyond it when that limb itself is all but gone.
-            updatedForms[index].room = front <= -Branch.witheringReach ? Float(Branch.witheringReach) : Float(updated[index].children.reduce(Branch.witheringReach) {
-                let child = organism.branch(id: $1)!, half = max(0.5 * (child.attachS - front), 0), gone = max((child.decay - 0.85) / 0.15, 0)
-                return min($0, half + gone * gone * gone * max(Branch.witheringReach - half, 0))
-            })
+            updatedForms[index].room = Float(Self.roomToBreak(at: front, joints: updated[index].children.lazy.map { let child = organism.branch(id: $0)!; return (child.attachS, child.decay) }))
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
             }
@@ -212,5 +208,18 @@ private struct UncheckedBuffer<Element>: @unchecked Sendable {
 
     init(_ buffer: UnsafeMutableBufferPointer<Element>) {
         base = buffer.baseAddress ?? UnsafeMutablePointer(bitPattern: 1)!
+    }
+}
+
+extension SceneBuilder {
+    /// See `LimbLife.room`. Half way to the next joint, so that it keeps the skin on which it lies; and on beyond it when what stands there is all but gone.
+    /// Once the front has gone over a joint, nothing is left there to keep.
+    static func roomToBreak(at front: Double, joints: some Sequence<(at: Double, decay: Double)>) -> Double {
+        let most = Branch.witheringReach
+        guard front > -most else { return most }
+        return joints.reduce(most) { room, joint in
+            let ahead = joint.at - front, half = min(ahead > 0 ? 0.5 * ahead : -ahead, most), gone = max((joint.decay - 0.85) / 0.15, 0)
+            return min(room, half + gone * gone * gone * (most - half))
+        }
     }
 }

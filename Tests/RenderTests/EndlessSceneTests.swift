@@ -86,6 +86,20 @@ extension RenderTests {
         #expect(organism.branch(id: 0) == nil)
     }
 
+    /// The withered end is broken off where nothing needs its skin, and that comes and goes gradually.
+    @Test func theEndHasRoomToBreak() {
+        func room(_ front: Double, _ joints: (at: Double, decay: Double)...) -> Double { SceneBuilder.roomToBreak(at: front, joints: joints) }
+        #expect(room(40) == 16)
+        #expect(room(40, (60, 0)) == 10)
+        #expect(room(40, (60, 1)) == 16)
+        // Over what stood there once the front has gone long ago.
+        #expect(room(40, (10, 0)) == 16)
+        #expect(room(40, (10, 0), (48, 0)) == 4)
+        let passing = stride(from: 30.0, through: 90, by: 0.1).map { room($0, (at: 60, decay: 0)) }
+        #expect(passing.min()! < 0.1)
+        #expect(zip(passing, passing.dropFirst()).allSatisfy { abs($0 - $1) < 0.11 })
+    }
+
     /// The end that withers is told apart by place, and only in lives that have one.
     @Test func witheringIsKnownByPlace() {
         let old = grown(seed: 1, to: 300)

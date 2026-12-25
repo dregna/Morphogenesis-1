@@ -86,6 +86,14 @@ public final class WorldObserver {
                 }
             }
             let front = organism.witheringFront(on: branch), gone = front > 0 ? max(min(Int(front / step), outline.count - 2), 0) : 0
+            // What is there to be seen, and to run into, is the hollow wall of the end.
+            if front > -Branch.witheringReach {
+                for index in gone..<outline.count {
+                    let s = Double(index) * step
+                    guard s < front + Branch.wallReach else { break }
+                    outline[index].w = Float(branch.standingRadius(at: min(s, length)))
+                }
+            }
             points.append(contentsOf: outline.dropFirst(gone))
             let isGrowing = branch.velocity > 0 && branch.isLiving
             limbs.append(.init(id: branch.id, parent: branch.parent, lineage: branch.lineage, generation: branch.generation,

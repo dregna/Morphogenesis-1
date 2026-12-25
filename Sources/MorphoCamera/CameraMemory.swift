@@ -37,6 +37,27 @@ struct CameraMemory: Codable, Equatable {
     private(set) var sides = [Double](repeating: -3600, count: Self.sideCount)
     private(set) var whole: Whole?
 
+    /// Passings of the lead that it wanted to go and see and found no way to look at, and how often. Nil in states saved before there was this.
+    private(set) var missed: [Miss]?
+
+    struct Miss: Codable, Equatable {
+        let key: RegionKey
+        var count: Int
+    }
+    /// After so many plans that came to nothing it lets one be.
+    static let mostTries = 3
+
+    /// The lead passes on once in a long while. For that it leaves everything else, unless there is no view of it to be had.
+    func awaits(_ region: Region) -> Bool {
+        region.isPassing && visit(region.key) == nil && missed?.first { $0.key == region.key }?.count ?? 0 < Self.mostTries
+    }
+
+    mutating func miss(_ key: RegionKey) {
+        var list = missed ?? []
+        if let index = list.firstIndex(where: { $0.key == key }) { list[index].count += 1 } else { list.append(Miss(key: key, count: 1)) }
+        missed = list.suffix(16)
+    }
+
     static let mostVisits = 600, mostCells = 1500, mostShares = 200, sideCount = 20
     static let halfLife = 1500.0
     /// Edge of a part of space.
@@ -152,6 +173,7 @@ struct CameraMemory: Codable, Equatable {
         let times = -1e12...1e12, sizes = 0...1e9
         func isRising<T: Comparable>(_ list: [T]) -> Bool { zip(list, list.dropFirst()).allSatisfy { $0 < $1 } }
         return cells.count == cellTimes.count && cells.count <= Self.mostCells && isRising(cells) && cellTimes.allSatisfy(times.contains)
+            && missed?.count ?? 0 <= 16 && missed?.allSatisfy { (1...1000).contains($0.count) } ?? true
             && sides.count == Self.sideCount && sides.allSatisfy(times.contains)
             && visits.count <= Self.mostVisits && isRising(visits.map(\.key)) && visits.allSatisfy {
                 times.contains($0.lastTime) && (1...1_000_000_000).contains($0.count) && simd_length($0.direction) < 1.01 && [$0.distance, $0.size, $0.firstSize].allSatisfy(sizes.contains)

@@ -31,16 +31,45 @@ struct RingCorner {
 float frayAt(float angle, float along, float gap, float reach, uint seed) {
     float turn = angle / (2 * M_PI_F);
     float broad = valueNoise(float2(turn * 5, along * 0.05f), 5, seed), fine = valueNoise(float2(turn * 14, along * 0.12f), 14, seed + 1);
-    float back = reach * (0.55f * smoothstep(0.3f, 0.75f, broad) + 0.15f * fine);
-    float stands = smoothstep(back - 0.06f * reach, back + 0.3f * reach, gap), ridges = 1 - smoothstep(0.0f, reach, gap);
-    return mix(0.55f, 1.0f, stands) * (1 - 0.22f * ridges * smoothstep(0.3f, 0.7f, valueNoise(float2(turn * 31, along * 0.2f), 31, seed + 2)));
+    float back = reach * (0.6f + 0.4f * smoothstep(0.3f, 0.75f, broad) + 0.15f * fine);
+    float stands = smoothstep(back - 0.15f * reach, back + 0.2f * reach, gap), ridges = 1 - smoothstep(0.5f * reach, 1.5f * reach, gap);
+    return mix(0.8f, 1.0f, stands) * (1 - 0.2f * ridges * smoothstep(0.3f, 0.7f, valueNoise(float2(turn * 31, along * 0.2f), 31, seed + 2)));
 }
 
-/// So far ahead of the front a withered end is broken off, as a share of the most: a rim of splinters. It changes slowly as the front goes on.
+constant float leastBroken = 0.45f;
+
+/// So far ahead of the front a withered end is broken off, as a share of the room there: a rim of splinters. It changes slowly as the front goes on.
 float brokenAt(float angle, float front, uint seed) {
     float turn = angle / (2 * M_PI_F);
     float broad = valueNoise(float2(turn * 4, front * 0.07f), 4, seed + 3), fine = valueNoise(float2(turn * 17, front * 0.1f), 17, seed + 4);
-    return 0.45f + 0.3f * broad + 0.25f * fine * fine;
+    return leastBroken + 0.35f * smoothstep(0.1f, 0.9f, broad) + 0.2f * fine;
+}
+
+/// `LimbLife.roomA` and `roomB` between their directions.
+float roomAt(float angle, LimbLife life) {
+    float x = angle * (8 / (2 * M_PI_F));
+    x -= 8 * floor(x / 8);
+    uint here = min(uint(x), 7u), next = (here + 1) & 7;
+    float t = x - float(here);
+    return mix(here < 4 ? life.roomA[here] : life.roomB[here - 4], next < 4 ? life.roomA[next] : life.roomB[next - 4], t * t * (3 - 2 * t));
+}
+
+/// The most that there is of `roomAt`.
+float mostRoom(LimbLife life) {
+    float4 most = max(life.roomA, life.roomB);
+    return max(max(most.x, most.y), max(most.z, most.w));
+}
+
+/// How far a limb that stands on an end has become one with it, so that it is broken off with it and has no joint of its own any more. Only an heir can.
+float mergedAt(LimbLife life) {
+    float most = mostRoom(life);
+    return life.front <= -witheringReach || life.front >= 0 || most <= 0 ? 0 : 1 - smoothstep(0.45f * most, 0.95f * most, -life.front);
+}
+
+/// How far its base has sunk in, once nothing is left around it.
+float fallenAt(LimbLife life) {
+    float most = mostRoom(life);
+    return life.front <= -witheringReach || most <= 0 ? 0 : 1 - smoothstep(0.3f * most, 0.65f * most, -life.front);
 }
 
 /// The corner of the ring at `u` for column `column` of a grid of 2^level columns.
@@ -64,32 +93,64 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     float angle = 2 * M_PI_F * index / float(1u << own);
     corner.angle = angle;
     corner.along = max(u, 0.0f) * limb.record.spacing;
-    float passed = progress(limbs.frame, limb.record.lifeTick, limb.record.lifeTicks), front = mix(limb.record.lifeBefore.front, limb.record.life.front, passed);
+    LimbLife life = lifeOf(limb.record, limbs.frame);
+    float front = life.front;
     corner.withered = witheredAt(front, corner.along);
     corner.tilt = 0;
     corner.sunk = 0;
     if (corner.withered > 0) {
-        // Before it would run out to a point it is broken off, and one sees into the hollow. What stands on it stands further ahead than that.
+        // Before it would run out to a point it is broken off, and one sees into the hollow.
         float spacing = limb.record.spacing, last = float(limb.record.nodeCount - 1), gap = corner.along - front;
-        float room = max(mix(limb.record.lifeBefore.room, limb.record.life.room, passed), 1e-3f);
-        float most = min(min(0.7f * witheringReach, room), 5 * station(limbs, limb, clamp((front + min(room, 0.75f * witheringReach)) / spacing, 0.0f, last)).radius);
-        float broken = most * brokenAt(angle, front, limb.record.seed);
-        if (gap < broken && broken > 0) {
-            float out = saturate(gap / broken);
+        float room = roomAt(angle, life), share = brokenAt(angle, front, limb.record.seed);
+        // An heir waits until all of the wall behind it has gone, and then goes unevenly itself.
+        if (front < 0) share = mix(leastBroken, share, smoothstep(-leastBroken * room, -0.1f * room, front));
+        float broken = max(room * share, max(life.foot - front, 1e-3f));
+        // Beyond the fork it is the heir that breaks. The last of the axis before it draws in as it becomes short, and
+        // when the heir's base falls in, all of it has gone.
+        bool hasFork = life.fork < 1e5f;
+        float ahead = life.fork - front, most = mostRoom(life), over = 1;
+        if (hasFork) {
+            last = min(last, life.fork / spacing);
+            over = smoothstep(0.0f, 4.0f, ahead - broken) * smoothstep(0.5f * most, 0.75f * most, ahead);
+        }
+        if (gap < broken) {
+            float first = max(-front, 0.0f), out = saturate((gap - first) / max(broken - first, 1e-6f));
             corner.sunk = 1 - out;
-            corner.along = front + broken + 0.6f * most * (1 - out * out);
-            u = clamp(corner.along / spacing, 0.0f, last);
+            // Its wall is the skin that was there, turned in.
+            u = clamp((front + broken + 0.6f * min(room, broken) * (1 - out * out)) / spacing, 0.0f, last);
             corner.here = station(limbs, limb, u);
             size = limbs.frame.focalPixels / max(length(corner.here.place), 1e-9f);
             // The wall within is as far out as the rim is.
-            corner.radius = station(limbs, limb, clamp((front + broken) / spacing, 0.0f, last)).radius * sqrt(out);
+            float rim = station(limbs, limb, clamp((front + broken) / spacing, 0.0f, last)).radius * sqrt(out);
+            corner.coverage = min(rim * size / limbs.frame.minimumRadius, 1.0f);
+            corner.radius = rim;
             gap = broken;
         }
+        if (hasFork) {
+            corner.radius *= over;
+            // What it has beyond the fork draws back into it meanwhile.
+            float left = saturate((ahead - 0.6f * most) / max(15 - 0.6f * most, 1.0f));
+            if (left < 1 && corner.along > life.fork + 12 * left) {
+                u = min(u, last + 12 * left / spacing);
+                corner.here = station(limbs, limb, u);
+                corner.radius = 0;
+            }
+            if (over <= 0 || (over < 1 && corner.radius * size < 1)) {
+                // All in one point, or slivers would be left along the bent axis.
+                corner.radius = 0;
+                u = last;
+                corner.here = station(limbs, limb, u);
+            }
+        }
         float at = front + gap;
-        float before = frayAt(angle - 0.08f, at, gap, room, limb.record.seed), after = frayAt(angle + 0.08f, at, gap, room, limb.record.seed);
-        float left = frayAt(angle, at, gap, room, limb.record.seed);
-        corner.tilt = clamp((after - before) / (0.16f * left), -2.5f, 2.5f);
-        corner.radius = max(corner.radius * left, limbs.frame.minimumRadius / size);
+        if (room > 0) {
+            float before = frayAt(angle - 0.08f, at, gap, room, limb.record.seed), after = frayAt(angle + 0.08f, at, gap, room, limb.record.seed);
+            float left = frayAt(angle, at, gap, room, limb.record.seed);
+            corner.tilt = clamp((after - before) / (0.16f * left), -2.5f, 2.5f);
+            corner.radius *= left;
+        }
+        // What has shrunk away altogether has no width at all: only coarse pieces go by the coverage.
+        corner.radius = max(corner.radius, min(limbs.frame.minimumRadius / size, 4 * corner.radius));
     }
 
     float3 tangent = normalize(corner.here.first);

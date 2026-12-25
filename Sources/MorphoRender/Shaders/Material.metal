@@ -256,10 +256,16 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
 }
 
 /// What withers from behind is dull and dark, and no light is left in it. By itself, so that all other tissue is drawn to the last bit as if there were no such thing.
-Tissue whereWithered(Tissue tissue, float withered, constant LookUniforms &look) {
-    tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.45f, 0.7f * withered);
-    tissue.emission *= 1 - 0.9f * withered;
-    tissue.sheen *= 1 - 0.7f * withered;
-    tissue.moisture *= 1 - withered;
+Tissue whereWithered(Tissue tissue, Weave weave, float withered, constant LookUniforms &look) {
+    // Fully so for some lengths behind the rim, and gradually less up to where it lives.
+    float dull = smoothstep(0.0f, 0.55f, withered), light = dot(look.champagne.rgb, float3(0.25f, 0.6f, 0.15f));
+    tissue.albedo = mix(tissue.albedo, mix(look.champagne.rgb, float3(light), 0.75f) * mix(0.42f, 0.3f, withered), 0.88f * dull);
+    // Its pores have fallen open, and there is nothing in them.
+    float empty = dull * weave.inside * (0.45f + 0.5f * weave.deep);
+    tissue.albedo *= 1 - empty;
+    tissue.openness *= 1 - 0.7f * empty;
+    tissue.emission *= 1 - 0.97f * dull;
+    tissue.sheen *= 1 - 0.8f * dull;
+    tissue.moisture *= 1 - dull;
     return tissue;
 }

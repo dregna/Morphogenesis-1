@@ -45,8 +45,7 @@ final class LimbForm {
     private var endLength: Float = 0
     /// Where the front of withering stands on it, see `Organism.witheringFront`.
     var front = -Float(Branch.witheringReach)
-    /// See `LimbLife.room`.
-    var room = Float(Branch.witheringReach)
+    var room = EndRoom()
     /// As last sent.
     var ending: Float { life.ending }
 
@@ -146,6 +145,15 @@ final class LimbForm {
     private func updateGirths(from branch: Branch, tick: Int, previousTick: Int?, child: (BranchID) -> Branch) {
         var radii = branch.nodeRadii.map { Float($0) }
         radii.append(Float(branch.nodeAhead.radius))
+        if front > -Float(Branch.witheringReach) {
+            // An end that withers stands as a hollow wall, see `Branch.standingRadius`.
+            let far = Double(front) + Branch.wallReach
+            for index in radii.indices {
+                let s = Double(index) * spacing
+                guard s < far else { break }
+                radii[index] = Float(branch.standingRadius(at: s))
+            }
+        }
         carryStoutChildren(&radii, branch: branch, child: child)
         radii.append(max(0, 2 * radii[count] - radii[count - 1]))
         radii.insert(max(0, 2 * radii[0] - radii[1]), at: 0)
@@ -175,13 +183,14 @@ final class LimbForm {
         stoutChildren = []
         for id in branch.children {
             let child = child(id)
-            let girth = child.tissueRadius(at: 0)
-            guard girth > branch.tissueRadius(at: child.attachS) else { continue }
+            let girth = child.standingRadius(at: 0)
+            guard girth > branch.standingRadius(at: child.attachS) else { continue }
             stoutChildren.append(id)
             for index in radii.indices {
                 let behind = child.attachS - Double(index) * spacing
                 let x = min(behind > 0 ? behind / (4 * girth) : -behind / (1.5 * girth), 1)
-                let lack = girth * (1 - x * x * (3 - 2 * x)) - Double(radii[index])
+                let share = behind < 0 ? 1 + (child.shareBeyondJoint - 1) * min(-behind / 1.5, 1) : 1
+                let lack = share * girth * (1 - x * x * (3 - 2 * x)) - Double(radii[index])
                 // Sets in gently as the child outgrows its limb.
                 if lack > 0 { radii[index] += Float(lack * lack / (lack + 0.05 * girth)) }
             }
@@ -262,7 +271,7 @@ final class LimbForm {
     /// that nothing leaps, a limb goes over to its present state from the one in which it is shown.
     private func updateLife(from branch: Branch, start: Int, ending: Float) {
         let now = LimbLife(glow: Float(branch.glow), vigor: Float(branch.vigor), damage: Float(branch.damage), porosity: Float(branch.porosity),
-                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending, front: front, room: room)
+                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending, front: front, foot: room.foot, fork: room.fork, roomA: room.first, roomB: room.second)
         if let lifeTick {
             let share = min(Double(start - lifeTick) / Double(Self.lifeEase), 1)
             lifeBefore = lifeBefore.mixed(with: life, Float(share))

@@ -222,7 +222,7 @@ struct Surface: Equatable {
     /// The chance by which the end wears that withers from behind, see `wear`. Nil where nothing withers so, and the horn begins at `rear`.
     var worn: UInt64?
     /// Whether it began as the horn of a seed. Where it withers, that stays as it is up to where it breaks off.
-    var isSeedling = true
+    let isSeedling: Bool
     /// Length of the rounded end beyond that. It draws in as the withering comes near, or the last of it would be parted from the rest.
     var stubLength: Double { stump.map { max(min(2 * taper.radius(at: $0), $0 - rear), 1e-6) } ?? 0 }
 
@@ -251,6 +251,27 @@ struct Surface: Equatable {
         let x = min((s - stump) / stubLength, 1)
         return radius * (1 - Self.localDecay(decay, at: s - stump, length: taper.length - stump, wave: wave) * x * x * (3 - 2 * x))
     }
+
+    /// The radius of the skin where the end is a hollow wall. What withers from behind loses its substance from within, long before its wall falls: that
+    /// stands nearly as far out as it ever did, up to where it is broken off. The same as `radius` where nothing withers, and less only beyond an heir. Behind the front,
+    /// where nothing is left of the wall, it sinks away over `wallMemory`, so slowly that no girth leaps.
+    func standingRadius(at s: Double) -> Double {
+        let radius = radius(at: s)
+        guard hasHorn, let worn, s > rear - Self.wallMemory, s < rear + Self.wallReach else { return radius }
+        // The horn of a seed hollows out little by little.
+        let onset = isSeedling ? min(max(rear / 8, 0), 1) : 1, x = min((s - rear) / Self.wallMemory + 1, 1)
+        let whole = Surface(taper: taper, hasHorn: isSeedling, decay: decay, rear: isSeedling ? 0 : rear, stump: stump, wave: wave, isSeedling: isSeedling)
+        let wall = whole.radius(at: s) * x * x * (3 - 2 * x) * (0.75 + 0.25 * min(Self.wear(at: s, seed: worn), 1)), standing = max(radius, radius + onset * (wall - radius))
+        guard let stump, s > stump else { return standing }
+        // What is left beyond the heir has sunk into its foot before the break comes there.
+        let left = Self.shareBeyondFork(stump - rear), beyond = min((s - stump) / 1.5, 1)
+        return standing * (1 - (1 - left) * beyond * beyond * (3 - 2 * beyond))
+    }
+
+    /// How much is left of what an axis has beyond its heir, by how far the front still is from there.
+    static func shareBeyondFork(_ gap: Double) -> Double { min(max((gap - 3.5) / 11.5, 0), 1) }
+
+    static let wallMemory = 24.0, wallReach = 40.0
 
     /// The smooth minimum of limb and cone.
     private static func narrowed(_ radius: Double, to cone: Double) -> Double {
@@ -289,7 +310,7 @@ struct Surface: Equatable {
 
 extension Branch {
     var surface: Surface {
-        guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay) }
+        guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay, isSeedling: true) }
         // Further ahead of the front than this the break is wider than any limb.
         return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump, wave: Succession.wave,
                        worn: identity, isSeedling: forebear == nil)

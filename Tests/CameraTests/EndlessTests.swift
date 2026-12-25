@@ -1,4 +1,5 @@
 import Foundation
+import TestLives
 import Testing
 import simd
 @testable import MorphoCamera
@@ -6,21 +7,6 @@ import simd
 
 /// The camera in a life without a centre, whose lead passes on while it watches and whose oldest part withers away behind it.
 @Suite struct EndlessTests {
-    /// Of a life in a hurry: the lead passes on two or more times in 3000 s. As in `EndlessSaveTests`.
-    private static let hasty: SimConfig = {
-        var config = SimConfig.endless
-        config.succession!.span = 500
-        config.succession!.notice = 150
-        config.succession!.foresight = 220
-        config.succession!.heirIndex = 7
-        config.yolk = 120
-        config.environmentSupply = 6
-        config.latticeSpacing = 0.2
-        config.persistenceAfterDeath = 30
-        config.decayTime = 200
-        return config
-    }()
-
     private struct Passage: Sendable {
         var frames: [Frame] = [], nearest: [Double] = [], light: [SIMD3<Double>] = []
         /// When the lead passed on, and when the camera was there, in seconds of watching; and how often the founder had gone by the end.
@@ -32,9 +18,9 @@ import simd
     /// Watched as in the application, at two simulated seconds in each one, from before the first passing until some time after the second.
     private static let passage = Task.detached { () -> Passage in
         // The same life lived before tells when that is.
-        let twin = Organism(seed: 3, config: hasty)
+        let twin = Organism(seed: 3, config: .hastyEndless)
         while !twin.events.recent.contains(where: { $0.kind == .passing }), twin.tick < 25_000 { twin.advance(ticks: 100) }
-        let organism = Organism(seed: 3, config: hasty), observer = WorldObserver(), director = Director(seed: 5), dt = 1.0 / 30
+        let organism = Organism(seed: 3, config: .hastyEndless), observer = WorldObserver(), director = Director(seed: 5), dt = 1.0 / 30
         organism.advance(ticks: twin.tick - 800)
         var world = WorldView(observer.look(at: organism)), result = Passage(), known = Set(organism.events.recent.filter { $0.kind == .passing }.map(\.id)), last: CameraPose?
         for index in 0..<800 * 30 {
@@ -83,7 +69,7 @@ import simd
 
     /// What has withered away is no part of the body: neither does it make it larger, nor does the camera keep clear of it.
     @Test func whatHasWitheredIsNotThere() {
-        let organism = Organism(seed: 1, config: Self.hasty)
+        let organism = Organism(seed: 1, config: .hastyEndless)
         organism.advance(ticks: 14_000)
         let root = organism.branches[0]
         while root.isLiving || root.tissueRadius(at: 0.9 * root.length) > 0 || organism.witheringFront(on: root) < 10, organism.tick < 25_000 { organism.advance(ticks: 50) }
@@ -106,7 +92,7 @@ import simd
 
     /// Great limbs and what is rare count from the nearest leading axis. By generations all would be small and of one family after some passings.
     @Test func familiesCountFromTheLeadingAxes() {
-        let organism = Organism(seed: 1, config: Self.hasty)
+        let organism = Organism(seed: 1, config: .hastyEndless)
         organism.advance(ticks: 26_000)
         let world = WorldView(of: organism), great = world.regions.filter { $0.key.kind == .limb }
         #expect(organism.root.generation > 0)

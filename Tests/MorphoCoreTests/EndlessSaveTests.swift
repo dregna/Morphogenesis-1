@@ -1,25 +1,11 @@
 import Foundation
+import TestLives
 import Testing
 @testable import MorphoCore
 
 /// Lives without a centre, saved in the middle of what is new about them: limbs that outlast the one that bore them.
 @Suite struct EndlessSaveTests {
     typealias Mark = PersistenceTests.Record.Mark
-
-    /// In a hurry, so that the lead passes on several times in a life that a test can wait for.
-    static let hasty: SimConfig = {
-        var config = SimConfig.endless
-        config.succession!.span = 500
-        config.succession!.notice = 150
-        config.succession!.foresight = 220
-        config.succession!.heirIndex = 7
-        config.yolk = 120
-        config.environmentSupply = 6
-        config.latticeSpacing = 0.2
-        config.persistenceAfterDeath = 30
-        config.decayTime = 200
-        return config
-    }()
 
     /// What a passing goes through, by what can be seen of it from outside.
     enum Stage: String, CaseIterable {
@@ -54,7 +40,7 @@ import Testing
 
     /// Goes straight on, and is saved on the way.
     static let record = Shared { () -> Record in
-        let organism = Organism(seed: 1, config: hasty)
+        let organism = Organism(seed: 1, config: .hastyEndless)
         var files: [(tick: Int, stage: Stage, data: Data)] = [], marks: [Int: Mark] = [:], wanted: Set<Int> = []
         while organism.tick < end {
             organism.advance(ticks: 1)
@@ -152,7 +138,7 @@ import Testing
 
     @Test func theRulesOfSuchALifeAreCheckedAndComeBack() throws {
         try SimConfig.endless.validate()
-        try Self.hasty.validate()
+        try SimConfig.hastyEndless.validate()
         let standard = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Succession())) as! [String: Any]
         #expect(standard.count == Mirror(reflecting: Succession()).children.count)
         for (name, value) in standard {

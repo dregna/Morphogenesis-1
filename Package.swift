@@ -11,9 +11,11 @@ let package = Package(
         .target(name: "MorphoLive", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),
         .executableTarget(name: "Morphogenesis", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
         .executableTarget(name: "morpho-tool", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
-        .testTarget(name: "MorphoCoreTests", dependencies: ["MorphoCore"], resources: [.copy("Fixtures")]),
-        .testTarget(name: "CameraTests", dependencies: ["MorphoCore", "MorphoCamera"]),
-        .testTarget(name: "RenderTests", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),
-        .testTarget(name: "LiveTests", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
+        // Lives that several of the test targets watch.
+        .target(name: "TestLives", dependencies: ["MorphoCore"], path: "Tests/TestLives"),
+        .testTarget(name: "MorphoCoreTests", dependencies: ["MorphoCore", "TestLives"], resources: [.copy("Fixtures")]),
+        .testTarget(name: "CameraTests", dependencies: ["MorphoCore", "MorphoCamera", "TestLives"]),
+        .testTarget(name: "RenderTests", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "TestLives"]),
+        .testTarget(name: "LiveTests", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive", "TestLives"]),
     ]
 )

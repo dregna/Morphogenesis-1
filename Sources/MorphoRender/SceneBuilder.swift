@@ -66,7 +66,7 @@ public final class SceneBuilder {
         Self.inParallel(updated.count) { index in
             let front = organism.witheringFront(on: updated[index])
             updatedForms[index].front = Float(front)
-            updatedForms[index].room = Float(Self.roomToBreak(at: front, joints: updated[index].children.lazy.map { let child = organism.branch(id: $0)!; return (child.attachS, child.decay) }))
+            updatedForms[index].room = EndRoom(of: updated[index], front: front, in: organism)
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
             }
@@ -147,7 +147,7 @@ public final class SceneBuilder {
     /// Sheets of less vitality are looked at every time.
     private static let failing: Float = 0.3
 
-    /// Also the mothers whose girth depends on that of a changed child, see `carryStoutChildren`.
+    /// Also the mothers whose girth depends on that of a changed child, see `carryStoutChildren`, or the way in which their end is broken off.
     private func withThickenedMothers(_ changed: [Branch], in organism: Organism) -> [Branch] {
         let ids = Set(changed.map(\.id))
         var mothers: Set<BranchID> = []
@@ -155,7 +155,8 @@ public final class SceneBuilder {
             guard let id = branch.parent, !ids.contains(id) else { continue }
             let mother = organism.branch(id: id)!
             if forms[id]!.stoutChildren.contains(branch.id)
-                || branch.tissueRadius(at: 0) > mother.tissueRadius(at: branch.attachS) { mothers.insert(id) }
+                || branch.standingRadius(at: 0) > mother.standingRadius(at: branch.attachS)
+                || EndRoom.depends(on: branch, front: organism.witheringFront(on: mother)) { mothers.insert(id) }
         }
         return changed + mothers.sorted().map { organism.branch(id: $0)! }
     }
@@ -208,18 +209,5 @@ private struct UncheckedBuffer<Element>: @unchecked Sendable {
 
     init(_ buffer: UnsafeMutableBufferPointer<Element>) {
         base = buffer.baseAddress ?? UnsafeMutablePointer(bitPattern: 1)!
-    }
-}
-
-extension SceneBuilder {
-    /// See `LimbLife.room`. Half way to the next joint, so that it keeps the skin on which it lies; and on beyond it when what stands there is all but gone.
-    /// Once the front has gone over a joint, nothing is left there to keep.
-    static func roomToBreak(at front: Double, joints: some Sequence<(at: Double, decay: Double)>) -> Double {
-        let most = Branch.witheringReach
-        guard front > -most else { return most }
-        return joints.reduce(most) { room, joint in
-            let ahead = joint.at - front, half = min(ahead > 0 ? 0.5 * ahead : -ahead, most), gone = max((joint.decay - 0.85) / 0.15, 0)
-            return min(room, half + gone * gone * gone * (most - half))
-        }
     }
 }

@@ -12,7 +12,6 @@ import Foundation
 /// To change the format, raise `formatVersion` and let the types that changed read by
 /// `ByteReader.version`. Files of every earlier version must go on loading.
 public struct SaveFile {
-    ///
     /// 2: lives without a centre, see `SuccessionRecord`, and events of kind `passing`.
     public static let formatVersion = 2
 

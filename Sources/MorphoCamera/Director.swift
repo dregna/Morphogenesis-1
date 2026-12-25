@@ -219,7 +219,7 @@ public final class Director {
         }
         // When the lead passes on it looks at what it looks at for only as long as it takes to think of a way there.
         if shot.isStaying, shot.isOrdered != true, !state.holdsWhole, world.region(shot.key)?.isPassing != true,
-           world.regions.contains(where: { $0.isPassing && state.memory.visit($0.key) == nil }) {
+           world.regions.contains(where: { state.memory.awaits($0) }) {
             shot.stayTime = min(shot.stayTime, max(shot.elapsed + Self.forethought, 1))
         }
         shot.barrier = barrier(on: shot, from: shot.along, in: world)
@@ -304,6 +304,10 @@ public final class Director {
         }
         state.plan = plan
         guard plan.stage == .ready, let shot = plan.shot, state.shot.map({ isOver($0) }) ?? true || plan.isOrdered && state.isOrdered else { return }
+        if !plan.isOrdered, !plan.isDetour, world.region(shot.key)?.isPassing != true, plan.failed.contains(.observe) || plan.behaviour == .observe {
+            // It looked for a view of a passing, and found none.
+            for region in world.regions where state.memory.awaits(region) { state.memory.miss(region.key) }
+        }
         begin(shot, in: world, body, isDetour: plan.isDetour)
     }
 

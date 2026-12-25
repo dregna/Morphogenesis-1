@@ -22,7 +22,25 @@ extension Branch {
     }
 
     /// So far ahead of its front withering can be seen in the tissue.
-    public static let witheringReach = 16.0
+    public static let witheringReach = 28.0
+
+    /// How far it has decayed as observers were last told, see `Organism.changedBranches`.
+    public var reportedDecay: Double { Double(reported[4]) / 5 }
+
+    /// Whether it has taken over the lead from the limb on which it stands, which gives way and leaves nothing beyond it.
+    public var isHeirOfItsMother: Bool { succeeds }
+
+    /// How much of its girth goes on in the limb that bears it, beyond the joint: less as the front of withering comes near, if it is the heir.
+    public var shareBeyondJoint: Double { succeeds && hasSuccession ? Surface.shareBeyondFork(-rear) : 1 }
+
+    /// The radius that the limb has at `s` where nothing withers or decays.
+    public func soundRadius(at s: Double) -> Double { taper.radius(at: s) }
+
+    /// Further ahead of the front than this, `standingRadius` is `tissueRadius`.
+    public static let wallReach = Surface.wallReach
+
+    /// The radius of its skin at `s`: that of the tissue, but at an end that withers from behind that of the hollow wall, which is as wide as ever.
+    public func standingRadius(at s: Double) -> Double { hasSuccession ? surface.standingRadius(at: s) : surfaceRadius(at: s) }
 
     /// The radius of the tissue at arc length `s`.
     public func tissueRadius(at s: Double) -> Double { surfaceRadius(at: s) }

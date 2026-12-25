@@ -1,25 +1,10 @@
 import Metal
+import MorphoCamera
+import TestLives
 import Testing
 import simd
 @testable import MorphoCore
 @testable import MorphoRender
-
-extension SimConfig {
-    /// A life without a centre in a hurry: the lead passes on several times in 3000 s. As in `EndlessSaveTests`.
-    static let hastyEndless: SimConfig = {
-        var config = SimConfig.endless
-        config.succession!.span = 500
-        config.succession!.notice = 150
-        config.succession!.foresight = 220
-        config.succession!.heirIndex = 7
-        config.yolk = 120
-        config.environmentSupply = 6
-        config.latticeSpacing = 0.2
-        config.persistenceAfterDeath = 30
-        config.decayTime = 200
-        return config
-    }()
-}
 
 extension RenderTests {
     /// While the lead passes on several times, heirs lose the limb on which they stood, and that one goes. What is drawn step by step is what a
@@ -86,18 +71,69 @@ extension RenderTests {
         #expect(organism.branch(id: 0) == nil)
     }
 
+    /// What is drawn of an end that withers: a stout wall, unevenly broken off, and hollow; not a horn, and not a clean cut.
+    @Test(.enabled(if: hasGPU, noGPU)) func theWitheredEndIsAHollowStump() throws {
+        let reader = try SkinReader(device: #require(MTLCreateSystemDefaultDevice())), renderer = reader.renderer
+        renderer.profile = .interactive
+        var seen = 0
+        for seed in [UInt64](1...3) {
+            let organism = grown(seed: seed, to: 1100, config: .hastyEndless)
+            while organism.time < 2600 {
+                organism.advance(ticks: 600)
+                for limb in organism.branches where limb.parent == nil {
+                    let front = organism.witheringFront(on: limb)
+                    // The last of a limb, and the horn of a seed, are thin in themselves.
+                    guard front > (limb.forebear == nil ? 30 : 3), min(limb.length, limb.stump ?? .infinity) - front > 35 else { continue }
+                    try renderer.apply(SceneBuilder().delta(from: organism))
+                    let there = limb.sample(at: front + 5), aside = there.frame.normal
+                    let pose = CameraPose(position: there.position + 40 * aside, forward: -aside, up: there.frame.tangent, fovY: 0.6, focusDistance: 40, aperture: 0)
+                    let frame = renderer.view(pose, simTime: organism.time, x: 0, y: 0, width: 1920, height: 1080).0
+                    let stored = try #require(renderer.store.limb(limb.id)), spacing = limb.nodeSpacing
+                    let piece = SurfacePiece(limb: UInt32(stored.index), kind: SurfacePiece.tube, from: Float(max(front - 2, 0) / spacing), to: Float((front + 34) / spacing))
+                    let skin = try reader.read([(stored, piece)], level: 7, rows: 180, frame: frame)[0]
+                    let course = stride(from: max(front - 2, 0), through: front + 40, by: 0.2).map { (s: $0, place: limb.sample(at: $0).position) }
+                    /// Along the limb, and how far out as a share of its full girth there.
+                    func place(_ vertex: SkinReader.Vertex) -> (s: Double, out: Double) {
+                        let point = SIMD3<Double>(vertex.place) + pose.position, near = course.min { simd_distance_squared($0.place, point) < simd_distance_squared($1.place, point) }!
+                        return (near.s, simd_distance(near.place, point) / limb.soundRadius(at: near.s))
+                    }
+                    var rims: [(s: Double, out: Double)] = [], hollow = 0
+                    for column in stride(from: 0, to: skin.columns, by: 4) {
+                        let places = (0...skin.rows).map { place(skin[$0, column]) }, rim = places.filter { $0.out > 0.08 }.min { $0.s < $1.s }!
+                        rims.append(rim)
+                        // Inside of it there is more of the wall, that goes in toward the middle.
+                        if places.contains(where: { $0.s > rim.s + 1 && $0.out < 0.4 * rim.out }) { hollow += 1 }
+                    }
+                    seen += 1
+                    let outs = rims.map(\.out), ends = rims.map(\.s)
+                    let girth: Double = outs.reduce(0, +) / Double(outs.count), depth: Double = ends.max()! - ends.min()!
+                    #expect(girth > 0.55, "seed \(seed) at \(organism.time) s ends in \(girth) of its girth")
+                    #expect(depth > 1.5, "seed \(seed) at \(organism.time) s is cut off within \(depth)")
+                    #expect(2 * hollow > rims.count, "seed \(seed) at \(organism.time) s is hollow in \(hollow) of \(rims.count)")
+                }
+            }
+        }
+        #expect(seen >= 5, "\(seen)")
+    }
+
     /// The withered end is broken off where nothing needs its skin, and that comes and goes gradually.
     @Test func theEndHasRoomToBreak() {
-        func room(_ front: Double, _ joints: (at: Double, decay: Double)...) -> Double { SceneBuilder.roomToBreak(at: front, joints: joints) }
-        #expect(room(40) == 16)
-        #expect(room(40, (60, 0)) == 10)
-        #expect(room(40, (60, 1)) == 16)
+        func room(_ front: Double, _ joints: (at: Double, decay: Double)...) -> SIMD8<Float> {
+            EndRoom(front: front, radius: 100, joints: joints.map { .init(at: $0.at, angle: .pi / 2, decay: $0.decay) }).values
+        }
+        let most = Float(EndRoom.deepest)
+        #expect(room(40) == SIMD8(repeating: most))
+        // Under a joint the skin stays, and on the other side it need not.
+        #expect(room(40, (60, 0))[2] == 10 && room(40, (60, 0))[6] == most && room(40, (44, 0))[2] == 2)
+        #expect(room(40, (60, 1)) == SIMD8(repeating: most))
         // Over what stood there once the front has gone long ago.
-        #expect(room(40, (10, 0)) == 16)
-        #expect(room(40, (10, 0), (48, 0)) == 4)
+        #expect(room(40, (10, 0)) == SIMD8(repeating: most))
+        #expect(room(40, (10, 0), (48, 0))[2] == 4)
         let passing = stride(from: 30.0, through: 90, by: 0.1).map { room($0, (at: 60, decay: 0)) }
-        #expect(passing.min()! < 0.1)
-        #expect(zip(passing, passing.dropFirst()).allSatisfy { abs($0 - $1) < 0.11 })
+        #expect(passing.map { $0[2] }.min()! < 0.1)
+        #expect(zip(passing, passing.dropFirst()).allSatisfy { simd_reduce_max(simd_abs($0 - $1)) < 0.11 })
+        // A thin limb has a short break.
+        #expect(EndRoom(front: 40, radius: 1, joints: []).values.max() < 3)
     }
 
     /// The end that withers is told apart by place, and only in lives that have one.

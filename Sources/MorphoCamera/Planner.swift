@@ -21,8 +21,8 @@ struct Planner {
     private static let near: [Behaviour] = [.approach, .follow, .traverse, .observe, .microscopic, .discover]
 
     private var isInside: Bool { time < insideUntil && !hasPassingToSee }
-    /// The lead passes on once in a long while. For that it leaves everything else, the inside too.
-    private var hasPassingToSee: Bool { world.regions.contains { $0.isPassing && memory.visit($0.key) == nil } }
+    /// For that it leaves the inside too.
+    private var hasPassingToSee: Bool { world.regions.contains { memory.awaits($0) } }
     /// The young are looked at as a whole, from outside: one founder, and what it has borne so far.
     private var seesOnlyTheWhole: Bool { world.isYoung && world.founders == 1 && simd_distance(body.position, world.center) > world.radius }
     /// Whether what is in view is so small that nothing tells how large it is.
@@ -89,7 +89,7 @@ struct Planner {
                 interest.reason = memory.change(of: world) > 0.35 ? "it has changed as a whole" : hasBeenInside ? "after a long stay inside" : "to see it as a whole again"
             }
             interest.value *= exp(0.35 * random.gaussian())
-            if region.isPassing, behaviour == .observe, memory.visit(region.key) == nil { interest.value += 100 }
+            if behaviour == .observe, memory.awaits(region) { interest.value += 100 }
             found.append(.init(key: region.key, interest: interest.value, reason: interest.reason, size: size(of: region, for: behaviour, &random), turn: random.range(0, 2 * .pi)))
         }
         guard !found.isEmpty else { return fail(&plan) }

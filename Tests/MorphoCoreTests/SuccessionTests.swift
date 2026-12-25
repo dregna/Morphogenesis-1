@@ -225,7 +225,8 @@ struct SuccessionTests {
                 #expect(standing <= length[branch.id, default: .infinity])
                 length[branch.id] = standing
                 // The base is whole for as long as more than a third stands.
-                let sound = Surface(taper: branch.taper, hasHorn: branch.surface.hasHorn, decay: 0, rear: branch.rear, worn: branch.surface.worn)
+                let sound = Surface(taper: branch.taper, hasHorn: branch.surface.hasHorn, decay: 0, rear: branch.rear, worn: branch.surface.worn,
+                                    isSeedling: branch.surface.isSeedling)
                 if standing > 0.36 * branch.length {
                     #expect(branch.surfaceRadius(at: 0) > 0.98 * sound.radius(at: 0), "limb \(branch.id) thins all over")
                 }

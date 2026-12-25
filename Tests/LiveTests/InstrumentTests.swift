@@ -1,6 +1,7 @@
 import Foundation
 import MorphoCamera
 import MorphoRender
+import TestLives
 import Testing
 import simd
 @testable import MorphoCore
@@ -236,10 +237,7 @@ import simd
 
     /// In a life without a centre what bore the living has long withered away, and may stand between limbs that are still there. The way leads through both.
     @Test func theWayBackLeadsPastWhatHasWitheredAway() throws {
-        var config = SimConfig.endless
-        (config.succession!.span, config.succession!.notice, config.succession!.foresight, config.succession!.heirIndex) = (500, 150, 220, 7)
-        (config.yolk, config.environmentSupply, config.latticeSpacing, config.persistenceAfterDeath, config.decayTime) = (120, 6, 0.2, 30, 200)
-        let organism = Organism(seed: 1, config: config)
+        let organism = Organism(seed: 1, config: .hastyEndless)
         while organism.branch(id: 0) != nil, organism.time < 3500 { organism.advance(ticks: 500) }
         organism.advance(ticks: 500)
         try #require(organism.branch(id: 0) == nil)

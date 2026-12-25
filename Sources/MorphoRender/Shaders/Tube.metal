@@ -12,6 +12,8 @@ SurfacePoint tubePoint(Limbs limbs, Limb limb, float u, uint column, uint level)
     point.forth = normalize(corner.here.first);
     point.coverage = corner.coverage;
     point.skin = { float2(cos(corner.angle), sin(corner.angle)), corner.along, corner.radius };
+    // The pattern goes on over the rim as it was, and has no strands of no width where all of it draws together.
+    if (corner.withered > 0) point.skin.radius = max(corner.sunk > 0 ? corner.here.radius : corner.radius, 0.3f);
     point.age = ageAt(limbs, limb, u);
     return point;
 }
@@ -30,6 +32,13 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     // Not quite 0 at the end, where all strands meet.
     point.skin.radius = max(dome.radius * cos(angle), 0.05f * corner.radius);
     point.skin.along += (looksBack ? -1 : 1) * dome.radius * (angle - dome.slope);
+    float fallen = looksBack ? fallenAt(lifeOf(limb.record, limbs.frame)) : 0;
+    if (fallen > 0) {
+        // Once the wall in which it stood has gone, its round base sinks in, until one looks into a hollow.
+        float3 axis = dome.axis;
+        point.place -= 2 * fallen * dot(point.place - corner.here.place, axis) * axis;
+        point.normal = normalize(mix(point.normal, 2 * dot(point.normal, axis) * axis - point.normal, smoothstep(0.2f, 0.8f, fallen)) + 1e-3f * axis);
+    }
     return point;
 }
 
@@ -39,7 +48,22 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
     Limb limb = limbAt(limbs, piece.limb);
     float along = float(row) / float(grid.rows);
     if (piece.kind == pieceCap) return capPoint(limbs, limb, piece, row, column, grid);
-    if (piece.kind == pieceCollar && row < grid.rows) return collarPoint(limbs, limb, piece.to, collar, row, column, grid);
+    if (piece.kind == pieceCollar && row < grid.rows) {
+        SurfacePoint point = collarPoint(limbs, limb, piece.to, collar, row, column, grid);
+        float merged = mergedAt(lifeOf(limb.record, limbs.frame));
+        if (merged > 0) {
+            // Where the axis that bore an heir is broken off, the heir is a tube down to its very end.
+            SurfacePoint plain = tubePoint(limbs, limb, piece.to * along, column, grid.level);
+            point.place = mix(point.place, plain.place, merged);
+            point.normal = normalize(mix(point.normal, plain.normal, merged) + 1e-6f * plain.normal);
+            point.forth = normalize(mix(point.forth, plain.forth, merged) + 1e-6f * plain.forth);
+            point.coverage = mix(point.coverage, plain.coverage, merged);
+            point.skin = { normalize(mix(point.skin.bearing, plain.skin.bearing, merged) + 1e-6f), mix(point.skin.along, plain.skin.along, merged), mix(point.skin.radius, plain.skin.radius, merged) };
+            point.age = mix(point.age, plain.age, merged);
+            point.hostShare *= 1 - merged;
+        }
+        return point;
+    }
     // Neither end is a computed place, which must be the same for both neighbours.
     return tubePoint(limbs, limb, row == grid.rows ? piece.to : mix(piece.from, piece.to, along), column, grid.level);
 }
@@ -213,10 +237,10 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     Weave own, other;
     if (in.hostShare < 1) {
         float aperture = poreAperture(limb, skin.radius, in.age, frame, look) * opened(in.swell.x), withered = hasWithered ? witheredAt(lifeOf(limb, frame).front, skin.along) : 0;
-        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * withered * smoothstep(0.0f, 0.5f, skin.radius / look.poreGirth), 1.0f);
+        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * smoothstep(0.0f, 0.6f, withered) * smoothstep(0.0f, 0.5f, skin.radius / look.poreGirth), 1.0f);
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, aperture, limb.seed, look);
         tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
-        if (hasWithered && withered > 0) tissue = whereWithered(tissue, withered, look);
+        if (hasWithered && withered > 0) tissue = whereWithered(tissue, own, withered, look);
         rise = own.slope * across;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -226,11 +250,11 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float ax = dfdx(hostSkin.along), ay = dfdy(hostSkin.along);
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
         float aperture = poreAperture(host, hostSkin.radius, in.hostAge, frame, look) * opened(in.swell.y), withered = hasWithered ? witheredAt(lifeOf(host, frame).front, hostSkin.along) : 0;
-        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * withered * smoothstep(0.0f, 0.5f, hostSkin.radius / look.poreGirth), 1.0f);
+        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * smoothstep(0.0f, 0.6f, withered) * smoothstep(0.0f, 0.5f, hostSkin.radius / look.poreGirth), 1.0f);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       aperture, host.seed, look);
         Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
-        if (hasWithered && withered > 0) below = whereWithered(below, withered, look);
+        if (hasWithered && withered > 0) below = whereWithered(below, other, withered, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
@@ -267,6 +291,12 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     key.share *= 1 - 0.6f * touch;
     tissue.emission *= 1 - 0.7f * touch;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
+    if (hasWithered) {
+        // Where an end is dull nothing glitters, not even an edge on which the skin turns over: no more light comes from it than from what is matt. Nor where
+        // the skin is drawn together so closely that what lies between its corners is no place on the limb.
+        float front = lifeOf(limb, frame).front;
+        if (front > -witheringReach && (witheredAt(front, skin.along) > 0.3f || skin.along > tipOf(limb, frame) + 1)) color = min(color, 4 * min(tissue.albedo, 0.3f) + min(tissue.emission, 0.3f));
+    }
     return float4(sound(throughAir(color, in.place, frame, look)), 1);
 }
 

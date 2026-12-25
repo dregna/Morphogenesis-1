@@ -29,7 +29,7 @@ public struct WorldView: Sendable {
     let tree: SolidTree
     let roadmap: Roadmap
 
-    /// Takes some tens of milliseconds for a grown organism, so do it off the thread that draws.
+    /// Takes about a tenth of a second for a grown organism, and up to a quarter where the processor is busy (of that `coils` 1 ms, `vaults` 3 to 7), so do it off the thread that draws.
     public init(_ sample: WorldSample) {
         (time, tick, revision, events) = (sample.time, sample.tick, sample.revision, sample.events)
         let tree = SolidTree(Self.solids(of: sample))

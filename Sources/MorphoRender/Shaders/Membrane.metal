@@ -846,17 +846,21 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
         // They belong to the sides of the sheet, whichever of these one looks at.
         float3 own = unit(in.normal, view);
         float worn = saturate(sheet.state.perforation + sheet.state.tear);
+        // In full light the sheet itself is bright already. The brighter it is, the less light the leaves add.
+        float held = 1 / (1 + 5 * max(dot(seen, 0.333f) - 0.45f, 0.0f));
+        // Where the lace stands open one is to see through it: only the veins of the others cross there.
+        float shut = 1 - 0.85f * film.open;
         float3 glow = sound(throughAir(faintEmber(in.hue, look) * (0.22f * rimHeat(sheet, look) + 1.5f * in.heat), in.place, frame, look));
         for (int i = 0; i < 2; i++) {
             float height = apart * (i == 0 ? 1.0f : -1.618f);
             float3 way = toLeaf(view * -1, own, height);
             Leaf leaf = leafAt(sheet, in.rest + way, i == 0 ? 1.618f : 2.618f, 21 + uint(i), worn, look, lace);
             bool isNear = isBefore(way, view * -1);
-            float dense = look.filmDensity * (0.02f + 0.30f * leaf.cloud) + 2.2f * leaf.vein, part = leaves * (1 - leaf.open) * (1 - exp(-dense / slant));
+            float dense = (look.filmDensity * (0.02f + 0.30f * leaf.cloud) + 2.2f * leaf.vein * mix(1.0f, leaf.vein, film.open)) * shut, part = leaves * (1 - leaf.open) * (1 - exp(-dense / slant));
             // The far one is hidden by cords, and by what the sheet lies against.
             if (!isNear) part *= (1 - film.firm * (1 - film.lost)) * (behind > 0 ? smoothstep(0.0f, 2 * length(way), behind) : 0);
             // Veins are paler than film. Of what reaches the far one most has passed through the others, and is warmer for it.
-            float3 light = seen * (0.62f + 1.0f * leaf.vein) * (isNear ? 1.0f : 0.9f);
+            float3 light = seen * (0.62f + 1.0f * leaf.vein) * (isNear ? 1.0f : 0.9f) * held;
             // Something of the light that is in the sheet collects between the leaves, and is seen on the inner side of the far one.
             if (!isNear) light += glow * (0.35f + 1.3f * leaf.vein) * leaf.cloud;
             Veil other = { light * part, part * mix(look.stain.rgb, float3(1), part) };

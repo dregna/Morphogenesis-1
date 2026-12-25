@@ -223,7 +223,7 @@ public struct LookConfig: Codable, Equatable {
         /// Strength of the light that is seen from close by between the finest fibres.
         public var glimmer: Float = 0.6
         /// Strength of the slow wave of light that goes beneath the skin as a limb breathes.
-        public var undertow: Float = 1.8
+        public var undertow: Float = 0.7
 
         public init() {}
     }

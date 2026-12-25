@@ -138,6 +138,8 @@ The question was no longer what a still picture lacks, but what happens when the
 
 **First try:** whether a level is there was decided a little too late: where the nets begin, 3 % of all places leapt within one hundredth of the way. No film had shown it. A test did, and now each level is let in from nothing.
 
+**After a second look:** beside each strand a strip was left with nothing on it, a tenth of the picture wide at the end of the way. There one now looks on what lies below: a deeper strand, or the nets. The nets themselves were torn along one line of every limb, where the angle about it begins anew, and now close there.
+
 **Seen on film:** whole limb, ridges, bundles, fibres, nets, nets within nets, in one move from 14 units to 0.06 across, without a step from one frame to the next. The best of it is that the light lies always one layer further down.
 
 **Not reached:** where fibres of two sizes are in the picture at once they are alike in kind; it is more of the same matter, not a surprise at each level. Threads stand only on the outermost skin.
@@ -150,9 +152,11 @@ The question was no longer what a still picture lacks, but what happens when the
 
 **Changed:** breathing has come apart from the crests of light. A place takes in for two fifths of the way from one crest to the next and lets go over the rest, 28 s in all, each place in its own time. At the most a limb swells by 4.5 % of its girth (`skin.swell`); where it leaves its host and at its end it holds still. As each breath begins a wide soft light wells up beneath the skin (`glow.undertow`) and goes the way of the crests, through gaps more than through strands.
 
-**Does the rest stand that?** Collars were measured while host and limb breathe out of step, by the same limits as at rest. The camera keeps clear of tissue at rest and may come as near as 0.056 units, which is less than a stout limb swells. So near an eye it swells by no more than a quarter of the room there is. Collars of a host that swells are no longer left out at the edge of the picture.
+**After a second look:** with the girth the count of strands had changed as well, so that with every breath the pattern slid and went over into another. All that is drawn on the skin now goes by the girth at rest. And the light had been a flare that turned the whole limb amber within four seconds. It is less than half as strong now and takes ten seconds to rise.
 
-**Seen on film:** one is not sure that the wall moved until the light has gone by. **Not reached:** in full light the wave is faint, it belongs to limbs that lie partly in shade.
+**Does the rest stand that?** Collars were measured while host and limb breathe out of step, by the same limits as at rest. Of eight older bodies one breaks them, seed 4 at 6000 s: there one collar among the 200 stoutest folds while its host swells, 17 where 16 are allowed, and 16 are folded at rest. Sheets come out of a swollen limb without a gap. The camera keeps clear of tissue at rest and may come as near as 0.056 units, which is less than a stout limb swells. So near an eye it swells by no more than a quarter of the room there is. Collars of a host that swells are no longer left out at the edge of the picture.
+
+**Seen on film:** one is not sure that the wall moved until the light has gone by. **Not reached:** in full light the wave is hardly to be seen, it belongs to limbs that lie partly in shade.
 
 ![The breathing wall](review/7-breathing.jpg)
 
@@ -162,7 +166,9 @@ The question was no longer what a still picture lacks, but what happens when the
 
 **Changed:** the film of a sheet has three leaves with room between them, each with veins, windows and cells of a size of its own (`sheets.leafDepth`). Each is looked up where the line of sight really meets it, so they pass by each other as the eye moves aside, and they are laid over each other in the order in which they lie, from either side. At the margin, on the limb and on edge they are one. Where sheets are, how many and how large was not touched.
 
-**Seen on film:** three nets drift through each other in one fan, and where another sheet or a limb lies behind it is a fourth and a fifth. Windows line up and close again. **Not reached:** the leaves lie close together, so this is a view from near; from a distance a fan is a little richer and no more. Great veils one behind another in dark water need more and larger sheets, which is growth.
+**After a second look:** leaves had closed the windows through which one saw dark water, and made a lit fold whiter still. Where the lace is open only the veins of the other leaves cross now, and the brighter the sheet is lit, the less light they add.
+
+**Seen on film:** three nets drift through each other in one fan, and where another sheet or a limb lies behind it is a fourth and a fifth. Windows line up and close again. **Not reached:** the firm lace of a lit fold is still nearly white, as it was before. The leaves lie close together, so this is a view from near; from a distance a fan is a little richer and no more. Great veils one behind another in dark water need more and larger sheets, which is growth.
 
 ![Veils, before and after](review/8-veils.jpg)
 

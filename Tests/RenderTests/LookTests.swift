@@ -700,12 +700,12 @@ extension RenderTests {
         // In beats, 40 of them.
         let step: Float = 0.002
         let places = (0..<steps).map { SIMD4(83, Float($0) * step, 0, 0) }
-        let found = try work(out: "found = float2(breathAt(p.x, int(p.y), fract(p.y), look), undertowAt(p.x, int(p.y), fract(p.y), look));", for: places)
+        let found = try work(out: "found = float2(breathAt(p.x, int(p.y), fract(p.y), look), lightAt(p.x, int(p.y), fract(p.y), look).y);", for: places)
         let breaths = found.map(\.x), waves = found.map(\.y)
         #expect(breaths.allSatisfy { (0...1).contains($0) } && waves.allSatisfy { (0...1).contains($0) })
         let fastest = zip(breaths, breaths.dropFirst()).map { abs($0 - $1) }.max()! / step * perSecond
         #expect(fastest < 0.15, "\(fastest) of a full breath per second")
-        #expect(zip(waves, waves.dropFirst()).allSatisfy { abs($0 - $1) / step * perSecond < 0.4 })
+        #expect(zip(waves, waves.dropFirst()).allSatisfy { abs($0 - $1) / step * perSecond < 0.16 })
         // Each beat has its whole breath and its light, none weaker than half and two fifths.
         for beat in 0..<39 {
             let some = beat * 500..<(beat + 1) * 500

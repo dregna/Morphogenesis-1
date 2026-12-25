@@ -167,16 +167,19 @@ float crestPhase(float path, float beatPart, constant LookUniforms &look) {
     return beatPart - way / look.crestSpacing;
 }
 
+/// `crestAt` where a crest is `part` of the way to the next one past, and `chance` is its own.
+float crestOf(float part, float chance, constant LookUniforms &look) {
+    float behind = part * look.crestSpacing, strength = 0.12f + 0.88f * chance * chance * chance;
+    // A soft head, and a tail that dies away before the next one comes.
+    return strength * 1.4f * smoothstep(0.0f, 0.8f * look.crestLength, behind) * exp(-behind / look.crestLength) * smoothstep(0.0f, 0.2f, 1 - part);
+}
+
 /// A crest of energy, where one passes. They set out from the root one after another, most of them
 /// faint, and all limbs see the same ones, each when it gets there.
 /// `beat` and `beatPart` are those of `FrameUniforms`.
 float crestAt(float path, int beat, float beatPart, constant LookUniforms &look) {
-    float phase = crestPhase(path, beatPart, look);
-    float whole = floor(phase), behind = (phase - whole) * look.crestSpacing;
-    float chance = fractions(scatter(uint(beat) + uint(int(whole)), 31)).x, strength = 0.12f + 0.88f * chance * chance * chance;
-    // A soft head, and a tail that dies away before the next one comes.
-    return strength * 1.4f * smoothstep(0.0f, 0.8f * look.crestLength, behind) * exp(-behind / look.crestLength)
-        * smoothstep(0.0f, 0.2f, 1 - phase + whole);
+    float phase = crestPhase(path, beatPart, look), whole = floor(phase);
+    return crestOf(phase - whole, fractions(scatter(uint(beat) + uint(int(whole)), 31)).x, look);
 }
 
 /// Tissue takes in what a crest brings, and lets it go again: it swells for two fifths of the way to the next crest, and sinks back over the
@@ -189,10 +192,8 @@ float breathAt(float path, int beat, float beatPart, constant LookUniforms &look
 }
 
 /// The light that wells up beneath the skin as a breath begins, wide and soft: a slow wave that goes the way of the crests. 0 to 1.
-float undertowAt(float path, int beat, float beatPart, constant LookUniforms &look) {
-    float phase = crestPhase(path, beatPart, look), whole = floor(phase), part = phase - whole;
-    float deep = 0.4f + 0.6f * fractions(scatter(uint(beat) + uint(int(whole)), 31)).x;
-    return deep * smoothstep(0.0f, 0.15f, part) * exp(-max(part - 0.15f, 0.0f) / 0.13f) * (1 - smoothstep(0.5f, 1.0f, part));
+float undertowOf(float part, float chance) {
+    return (0.4f + 0.6f * chance) * smoothstep(0.0f, 0.36f, part) * (1 - smoothstep(0.36f, 1.0f, part));
 }
 
 /// What a place of a limb has of one of these waves, by both ways while its way changes.
@@ -200,10 +201,18 @@ float undertowAt(float path, int beat, float beatPart, constant LookUniforms &lo
     ((limb).past > 0 ? mix(wave(wayNow(limb, along) + (further), frame.beat, frame.beatPart, look), wave(wayBefore(limb, along) + (further), frame.beat, frame.beatPart, look), (limb).past) \
                      : wave(wayNow(limb, along) + (further), frame.beat, frame.beatPart, look))
 
+/// `crestOf` and `undertowOf` in one: both go by the same crest, and every pixel of skin asks for both.
+float2 lightAt(float path, int beat, float beatPart, constant LookUniforms &look) {
+    float phase = crestPhase(path, beatPart, look), whole = floor(phase), part = phase - whole;
+    float chance = fractions(scatter(uint(beat) + uint(int(whole)), 31)).x;
+    return { crestOf(part, chance, look), undertowOf(part, chance) };
+}
+
 /// `flow` with the light that passes there.
 Flow wavesOn(Flow flow, LimbFlow limb, float along, constant FrameUniforms &frame, constant LookUniforms &look) {
-    flow.crest = onBothWays(crestAt, limb, along, 0);
-    flow.undertow = onBothWays(undertowAt, limb, along, 0);
+    float2 light = onBothWays(lightAt, limb, along, 0);
+    flow.crest = light.x;
+    flow.undertow = light.y;
     return flow;
 }
 
@@ -299,12 +308,13 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     tissue.emission = emberColor(strength, hue, look) * shown;
     // The wave beneath the skin shines through strands and gaps alike, most where tissue is thin.
     float below = look.undertow * flow.undertow * flow.power * (1 - dying);
-    tissue.emission += below * faintEmber(hue, look) * (0.09f + 0.12f * (1 - crest) + 0.95f * weave.inside * (1 - 0.4f * down) + 0.9f * weave.glint);
+    float3 faint = faintEmber(hue, look);
+    tissue.emission += below * faint * (0.09f + 0.12f * (1 - crest) + 0.95f * weave.inside * (1 - 0.4f * down) + 0.9f * weave.glint);
     // Even where nothing glows, light that got in elsewhere comes back warm.
     float3 stray = mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
     if (look.variety > 0) stray = mix(stray, livingColor(hue, look), 0.6f * look.variety);
     tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
     // From close by one sees the light itself between the finest fibres.
-    tissue.emission += weave.glint * (look.glimmer * (0.4f + 0.6f * life.vigor) * (1 - dying) * faintEmber(hue, look) + 0.35f * emberColor(inside, hue, look));
+    if (weave.glint > 0) tissue.emission += weave.glint * (look.glimmer * (0.4f + 0.6f * life.vigor) * (1 - dying) * faint + 0.35f * emberColor(inside, hue, look));
     return tissue;
 }

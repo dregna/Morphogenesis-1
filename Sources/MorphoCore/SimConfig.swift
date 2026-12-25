@@ -221,8 +221,7 @@ public struct SimConfig: Codable, Equatable {
     /// Age of the organism at which nothing of that is left, in lengths grown at the standard velocity.
     public var youth: Double?
 
-    /// How the lead passes on and the oldest withers, so that nothing lasts for ever. Nil for lives with one trunk. In the making:
-    /// such lives cannot be saved yet.
+    /// How the lead passes on and the oldest withers, so that nothing lasts for ever. Nil for lives with one trunk.
     public var succession: Succession?
 
     /// A life without a centre, see `Succession`.

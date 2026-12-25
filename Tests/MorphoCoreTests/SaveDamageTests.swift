@@ -77,7 +77,7 @@ import Testing
         let file = await Self.file.value
         #expect(failure(Data("seed: 1, or something of that kind".utf8)) == .corrupt("not a save file"))
         #expect(failure(Data(repeating: 0, count: 100_000)) == .corrupt("not a save file"))
-        for version: UInt8 in [2, 200] {
+        for version: UInt8 in [UInt8(SaveFile.formatVersion) + 1, 200] {
             var later = file
             later[8] = version
             #expect(failure(later) == .newerVersion(Int(version)))
@@ -181,7 +181,7 @@ import Testing
             for _ in 0..<2 {
                 changed[Int(random.next() % UInt64(content.count))] = UInt8(truncatingIfNeeded: random.next())
             }
-            var reader = ByteReader(changed, version: 1)
+            var reader = ByteReader(changed, version: SaveFile.formatVersion)
             guard let organism = try? Organism(reading: &reader) else { continue }
             accepted += 1
             organism.advance(ticks: 32)

@@ -127,7 +127,7 @@ struct Centreline: Equatable {
         let marks = 0..<(count - 1) / Self.stride + 1
         stations = try marks.map { _ in
             let position = try reader.vector3()
-            try reader.require(simd_reduce_max(simd_abs(position)) <= Plausible.extent, "position")
+            try reader.require(simd_reduce_max(simd_abs(position)) <= Plausible.distance, "position")
             return Station(position: position, frame: try Frame(reading: &reader))
         }
         stationBirths = try marks.map { _ in try reader.double() }

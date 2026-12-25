@@ -87,6 +87,7 @@ struct InterestModel {
             return event.membrane?.change == .formed ? "a web is forming" : event.membrane?.change == .torn ? "a web has torn" : "a web is lost"
         case .fan: return event.fan?.change == .formed ? "a fan is opening" : event.fan?.change == .torn ? "a fan has torn" : "a fan is lost"
         case .death: return "a limb has died"
+        case .passing: return "the lead has passed on"
         }
     }
 }

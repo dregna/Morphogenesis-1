@@ -243,7 +243,7 @@ import Testing
             "taperingCoefficient", "symmetryTendency", "spatialSensitivity", "energyCollection", "maintenanceCost",
             "membraneFormation", "membraneElasticity", "mutationProbability", "regenerationTendency", "longevity"])
         #expect(names(BioEvent.Kind.self) == ["branch", "mutation", "regeneration", "collapse", "lineage", "dormancy",
-                                              "awakening", "fusion", "membrane", "death", "fan"])
+                                              "awakening", "fusion", "membrane", "death", "fan", "passing"])
         #expect(names(BioEvent.MembraneChange.Change.self) == ["formed", "torn", "lost"])
         #expect(names(LifeState.self) == ["embryonic", "growing", "exploratory", "mature", "structural", "dormant",
                                           "senescent", "dead", "decaying", "regenerating"])

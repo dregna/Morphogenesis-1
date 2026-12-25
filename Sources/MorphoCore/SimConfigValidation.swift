@@ -65,6 +65,17 @@ extension SimConfig {
         ("fanCost", \.fanCost, 0...1e6),
     ]
 
+    private static let successionLimits: [(name: String, field: KeyPath<Succession, Double>, range: ClosedRange<Double>)] = [
+        ("span", \.span, 1...1e9),
+        ("notice", \.notice, 0...1e9),
+        ("foresight", \.foresight, 0...1e9),
+        ("pace", \.pace, 0...100),
+        ("stride", \.stride, 1e-3...100),
+        ("tenure", \.tenure, 1e-3...1e3),
+        ("favour", \.favour, 0...1e6),
+        ("haste", \.haste, 1e-3...1e3),
+    ]
+
     /// Throws `SaveError.corrupt` with the name of a value that no organism can live with.
     /// Worth asking before one is grown from a file that somebody wrote by hand.
     public func validate() throws {
@@ -83,8 +94,18 @@ extension SimConfig {
         try require(youth.map((1e-6...1e9).contains) ?? true, "youth")
         // Neither says anything without the other.
         try require((youthfulSubstance == nil) == (youth == nil), "youth")
-        // Its state is not in the format yet.
-        try require(succession == nil, "succession")
+        if let succession {
+            for (name, value) in Mirror(reflecting: succession).children {
+                if let value = value as? Double { try require(abs(value) <= 1e9, "succession, \(name ?? "")") }
+            }
+            for limit in Self.successionLimits {
+                try require(limit.range.contains(succession[keyPath: limit.field]), "succession, \(limit.name)")
+            }
+            try require((1...1000).contains(succession.leaders), "succession, leaders")
+            try require((1...Self.lastThresholdIndex).contains(succession.heirIndex), "succession, heirIndex")
+            // No limb of such a life goes on for ever.
+            try require(founderReach == nil, "founderReach")
+        }
         try require((1...Self.lastThresholdIndex).contains(firstThresholdIndex), "firstThresholdIndex")
         try require((1...1_000_000).contains(structureInterval), "structureInterval")
         try require((1...1_000_000).contains(economyInterval), "economyInterval")
@@ -116,6 +137,8 @@ extension SimConfig {
             throw SaveError.corrupt("configuration")
         }
         self = config
+        // Nothing of their state is in earlier files.
+        try reader.require(config.succession == nil || reader.version >= 2, "configuration: succession")
         try validate()
     }
 }

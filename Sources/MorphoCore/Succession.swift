@@ -38,6 +38,25 @@ public struct Succession: Codable, Equatable {
 
     public init() {}
 
+    /// A saved life without one of the settings goes on with the value that this has here. So whoever adds one adds its line, and
+    /// lets it leave lives of before as they were.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, into field: inout T) throws {
+            field = try values.decodeIfPresent(T.self, forKey: key) ?? field
+        }
+        try read(.span, into: &span)
+        try read(.notice, into: &notice)
+        try read(.foresight, into: &foresight)
+        try read(.leaders, into: &leaders)
+        try read(.heirIndex, into: &heirIndex)
+        try read(.pace, into: &pace)
+        try read(.stride, into: &stride)
+        try read(.tenure, into: &tenure)
+        try read(.favour, into: &favour)
+        try read(.haste, into: &haste)
+    }
+
     /// The finer a limb, the sooner it is gone, and the longer it may stay.
     func notice(of scale: Double) -> Double { notice * scale * scale }
 
@@ -228,6 +247,7 @@ extension Organism {
                     (root.successor, root.stump) = (child.id, child.attachS)
                     (root.isCollapsing, root.haste) = (true, succession.haste)
                     events.record(.collapse, time: time, branch: root)
+                    events.record(.passing, time: time, branch: child)
                 } else {
                     for branch in branches where sideOf[branch.id] != child.id { branch.hasResigned = true }
                 }

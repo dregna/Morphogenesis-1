@@ -24,11 +24,6 @@ struct SuccessionTests {
         #expect(organism.stateDigest() == digest)
     }
 
-    /// Their state is not in the format yet, so they must be refused and not saved wrongly.
-    @Test func suchLivesAreNotSavedYet() {
-        #expect(throws: SaveError.self) { try SimConfig.endless.validate() }
-    }
-
     @Test func thereIsFoodEverywhere() {
         let environment = Environment(config: .endless), bounded = Environment(config: .standard)
         var richest = 0.0

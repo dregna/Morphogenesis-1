@@ -8,9 +8,11 @@ public struct BioEvent: Codable, Equatable, Sendable {
     public enum Kind: Int, Codable, CaseIterable, Sendable {
         case branch = 0, mutation = 1, regeneration = 2, collapse = 3, lineage = 4, dormancy = 5, awakening = 6, fusion = 7
         case membrane = 8, death = 9, fan = 10
+        /// The lead passes on: an heir is from now on what the body grows from, and the axis that bore it gives way.
+        case passing = 11
 
         /// How many there were in this version of the save format.
-        static func count(inVersion version: Int) -> Int { 11 }
+        static func count(inVersion version: Int) -> Int { version < 2 ? 11 : 12 }
     }
 
     /// What happened to a membrane or a fan.
@@ -119,7 +121,8 @@ public struct EventLog {
     }
 
     func digest(into digest: inout StateDigest) {
-        counts.forEach { digest.add($0) }
+        // Lives that never pass on the lead keep the digest they always had.
+        for (kind, count) in counts.enumerated() where kind != BioEvent.Kind.passing.rawValue || count > 0 { digest.add(count) }
         for event in recent {
             // The kind and the counts give the ID.
             digest.add(event.kind.rawValue)

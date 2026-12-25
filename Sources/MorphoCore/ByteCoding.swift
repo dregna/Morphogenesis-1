@@ -155,8 +155,12 @@ struct ByteReader {
 /// Limits within which what is loaded can live on safely. They lie far beyond anything that
 /// grows; between them and the truth only the checksum decides.
 enum Plausible {
-    /// Of positions, and of lengths along the branches.
+    /// Of lengths along a branch.
     static let extent = 1e6
+    /// Of positions. A life without a centre moves on for as long as it lasts, by less than a length per second.
+    static let distance = 1e9
+    /// Of limbs that hang one from another. A longer chain could not even be let go of.
+    static let chain = 4096
     /// Of limbs, sheets and what is sensed of them.
     static let radius = 1000.0
     static let count = 1 << 40

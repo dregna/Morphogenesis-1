@@ -46,6 +46,7 @@ extension Branch {
     func write(to writer: inout ByteWriter) {
         writer.put(id)
         writer.put(parent)
+        if hasSuccession { SuccessionRecord(self).write(to: &writer) }
         for value in [childOrdinal, regenerationCount, lineage] { writer.put(value) }
         writer.put(attachS)
         writer.put(attachNode)
@@ -84,18 +85,29 @@ extension Branch {
         writer.put(revision)
     }
 
+    /// Limbs between it and the one on which all of them stand.
+    private var depth: Int {
+        var depth = 0, next = mother
+        while let limb = next, depth <= Plausible.chain { (depth, next) = (depth + 1, limb.mother) }
+        return depth
+    }
+
     /// Refuses a branch that was put together wrongly: one that would make the next step run
     /// for ever or end the program. All of this holds by a wide margin in life.
     func check(_ reader: ByteReader, config: SimConfig, now: Double) throws {
         func require(_ holds: Bool, _ what: String) throws { try reader.require(holds, "\(what) of branch \(id)") }
-        try require((parent == nil) == (id == 0) && (mother != nil) == (id != 0), "ancestry")
-        // A longer chain of living ancestors could not even be let go of.
-        try require(generation < 4096, "generation")
+        try require((mother != nil) == (parent != nil) && (forebear != nil) == (id != 0) && (parent == nil || parent == forebear),
+                    "ancestry")
+        try require(depth < Plausible.chain, "generation")
         if let mother {
+            try require(generation == mother.generation + 1, "generation")
             try require(attachNode < mother.line.count && attachS <= mother.length + mother.spacing, "attachment")
         } else {
-            try require(isLiving, "death")
+            // The last of an axis that has passed on the lead stands for a while by itself.
+            try require(isLiving || hasSuccession, "death")
         }
+        try require((successor == nil) == (stump == nil), "successor")
+        try require(stump.map { (0...length).contains($0) } ?? true && successor.map { $0 > id } ?? true, "successor")
         try require(abs(spacing / (config.latticeSpacing * scale) - 1) < 1e-9, "lattice")
         // The next step grows from here to where time says the tip should be.
         let slack = 2 * spacing

@@ -77,8 +77,9 @@ public struct ArchivedBranch: Codable, Equatable {
 /// Records waiting to be written elsewhere. If nobody drains it, the oldest are dropped
 /// and counted.
 ///
-/// Nothing in life depends on it: a branch retires only after all its children have, so
-/// every ancestor of a retained branch is itself retained.
+/// Nothing in life depends on it: a branch retires only after all its children have, or has been released by them. In a life
+/// with one trunk every ancestor of a retained branch is therefore itself retained; in one without a centre, see `Succession`,
+/// the line of forebears of what lives goes on here.
 struct ArchiveQueue: Equatable {
     static let capacity = 4096
     private var records: [ArchivedBranch] = []

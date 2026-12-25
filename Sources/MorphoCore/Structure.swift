@@ -184,8 +184,8 @@ struct Taper: Equatable {
         }
     }
 
-    init(reading reader: inout ByteReader, scale: Double, length: Double, config: SimConfig, reach: Double?) throws {
-        self.init(scale: scale, config: config, reach: reach)
+    init(reading reader: inout ByteReader, scale: Double, length: Double, config: SimConfig, reach: Double?, isLeading: Bool) throws {
+        self.init(scale: scale, config: config, reach: reach, isLeading: isLeading)
         self.length = length
         consolidation = try reader.double(in: 0...100, "consolidation")
         for _ in 0..<(try reader.count(ofSize: 25, "supports")) {

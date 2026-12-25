@@ -119,6 +119,12 @@ public final class Organism {
             // Those that have just stopped are to be visited once more.
             if branch.velocity > 0 || branch.previousLength != branch.length { growing.append(branch) }
         }
+        try reader.require(branches.contains(where: \.isLiving), "nothing lives")
+        // Whoever takes over the lead stands where the stump of the other ends.
+        for branch in branches {
+            guard let id = branch.successor, branch.children.contains(id), let heir = self.branch(id: id) else { continue }
+            try reader.require(heir.attachS == branch.stump, "successor of branch \(branch.id)")
+        }
         for branch in branches {
             let radii = try stride(from: 0, to: branch.line.count, by: Branch.tissueStride).map { _ in
                 Double(try reader.float())
@@ -315,13 +321,14 @@ public final class Organism {
         for branch in branches { branch.revision = revision }
     }
 
-    /// Every mutation on the way from the founder to this branch, oldest first.
+    /// Every mutation on the way to this branch, oldest first: from the founder, or in a life without a centre from the oldest
+    /// forebear of which there is still something.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
         var next = branch(id: id)
         while let current = next {
             history += current.mutations.reversed().map { (current.id, $0) }
-            next = current.parent.flatMap { branch(id: $0) }
+            next = current.forebear.flatMap { branch(id: $0) }
         }
         return history.reversed()
     }

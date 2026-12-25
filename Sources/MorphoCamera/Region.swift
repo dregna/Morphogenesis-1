@@ -313,6 +313,7 @@ struct RegionFinder {
     /// How seldom each kind comes, or how much there is to see of it.
     static func weight(of event: BioEvent) -> Double {
         switch event.kind {
+        case .passing: return 1.2
         case .regeneration, .lineage: return 1
         case .fusion: return 0.95
         case .membrane: return event.membrane?.change == .lost ? 0.2 : 0.9

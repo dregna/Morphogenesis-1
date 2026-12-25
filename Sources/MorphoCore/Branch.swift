@@ -279,16 +279,18 @@ public final class Branch {
         id = try reader.int(in: Plausible.ids, "branch")
         parent = try reader.optionalInt(in: Plausible.ids, "branch")
         mother = parent.flatMap(find)
+        hasSuccession = config.succession != nil
+        let record = hasSuccession ? try SuccessionRecord(reading: &reader) : nil
+        generation = record?.generation ?? self.mother.map { $0.generation + 1 } ?? 0
+        forebear = record?.forebear ?? parent
+        (isLeading, rank, axisDistance) = (record?.isLeading ?? false, record?.rank ?? generation, record?.axisDistance ?? 0)
         childOrdinal = try reader.int(in: 0...Plausible.count, "ordinal")
-        generation = self.mother.map { $0.generation + 1 } ?? 0
-        // Lives with a succession cannot be saved yet, see `SimConfig.validate`.
-        (forebear, hasSuccession, isLeading, rank, axisDistance) = (parent, false, false, generation, 0)
         regenerationCount = try reader.int(in: 0...Plausible.count, "number of centres")
         lineage = try reader.int(in: Plausible.ids, "branch")
         attachS = try reader.double(in: 0...Plausible.extent, "attachment")
         attachNode = try reader.int(in: 0...Int(Int32.max), "attachment")
         pathDistanceAtBase = try reader.double()
-        founderDistance = Self.founderDistance(attachS: attachS, mother: self.mother)
+        founderDistance = record?.founderDistance ?? Self.founderDistance(attachS: attachS, mother: self.mother)
         bornAt = try reader.double()
         genome = try Genome(reading: &reader)
         mutations = try Mutation.list(reading: &reader)
@@ -312,11 +314,12 @@ public final class Branch {
 
         // What the genome makes of the configuration is worked out anew.
         let own = config.expressed(by: genome)
-        fullVelocity = own.growthVelocity * scale
+        fullVelocity = own.growthVelocity * scale * (isLeading ? config.succession!.stride : 1)
         metabolism = Metabolism(scale: scale, identity: identity, config: own)
-        endurance = generation == 1 ? own.endurance(bornAt: bornAt) : 1
-        membraneAffinity = Self.membraneAffinity(identity: identity, mother: self.mother)
-        taper = try Taper(reading: &reader, scale: scale, length: length, config: own, reach: parent == nil ? own.founderReach : nil)
+        endurance = rank == 1 ? own.succession?.tenure ?? own.endurance(bornAt: bornAt) : 1
+        membraneAffinity = record?.membraneAffinity ?? Self.membraneAffinity(identity: identity, mother: self.mother)
+        taper = try Taper(reading: &reader, scale: scale, length: length, config: own, reach: parent == nil ? own.founderReach : nil,
+                          isLeading: isLeading)
         mass = try reader.double(in: 0...ByteReader.largest, "mass")
         energyFlow = try reader.double(in: 0...100, "flow of energy")
         energyOpportunity = try reader.vector3()
@@ -339,6 +342,10 @@ public final class Branch {
         fanRestUntil = try reader.double()
         reported = try reader.vector8()
         revision = try reader.int(in: 0...Plausible.count, "revision")
+        if let record {
+            (rear, haste, hasResigned) = (record.rear, record.haste, record.hasResigned)
+            (successor, stump) = (record.successor, record.stump)
+        }
 
         try check(reader, config: config, now: now)
         scheduleNextBirth()

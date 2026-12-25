@@ -257,6 +257,7 @@ public struct ResearchText: Equatable, Sendable {
         case .awakening: what = "\(limb) wakes"
         case .fusion: what = "\(limb) joins another"
         case .death: what = "\(limb) dies"
+        case .passing: what = "\(limb) takes over the lead"
         case .membrane: what = "web \(event.membrane?.id ?? 0) \(change(event.membrane)) at \(limb)"
         case .fan: what = "fan \(event.fan?.id ?? 0) \(change(event.fan)) on \(limb)"
         }

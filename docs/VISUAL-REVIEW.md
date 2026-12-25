@@ -113,7 +113,7 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 
 ![The five palettes](review/5-palettes.jpg)
 
-**In motion:** for sheets, tips, skin from near and from afar, and breathing at twice its strength, four or more frames in a row were laid beside each other. Nothing swam, leapt or flickered.
+**In motion:** for sheets, tips, skin from near and from afar, and breathing at twice its strength, four or more frames in a row were laid beside each other. Nothing swam, leapt or flickered there. The review then found that threads on fans and webs still growing appeared all at once. They now grow out of the margin, checked on one growing fan frame by frame and by a test.
 
 **GPU, all rounds together:** stills 14.29 → 14.91 ms (+4.4 %), watched lives 19.22 → 19.72 ms (+2.6 %). The limit was 10 %.
 

@@ -329,7 +329,7 @@ extension Organism {
             if !branch.isCollapsing && !deserted {
                 let age = branch.senescence(at: time)
                 // Main limbs are served before twigs.
-                let priority = 1 + 20 * branch.scale * branch.scale * branch.scale
+                let priority = 1 + (config.succession?.favour ?? 20) * branch.scale * branch.scale * branch.scale
                 branch.ledger.ownNeed = (comfort - branch.energy) * priority / (1 + age * age * age * age)
                 branch.ledger.need += branch.ledger.ownNeed
             }
@@ -337,7 +337,7 @@ extension Organism {
             mother.ledger.livingChildren += 1
             // What it carries feeds its own part of the body first.
             let kept = min((1 - Self.tithe) * branch.ledger.pool, branch.ledger.need)
-            let surplus = (branch.ledger.pool - kept) * exp(-branch.attachS / transportDistance(along: mother))
+            let surplus = (branch.ledger.pool - kept) * arrival(at: branch, along: mother)
             branch.ledger.throughput += surplus
             branch.ledger.pool = kept
             mother.ledger.pool += surplus
@@ -351,7 +351,7 @@ extension Organism {
             if let mother = branch.feeder, mother.isLiving {
                 // The mother has already reduced her pool to the share that can be met.
                 let unmet = branch.ledger.need - branch.ledger.pool
-                let inflow = unmet * mother.ledger.pool * exp(-branch.attachS / transportDistance(along: mother))
+                let inflow = unmet * mother.ledger.pool * arrival(at: branch, along: mother)
                 branch.ledger.pool += inflow
                 branch.ledger.throughput += inflow
             }

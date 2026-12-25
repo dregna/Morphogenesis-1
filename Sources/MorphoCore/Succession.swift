@@ -14,19 +14,35 @@ import simd
 /// is left of the older one. Descent is remembered, see `Branch.forebear`, but no life depends on those that are gone.
 public struct Succession: Codable, Equatable {
     /// Seconds for which the tissue of a leading axis stands before it withers.
-    public var span: Double = 2000
-    /// How long before that a limb there gives way.
-    public var notice: Double = 400
+    public var span: Double = 1900
+    /// How long before that a limb of full scale there gives way.
+    public var notice: Double = 600
     /// How long before the tissue withers it is foreseen which side of a fork is to go on. Axes on the other come to their ends.
-    public var foresight: Double = 1000
+    public var foresight: Double = 900
     /// Growing axes at which no further heirs are born.
     public var leaders: Int = 3
     /// The first Fibonacci number, by index, at which an heir may be born: F(9) = 34.
     public var heirIndex: Int = 9
     /// The fastest at which the front goes on, relative to the standard velocity of growth.
     public var pace: Double = Golden.phi
+    /// Velocity of a leading axis, as a share of what its scale would give it. The more slowly it goes, the more limbs stand on each
+    /// length of it, and the more of them become stout before the withering comes to them.
+    public var stride: Double = 0.46
+    /// How many times its lifespan a limb lives that stands on a leading axis. As a rule it is then the withering that ends it.
+    public var tenure: Double = 2
+    /// How much more urgent the needs of a limb of full scale are than those of a twig: main limbs are fed first, and so go on for
+    /// longer before want lets them close.
+    public var favour: Double = 80
+    /// How much sooner than others a limb decays that had to give way.
+    public var haste: Double = 2
 
     public init() {}
+
+    /// The finer a limb, the sooner it is gone, and the longer it may stay.
+    func notice(of scale: Double) -> Double { notice * scale * scale }
+
+    /// See `Surface.wave`: a limb withdraws from the tip inward.
+    static let wave = 3.0
 }
 
 extension SimConfig {
@@ -63,6 +79,14 @@ extension Branch {
 
     /// Whether it has a tip that leads the way.
     var isInTheLead: Bool { isLeading && isGrowing && closingLength == nil && !isCollapsing && !hasResigned }
+}
+
+/// What lives on one side of a fork, see `Organism.settleSuccession`.
+private struct Side {
+    var life = 0.0, axes = 0, leaders = 0
+
+    mutating func add(_ other: Side) { (life, axes, leaders) = (life + other.life, axes + other.axes, leaders + other.leaders) }
+    mutating func remove(_ other: Side) { (life, axes, leaders) = (life - other.life, axes - other.axes, leaders - other.leaders) }
 }
 
 extension Organism {
@@ -164,38 +188,48 @@ extension Organism {
             .filter { $0.isLiving && !$0.isCollapsing && $0.attachS < foreseen && time - $0.bornAt > succession.notice }
             .sorted { ($0.attachS, $0.id) < ($1.attachS, $1.id) }
 
-        let had = Set(branches.lazy.filter(\.hasResigned).map(\.id))
-        for branch in branches { branch.hasResigned = false }
+        // How well each side of a fork lives: one on what stands beyond it, and one on all the rest. In one walk from the mothers to
+        // their children.
+        var sides: [BranchID: Side] = [:], whole = Side(), sideOf: [BranchID: BranchID] = [:]
+        for branch in branches {
+            let side = branch.mother.flatMap { $0 === root ? branch.id : sideOf[$0.id] }
+            sideOf[branch.id] = side
+            let had = branch.hasResigned
+            branch.hasResigned = false
+            guard branch.isLiving, !branch.isCollapsing else { continue }
+            var own = Side()
+            // What was decided is not taken back lightly.
+            own.life = branch.vigor * branch.scale * branch.girth * max(1 - branch.senescence(at: time), 0) * (had ? 0.5 : 1)
+            if branch.isLeading { own.axes = 1 }
+            if branch.isInTheLead { own.leaders = 1 }
+            whole.add(own)
+            if let side { sides[side, default: Side()].add(own) }
+        }
         for child in forks {
-            // How well each side lives, on this child and in all. The one that does worse gives way, so that the body never loses
-            // the better part of itself; and one without an axis that still grows has less of a future.
-            var life = (here: 0.0, there: 0.0), leads = (here: false, there: false), hasAxis = false
-            for branch in branches where branch.isLiving && !branch.isCollapsing && !branch.hasResigned {
-                let isThere = branch.isBeyond(child)
-                // What was decided is not taken back lightly.
-                let share = branch.vigor * branch.scale * branch.girth * max(1 - branch.senescence(at: time), 0) * (had.contains(branch.id) ? 0.5 : 1)
-                if isThere { life.there += share } else { life.here += share }
-                guard branch.isLeading else { continue }
-                if isThere { hasAxis = true }
-                if branch.isInTheLead { if isThere { leads.there = true } else { leads.here = true } }
-            }
-            if !leads.here { life.here *= 0.3 }
-            if !leads.there { life.there *= 0.3 }
-            let isDue = child.attachS < due, staysHere = life.here >= life.there || !hasAxis
-            if staysHere {
+            // The one that does worse gives way, so that the body never loses the better part of itself; and one without an axis that
+            // still grows has less of a future.
+            let there = sides[child.id] ?? Side(), hasAxis = there.axes > 0
+            let lifeThere = there.life * (there.leaders > 0 ? 1 : 0.3)
+            let lifeHere = (whole.life - there.life) * (whole.leaders > there.leaders ? 1 : 0.3)
+            let limit = hasAxis ? due : root.place(laidDownAt: time - succession.span + succession.notice(of: child.scale))
+            let isDue = child.attachS < limit
+            if lifeHere >= lifeThere || !hasAxis {
                 if isDue {
-                    (child.isCollapsing, child.haste) = (true, Golden.phi * Golden.phi)
+                    (child.isCollapsing, child.haste) = (true, succession.haste)
                     events.record(.collapse, time: time, branch: child)
                 } else if hasAxis {
-                    for branch in branches where branch.isBeyond(child) { branch.hasResigned = true }
+                    for branch in branches where sideOf[branch.id] == child.id { branch.hasResigned = true }
+                } else {
+                    continue
                 }
+                whole.remove(there)
             } else {
                 if isDue {
                     (root.successor, root.stump) = (child.id, child.attachS)
-                    (root.isCollapsing, root.haste) = (true, Golden.phi * Golden.phi)
+                    (root.isCollapsing, root.haste) = (true, succession.haste)
                     events.record(.collapse, time: time, branch: root)
                 } else {
-                    for branch in branches where !branch.isBeyond(child) { branch.hasResigned = true }
+                    for branch in branches where sideOf[branch.id] != child.id { branch.hasResigned = true }
                 }
                 return
             }

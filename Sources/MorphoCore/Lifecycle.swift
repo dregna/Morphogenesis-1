@@ -236,6 +236,7 @@ extension Organism {
     /// Dead tissue stands for a while and then withdraws, children before parents.
     func decay(for duration: Double) {
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
+        let wave = config.succession == nil ? Surface.usualWave : Succession.wave
         var retired: [Branch] = [], changed: [Branch] = []
         for branch in branches.reversed() {
             guard let diedAt = branch.diedAt else { continue }
@@ -260,7 +261,7 @@ extension Organism {
             } else if let mother = branch.mother, !branch.succeeds {
                 // The mother's tissue at the attachment outlasts the child's base.
                 let toTip = mother.length > 0 ? mother.surface.shareToTip(at: branch.attachS) : 0
-                mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(0, branch.decay - toTip / 3))
+                mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(0, branch.decay - toTip / ((1 + wave) / wave)))
             }
             branch.ledger.decayLimit = 1
         }

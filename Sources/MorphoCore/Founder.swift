@@ -118,8 +118,13 @@ extension Branch {
 /// The founder's vessels widen as it goes on: the way along it never counts for more than its reach does. Otherwise all that it
 /// bears further out would starve, and it would leave its body behind.
 extension Organism {
-    /// See `SimConfig.transportDistance`.
-    func transportDistance(along mother: Branch) -> Double { config.transportDistance * mother.ampleness(config) }
+    /// Share of the energy that arrives on its way along the mother to a limb, or back from there, see `SimConfig.transportDistance`.
+    func arrival(at branch: Branch, along mother: Branch) -> Double {
+        // Without a centre, a leading axis is not fed from its base, which will not last: it gathers and gives all along its length.
+        // So what stands on it is no worse off far out than near the base.
+        guard !mother.isLeading else { return 1 }
+        return exp(-branch.attachS / (config.transportDistance * mother.ampleness(config)))
+    }
 
     /// How far a tip is from the origin, as its supply feels it.
     func supplyDistance(of branch: Branch) -> Double {

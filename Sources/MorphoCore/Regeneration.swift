@@ -21,6 +21,8 @@ extension Organism {
         // The outlook is of all that surrounds a limb. The last ones would wait for ever for that to change, as nothing else is left that could change it.
         // `openCentre` still wants a good place.
         let need = max(1 - economy.pressure.living / Self.bare, 0)
+        // A leading axis does not wait either. It is always fresh ground that it has come to, and what is not begun at once has no time
+        // left to become stout.
         var heirs = needOfHeirs
         for branch in branches where branch.isLiving {
             if branch.canBearHeir(heirs), branch.energy > 0.5 * branch.capacity(config) {
@@ -36,7 +38,7 @@ extension Organism {
             guard isMature, !branch.isCollapsing, !branch.hasResigned, branch.state != .senescent,
                   branch.vigor > 0.6, branch.senescence(at: time) < 0.7,
                   economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release * branch.readiness(config)
-                    * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need) else { continue }
+                    * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need, branch.isLeading ? 1 : 0) else { continue }
             openCentre(on: branch)
         }
     }

@@ -229,6 +229,7 @@ public struct SimConfig: Codable, Equatable {
     public static let endless: SimConfig = {
         var config = SimConfig.standard
         config.founderReach = nil
+        config.environmentSupply = 14.5
         config.succession = Succession()
         return config
     }()

@@ -248,7 +248,7 @@ public final class Branch {
         genome = origin.genome
         mutations = origin.mutations
         scale = origin.scale
-        fullVelocity = config.growthVelocity * origin.scale
+        fullVelocity = config.growthVelocity * origin.scale * (isLeading ? config.succession!.stride : 1)
         velocity = fullVelocity
         energy = config.initialEnergy * origin.scale
         pulsePhase = Double(origin.identity >> 11) * 0x1p-53 * 2 * .pi
@@ -256,7 +256,7 @@ public final class Branch {
         clock = FibonacciClock(unit: config.fibonacciUnit * origin.scale,
                                firstIndex: config.firstThresholdIndex)
         metabolism = Metabolism(scale: origin.scale, identity: origin.identity, config: config)
-        endurance = generation == 1 ? config.endurance(bornAt: origin.time) : 1
+        endurance = rank == 1 ? config.succession?.tenure ?? config.endurance(bornAt: origin.time) : 1
         membraneAffinity = Self.membraneAffinity(identity: origin.identity, mother: origin.mother)
         let youth = config.substance(atAge: origin.time * config.growthVelocity, isFounder: origin.parent == nil)
         taper = Taper(scale: origin.scale, config: config, consolidation: youth, reach: origin.parent == nil ? config.founderReach : nil, isLeading: isLeading)

@@ -210,8 +210,11 @@ struct Surface: Equatable {
     var rear = 0.0
     /// Up to here a limb that has died keeps its tissue, for the heir that stands there, until it withers from behind.
     var stump: Double?
-    /// Length of the rounded end beyond that.
-    var stubLength: Double { stump.map { max(2 * taper.radius(at: $0), 0.5) } ?? 0 }
+    /// How much longer decay takes to get from the tip to the base than it takes at any one place.
+    var wave = Surface.usualWave
+    static let usualWave = 0.5
+    /// Length of the rounded end beyond that. It draws in as the withering comes near, or the last of it would be parted from the rest.
+    var stubLength: Double { stump.map { max(min(2 * taper.radius(at: $0), $0 - rear), 1e-6) } ?? 0 }
 
     /// Widening of the horn per unit length.
     static let hornSlope = 0.3
@@ -227,10 +230,10 @@ struct Surface: Equatable {
             radius = min(radius, cone) / pow(1 + ratio * ratio * ratio * ratio, 0.25)
         }
         guard decay > 0 else { return radius }
-        guard let stump else { return radius * (1 - Self.localDecay(decay, at: s, length: taper.length)) }
+        guard let stump else { return radius * (1 - Self.localDecay(decay, at: s, length: taper.length, wave: wave)) }
         guard s > stump else { return radius }
         let x = min((s - stump) / stubLength, 1)
-        return radius * (1 - Self.localDecay(decay, at: s - stump, length: taper.length - stump) * x * x * (3 - 2 * x))
+        return radius * (1 - Self.localDecay(decay, at: s - stump, length: taper.length - stump, wave: wave) * x * x * (3 - 2 * x))
     }
 
     /// How far out a place lies on the part that decays from the tip, 0 to 1.
@@ -239,11 +242,11 @@ struct Surface: Equatable {
         return max(s - stump, 0) / max(taper.length - stump, 1e-9)
     }
 
-    /// Decay withdraws the limb from its tip toward its base. It reaches the base when
-    /// `decay` passes ⅓ and is complete everywhere at 1.
-    static func localDecay(_ decay: Double, at s: Double, length: Double) -> Double {
+    /// Decay withdraws the limb from its tip toward its base. It reaches the base when `decay` passes w / (1 + w), where w is
+    /// `wave`, and is complete everywhere at 1.
+    static func localDecay(_ decay: Double, at s: Double, length: Double, wave: Double = usualWave) -> Double {
         let toBase = length > 0 ? 1 - s / length : 1
-        let x = min(max(1.5 * decay - 0.5 * toBase, 0), 1)
+        let x = min(max((1 + wave) * decay - wave * toBase, 0), 1)
         return x * x * (3 - 2 * x)
     }
 }
@@ -252,7 +255,7 @@ extension Branch {
     var surface: Surface {
         guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay) }
         // Further ahead of the front than this the horn is wider than any limb.
-        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump)
+        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump, wave: Succession.wave)
     }
 
     /// Radius of the tissue at arc length `s`.

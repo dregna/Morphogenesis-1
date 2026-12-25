@@ -106,6 +106,96 @@ struct SuccessionTests {
         #expect(organism.root.nodes[0].birth > 0)
     }
 
+    /// The body between two passings of the lead: rich in limbs, some of them stout, and with nothing that hangs free. Each look is one
+    /// of those every 10 s from 1500 s on, or one of those every 100 s where the volume is measured.
+    @Test func theBodyIsRichAndHoldsTogether() {
+        let organism = Organism(seed: 396_631_521, config: .endless)
+        var density = 0.0, stout = 0.0, looks = 0.0, living: [Double] = []
+        while organism.time < 3500 {
+            organism.advance(ticks: 100)
+            expectNothingHangsFree(organism)
+            guard organism.time > 1500 else { continue }
+            living.append(Double(organism.stats.living))
+            guard organism.tick % 1000 == 0 else { continue }
+            looks += 1
+            var beside = 0.0, axes = 0.0
+            for branch in organism.branches where branch.isLiving {
+                if branch.scale > 0.75 { axes += branch.standingLength } else { beside += 1 }
+                if (0.35...0.75).contains(branch.scale) {
+                    stout += branch.nodeRadii.reduce(0) { $0 + .pi * $1 * $1 * branch.nodeSpacing }
+                }
+            }
+            density += beside / axes
+        }
+        #expect(density / looks > 6)
+        #expect(stout / looks > 9000)
+        // When a great side goes, the rest is well under way.
+        #expect(living.min()! > 0.4 * living.reduce(0, +) / Double(living.count))
+    }
+
+    /// A limb without tissue under its base, a stump whose joint has withered, or tissue on both sides of a gap.
+    private func expectNothingHangsFree(_ organism: Organism) {
+        for branch in organism.branches {
+            let radii = branch.nodeRadii
+            guard let first = radii.firstIndex(where: { $0 > 0.03 }), let last = radii.lastIndex(where: { $0 > 0.03 }) else { continue }
+            #expect(!radii[first...last].contains { $0 < 0.005 }, "limb \(branch.id) is broken at \(organism.time)")
+            if let mother = branch.mother {
+                #expect(branch.surfaceRadius(at: 0) < 0.03 || mother.surfaceRadius(at: branch.attachS) > 0.01,
+                        "limb \(branch.id) hangs free at \(organism.time)")
+            } else if !branch.isLiving {
+                #expect(branch.successor.map(branch.children.contains) ?? false, "a rest of \(branch.id) hangs free at \(organism.time)")
+            }
+        }
+    }
+
+    /// What a limb far out on an axis is given does not depend on where the axis began: that end will not last.
+    @Test func anAxisFeedsAllThatStandsOnItAlike() {
+        let organism = Organism(seed: 3, config: .endless), bounded = Organism(seed: 3, config: .standard)
+        for life in [organism, bounded] { life.advance(ticks: 6000) }
+        for branch in organism.branches where branch.mother?.isLeading == true {
+            #expect(organism.arrival(at: branch, along: branch.mother!) == 1)
+        }
+        for branch in organism.branches + bounded.branches {
+            // Vessels without an end are for axes alone, and nothing arrives that was not sent.
+            guard let mother = branch.mother, !mother.isLeading else { continue }
+            let life = mother.hasSuccession ? organism : bounded
+            #expect(branch.attachS == 0 || life.arrival(at: branch, along: mother) < 1)
+        }
+    }
+
+    /// Decay begins at the tip, and the base stands until three quarters of the time are over. Limbs of earlier lives thin more evenly.
+    @Test func aLimbWithdrawsFromTheTipInward() {
+        func left(_ decay: Double, at s: Double, wave: Double) -> Double { 1 - Surface.localDecay(decay, at: s, length: 40, wave: wave) }
+        #expect(left(0.25, at: 40, wave: Succession.wave) == 0)
+        #expect(left(0.74, at: 0, wave: Succession.wave) == 1)
+        #expect(left(0.5, at: 40, wave: Surface.usualWave) > 0.1 && left(0.5, at: 0, wave: Surface.usualWave) < 1)
+        #expect(left(1, at: 0, wave: Succession.wave) == 0)
+
+        // In life: from when a great limb begins to decay until it is gone, and whether it shortens all the while.
+        let organism = Organism(seed: 1, config: .endless)
+        var begun: [BranchID: Double] = [:], length: [BranchID: Double] = [:], times: [Double] = []
+        while organism.time < 3200 {
+            organism.advance(ticks: organism.config.economyInterval)
+            for branch in organism.branches where branch.decay > 0 && branch.decay < 1 && branch.scale > 0.6 && branch.length > 20 && branch.stump == nil {
+                if begun[branch.id] == nil { begun[branch.id] = organism.time }
+                let standing = Double(branch.nodeRadii.lastIndex { $0 > 0.03 } ?? 0) * branch.nodeSpacing
+                #expect(standing <= length[branch.id, default: .infinity])
+                length[branch.id] = standing
+                // The base is whole for as long as more than a third stands.
+                let sound = Surface(taper: branch.taper, hasHorn: branch.surface.hasHorn, decay: 0, rear: branch.rear)
+                if standing > 0.36 * branch.length {
+                    #expect(branch.surfaceRadius(at: 0) > 0.98 * sound.radius(at: 0), "limb \(branch.id) thins all over")
+                }
+            }
+            for (id, start) in begun.sorted(by: { $0.key < $1.key }) where organism.branch(id: id) == nil {
+                times.append(organism.time - start)
+                begun[id] = nil
+            }
+        }
+        #expect(times.count > 5)
+        #expect(times.min()! > 200 && times.max()! < 600, "\(times)")
+    }
+
     /// With hardly any axes in the lead the last one once starved, old and alone, and bore no heir: after 3600 s one limb was left.
     @Test func theLastAxisIsNotTheEnd() {
         var config = SimConfig.endless

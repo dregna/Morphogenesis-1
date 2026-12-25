@@ -226,7 +226,8 @@ extension RenderTests {
             // Some rise at a slant.
             let further = way(awake[after], rest[before])
             #expect(further <= 0.10 * size + 2 * step, "\(further) further out, where it was \(size), at \(spots[range.lowerBound])")
-            if after != before || !isFan[row] { moved += 1 }
+            // Of a web the tissue itself moves, of a fan the place where it comes out of the limb. Else nothing has been put to the test there.
+            if after != before || zip(still, now).contains(where: { way($0, $1) > 0.01 * size }) { moved += 1 }
         }
         #expect(all > 50 && moved > 5, "\(moved) of \(all) moved")
     }

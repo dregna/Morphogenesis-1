@@ -1,5 +1,45 @@
 import Metal
 
+/// Works out the form of collars.
+struct CollarPipelines {
+    typealias Span = (buffer: MTLBuffer, offset: Int)
+    /// Collars that share a grid, and where they are and go.
+    struct Work {
+        let count: Int, grid: Culling.Grid
+        let pieces: Span, columns: Span, restColumns: Span, places: Span
+    }
+
+    private let columns: MTLComputePipelineState, skins: MTLComputePipelineState, places: MTLComputePipelineState
+
+    init(device: MTLDevice, library: MTLLibrary) throws {
+        columns = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
+        skins = try device.makeComputePipelineState(function: library.makeFunction(name: "collarSkins")!)
+        places = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
+    }
+
+    /// Collars as they are at rest, for what is drawn on them, and as they are drawn. `encoder` has all else that the shaders ask for, and is a
+    /// concurrent one: each step is a long chain of reads, so that it takes hardly longer for all grids at once than for a single one.
+    func shape(_ work: [Work], girths: MTLBuffer, rest: MTLBuffer, with encoder: MTLComputeCommandEncoder) {
+        for step in 0..<2 {
+            if step == 1 { encoder.memoryBarrier(scope: .buffers) }
+            for one in work {
+                var grid = PieceGrid(level: UInt32(one.grid.level), rows: UInt32(one.grid.rows))
+                encoder.setBuffer(one.pieces.buffer, offset: one.pieces.offset, index: 5)
+                encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
+                encoder.setBuffer(one.places.buffer, offset: one.places.offset, index: 8)
+                let size = step == 0 ? MTLSize(width: 1 << one.grid.level, height: one.count, depth: 1) : MTLSize(width: 1 << one.grid.level, height: one.grid.rows, depth: one.count)
+                // Skins and places write different parts of the same `CollarPlace`s.
+                for (girths, lines, pipeline) in [(rest, one.restColumns, skins), (girths, one.columns, places)] {
+                    encoder.setBuffer(girths, offset: 0, index: 3)
+                    encoder.setBuffer(lines.buffer, offset: lines.offset, index: 7)
+                    encoder.setComputePipelineState(step == 0 ? columns : pipeline)
+                    encoder.dispatchThreads(size, threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                }
+            }
+        }
+    }
+}
+
 /// What it takes to draw the limbs from one place: which pieces are chosen, and memory for them.
 /// The picture has one, and each map of shadows.
 final class LimbView {
@@ -9,7 +49,7 @@ final class LimbView {
     private(set) var batches: [Batch] = []
     /// Written by the GPU at the start of every frame, and only used within it. Nil if this view
     /// does without collars.
-    private let collars: (columns: GPUBuffer<CollarColumn>, places: GPUBuffer<CollarPlace>)?
+    private let collars: (columns: GPUBuffer<CollarColumn>, restColumns: GPUBuffer<CollarColumn>, places: GPUBuffer<CollarPlace>)?
     private let device: MTLDevice, tally: DrawTally
 
     /// A draw call: which pieces, and where their collars are if they have any.
@@ -27,11 +67,12 @@ final class LimbView {
         (self.device, self.tally) = (device, tally)
         pieceBuffers = try (0..<framesInFlight).map { _ in try Self.pieceBuffer(device, count: 1 << 12) }
         collars = hasCollars ? (try GPUBuffer(device: device, capacity: 1 << 14, label: "columns of collars"),
+                                try GPUBuffer(device: device, capacity: 1 << 14, label: "columns of collars at rest"),
                                 try GPUBuffer(device: device, capacity: 1 << 17, label: "places of collars")) : nil
     }
 
     var bytes: Int {
-        pieceBuffers.reduce(0) { $0 + $1.length } + (collars.map { $0.columns.buffer.length + $0.places.buffer.length } ?? 0)
+        pieceBuffers.reduce(0) { $0 + $1.length } + (collars.map { $0.columns.buffer.length + $0.restColumns.buffer.length + $0.places.buffer.length } ?? 0)
     }
 
     func choose(from limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, detail: Culling.Detail) {
@@ -57,6 +98,7 @@ final class LimbView {
             placeCount += count * grid.rows << grid.level
         }
         try collars?.columns.reserve(columnCount)
+        try collars?.restColumns.reserve(columnCount)
         try collars?.places.reserve(placeCount)
     }
 
@@ -71,26 +113,18 @@ final class LimbView {
 
     var hasCollarsToShape: Bool { batches.contains { $0.collars != nil } }
 
-    func shapeCollars(_ uniforms: FrameUniforms, slot: Int, limbs: [MTLBuffer], columnPipeline: MTLComputePipelineState,
-                      placePipeline: MTLComputePipelineState, with encoder: MTLComputeCommandEncoder) {
+    /// `limbs` are as they are drawn, and `rest` are their girths before they breathe. `encoder` must be a concurrent one.
+    func shapeCollars(_ uniforms: FrameUniforms, slot: Int, limbs: [MTLBuffer], rest: MTLBuffer, pipelines: CollarPipelines, with encoder: MTLComputeCommandEncoder) {
         guard let collars else { return }
         var uniforms = uniforms
         encoder.setBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in limbs.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
-        for batch in batches {
-            guard let offsets = batch.collars else { continue }
-            var grid = PieceGrid(level: UInt32(batch.grid.level), rows: UInt32(batch.grid.rows))
-            encoder.setBuffer(pieceBuffers[slot], offset: batch.pieces, index: 5)
-            encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
-            encoder.setBuffer(collars.columns.buffer, offset: offsets.columns, index: 7)
-            encoder.setBuffer(collars.places.buffer, offset: offsets.places, index: 8)
-            encoder.setComputePipelineState(columnPipeline)
-            encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.count, depth: 1),
-                                    threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            encoder.setComputePipelineState(placePipeline)
-            encoder.dispatchThreads(MTLSize(width: 1 << batch.grid.level, height: batch.grid.rows, depth: batch.count),
-                                    threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-        }
+        pipelines.shape(batches.compactMap { batch in
+            batch.collars.map {
+                CollarPipelines.Work(count: batch.count, grid: batch.grid, pieces: (pieceBuffers[slot], batch.pieces), columns: (collars.columns.buffer, $0.columns),
+                                     restColumns: (collars.restColumns.buffer, $0.columns), places: (collars.places.buffer, $0.places))
+            }
+        }, girths: limbs[2], rest: rest, with: encoder)
     }
 
     /// Draws all pieces, the largest first, since they are mostly the nearest and hide others.

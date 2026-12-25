@@ -46,7 +46,8 @@ SurfacePoint drawnPoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row
 SurfacePoint surfacePoint(Limbs limbs, const device NodeGirth *rest, SurfacePiece piece, Collar collar, uint row, uint column, PieceGrid grid) {
     SurfacePoint point = drawnPoint(limbs, piece, collar, row, column, grid);
     Limb limb = limbAt(limbs, piece.limb);
-    point.skin.radius *= shareAtRest(limbs, rest, limb, point.skin.along / limb.record.spacing);
+    // For collars that is done already, see `collarSkins`.
+    if (piece.kind != pieceCollar || row == grid.rows) point.skin.radius *= shareAtRest(limbs, rest, limb, point.skin.along / limb.record.spacing);
     if (point.hostShare > 0 && limb.record.host != noLimb) {
         Limb host = limbAt(limbs, limb.record.host);
         point.hostSkin.radius *= shareAtRest(limbs, rest, host, point.hostSkin.along / host.record.spacing);

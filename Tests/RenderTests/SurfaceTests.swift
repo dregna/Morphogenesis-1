@@ -68,42 +68,46 @@ extension RenderTests {
         (frame.eyeCell, frame.focalPixels) = (.zero, 1e6)
         let limbs = renderer.store.limbs.filter { $0.record.nodeCount > 12 }
         let tubes = limbs.map { limb in (limb, SurfacePiece(limb: UInt32(limb.index), kind: SurfacePiece.tube, from: 0, to: limb.tip(at: frame))) }
-        var spots: [SIMD4<Float>] = [], radii: [Float] = [], stoutest: Float = 0
-        func compare(_ rest: [SkinReader.Skin], _ awake: [SkinReader.Skin], _ part: KeyPath<SkinReader.Vertex, (Float, Float, Float, Float)>, isTube: Bool) {
+        var stoutest: Float = 0
+        /// The skin of the limbs themselves, wherever it is what one sees.
+        func compare(_ name: String, _ rest: [SkinReader.Skin], _ awake: [SkinReader.Skin]) throws {
+            var spots: [SIMD4<Float>] = [], places: [SIMD4<Float>] = []
             for (a, b) in zip(rest, awake) {
                 for (p, q) in zip(a.vertices, b.vertices) {
-                    let (old, new) = (p[keyPath: part], q[keyPath: part])
-                    if isTube { stoutest = max(stoutest, simd_distance(p.place, q.place) / max(old.3, 1e-6)) }
-                    guard old.3 > 0.05 else { continue }
-                    spots.append(SIMD4(atan2(old.1, old.0), old.2, old.3, 0))
-                    radii.append(new.3)
+                    let (old, new) = (p.skin, q.skin)
+                    stoutest = max(stoutest, simd_distance(p.place, q.place) / max(old.3, 1e-6))
+                    guard old.3 > 0.05, p.hostShare < 0.5 else { continue }
+                    spots.append(SIMD4(atan2(old.1, old.0), old.2, old.3, new.3))
+                    places.append(SIMD4(new.0 - old.0, new.1 - old.1, (new.2 - old.2) / old.3, new.3 / old.3 - 1))
                 }
             }
+            let off = places.filter { abs($0.w) > 1e-4 }.count, slid = places.filter { simd_length(SIMD3($0.x, $0.y, $0.z)) > 1e-3 }.count
+            #expect(off == 0, "\(name): the pattern goes by another radius than at rest at \(off) of \(places.count), by up to \(places.map { abs($0.w) }.max() ?? 0) of it")
+            #expect(slid == 0, "\(name): the pattern slides at \(slid) of \(places.count)")
+            // What that does to the light there, from so near that all levels are to be seen.
+            let step = max(spots.count / 20_000, 1)
+            let light = try work(out: """
+                float seen[2];
+                for (int i = 0; i < 2; i++) {
+                    float radius = i == 0 ? p.z : p.w, pixel = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands) / 400;
+                    Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, radius }, { pixel / p.z, pixel }, float2(0), 0.3f, 12345, look);
+                    float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                    seen[i] = open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint;
+                }
+                found = float2(seen[0], seen[1]);
+                """, for: stride(from: 0, to: spots.count, by: step).map { spots[$0] })
+            let changed = Float(light.filter { abs($0.x - $0.y) > 0.05 }.count) / Float(light.count)
+            #expect(changed < 0.005, "\(name): \(changed) of the skin looks different at the height of a breath")
         }
-        try compare(reader.read(tubes, level: 3, rows: 24, frame: frame), reader.read(tubes, level: 3, rows: 24, frame: frame, girths: girths), \.skin, isTube: true)
+        try compare("tubes", reader.read(tubes, level: 3, rows: 24, frame: frame), reader.read(tubes, level: 3, rows: 24, frame: frame, girths: girths))
         #expect(stoutest > 0.03, "nothing breathes here")
-        for (spot, radius) in zip(spots, radii) where abs(radius / spot.z - 1) > 1e-4 {
-            Issue.record("the pattern goes by a radius of \(radius) where it is \(spot.z) at rest")
-            break
-        }
-        // What that does to the light there, from so near that all levels are to be seen.
-        for index in spots.indices { spots[index].w = radii[index] }
-        spots = Array(spots.enumerated().filter { $0.offset % 7 == 0 }.map(\.element).prefix(20_000))
-        let light = try work(out: """
-            float seen[2];
-            for (int i = 0; i < 2; i++) {
-                float radius = i == 0 ? p.z : p.w, pixel = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands) / 400;
-                Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, radius }, { pixel / p.z, pixel }, float2(0), 0.3f, 12345, look);
-                float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
-                seen[i] = open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint;
-            }
-            found = float2(seen[0], seen[1]);
-            """, for: spots)
-        let changed = Float(light.filter { abs($0.x - $0.y) > 0.05 }.count) / Float(light.count)
-        #expect(changed < 0.005, "\(changed) of the skin looks different at the height of a breath")
+        stoutest = 0
+        let collars = try reader.collars(level: 4, rows: 13, frame: frame, girths: girths)
+        try compare("collars", reader.collars(level: 4, rows: 13, frame: frame), collars)
+        #expect(stoutest > 0.03, "no collar breathes here")
 
         // On collars the skin of the host, too, stays what it is: it is another place that comes to lie under a vertex, but the girth there is that at rest.
-        let collars = try reader.collars(level: 4, rows: 13, frame: frame, girths: girths), ids = Dictionary(uniqueKeysWithValues: renderer.store.limbs.map { ($0.index, $0) })
+        let ids = Dictionary(uniqueKeysWithValues: renderer.store.limbs.map { ($0.index, $0) })
         let hosts = collars.map { skin in ids[Int(skin.limb.record.host)]! }
         let rest = try reader.read(zip(collars, hosts).map { skin, host in
             let along = skin[1, 0].hostSkin.2 / host.record.spacing

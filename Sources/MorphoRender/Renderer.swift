@@ -122,8 +122,7 @@ public final class Renderer {
     private let breathing: BreathingPass
     /// Everything about the limbs as they are drawn in the frame at hand, for shaders that call for `Limbs`.
     private var drawnLimbs: [MTLBuffer] = []
-    private let columnPipeline: MTLComputePipelineState
-    private let placePipeline: MTLComputePipelineState
+    private let collarPipelines: CollarPipelines
     /// The first finds what is in front, the second draws just that and what is empty, and the third all that lies before it.
     private let depthStates: (find: MTLDepthStencilState, same: MTLDepthStencilState, before: MTLDepthStencilState)
     private var targets: Targets?
@@ -179,8 +178,7 @@ public final class Renderer {
         occlusion = try OcclusionPass(device: device, library: library)
         filaments = try FilamentPass(device: device, tally: tally, library: library, queue: queue, framesInFlight: Self.framesInFlight)
         post = try PostChain(device: device, tally: tally, library: library)
-        columnPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
-        placePipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
+        collarPipelines = try CollarPipelines(device: device, library: library)
         depthPipeline = try Self.limbPipeline(device, library, nil, vertex: "depthVertex")
         fineDepthPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "fineDepthFragment"), vertex: "depthVertex")
         airPipeline = try Self.limbPipeline(device, library, library.makeFunction(name: "airFragment"), vertex: "airVertex", hasColor: true)
@@ -419,10 +417,10 @@ public final class Renderer {
         drawnLimbs = limbBuffers
         drawnLimbs[2] = breathing.encode(uniforms, store: store, flows: flows, flowBuffer: flowBuffers[slot], look: lookUniforms, into: commands, timer: timer)
         if picture.hasCollarsToShape {
-            let encoder = commands.makeComputeCommandEncoder()!
+            let encoder = commands.makeComputeCommandEncoder(dispatchType: .concurrent)!
             encoder.label = "collars"
             timer?.start("collars", encoder)
-            picture.shapeCollars(uniforms, slot: slot, limbs: drawnLimbs, columnPipeline: columnPipeline, placePipeline: placePipeline, with: encoder)
+            picture.shapeCollars(uniforms, slot: slot, limbs: drawnLimbs, rest: store.girths.buffer, pipelines: collarPipelines, with: encoder)
             timer?.stop(encoder)
             encoder.endEncoding()
         }

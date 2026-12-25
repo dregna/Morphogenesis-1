@@ -52,13 +52,12 @@ final class SkinReader {
         """
 
     let renderer: Renderer
-    private let columns: MTLComputePipelineState, places: MTLComputePipelineState, skin: MTLComputePipelineState
+    private let collars: CollarPipelines, skin: MTLComputePipelineState
 
     init(device: MTLDevice) throws {
         renderer = try Renderer(device: device)
         let library = try ShaderLibrary.make(device: device, appending: Self.kernel)
-        columns = try device.makeComputePipelineState(function: library.makeFunction(name: "collarColumn")!)
-        places = try device.makeComputePipelineState(function: library.makeFunction(name: "collarPlaces")!)
+        collars = try CollarPipelines(device: device, library: library)
         skin = try device.makeComputePipelineState(function: library.makeFunction(name: "readSkin")!)
     }
 
@@ -71,9 +70,10 @@ final class SkinReader {
         renderer.store.staging.flush(into: commands)
         let input = device.makeBuffer(bytes: pieces.map(\.piece), length: pieces.count * MemoryLayout<SurfacePiece>.stride)!
         let curves = device.makeBuffer(length: pieces.count * columns * MemoryLayout<CollarColumn>.stride, options: .storageModePrivate)!
+        let restCurves = device.makeBuffer(length: curves.length, options: .storageModePrivate)!
         let spots = device.makeBuffer(length: pieces.count * columns * rows * MemoryLayout<CollarPlace>.stride, options: .storageModePrivate)!
         let output = device.makeBuffer(length: pieces.count * size * MemoryLayout<Vertex>.stride, options: .storageModeShared)!
-        let encoder = commands.makeComputeCommandEncoder()!
+        let encoder = commands.makeComputeCommandEncoder(dispatchType: .concurrent)!
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in renderer.limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
         encoder.setBuffer(renderer.limbBuffers[2], offset: 0, index: 10)
@@ -85,10 +85,10 @@ final class SkinReader {
         encoder.setBuffer(output, offset: 0, index: 9)
         let group = MTLSize(width: 4, height: 4, depth: 4)
         if pieces.allSatisfy({ $0.piece.kind == SurfacePiece.collar }) {
-            encoder.setComputePipelineState(self.columns)
-            encoder.dispatchThreads(MTLSize(width: columns, height: pieces.count, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            encoder.setComputePipelineState(places)
-            encoder.dispatchThreads(MTLSize(width: columns, height: rows, depth: pieces.count), threadsPerThreadgroup: group)
+            let rest = renderer.limbBuffers[2]
+            collars.shape([.init(count: pieces.count, grid: Culling.Grid(level: level, rows: rows), pieces: (input, 0), columns: (curves, 0), restColumns: (restCurves, 0),
+                                 places: (spots, 0))], girths: girths ?? rest, rest: rest, with: encoder)
+            encoder.memoryBarrier(scope: .buffers)
         }
         encoder.setComputePipelineState(skin)
         encoder.dispatchThreads(MTLSize(width: columns, height: rows + 1, depth: pieces.count), threadsPerThreadgroup: group)

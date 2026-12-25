@@ -10,6 +10,8 @@
 struct Foot {
     float u;
     float3 place, normal;
+    /// The limb there.
+    Station here;
 };
 
 /// The place on a limb's skin that `p` stands over, or lies under, near the place `u`. Goes over
@@ -30,6 +32,7 @@ Foot footOf(Limbs limbs, Limb limb, float3 p, float u, int steps) {
     }
     Foot foot;
     foot.u = u;
+    foot.here = here;
     if (u >= limb.tip && dot(away, here.first) > 0) {
         Dome dome = domeAt(here, here.radius, false);
         foot.normal = normalize(p - dome.center);
@@ -98,7 +101,7 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     float3 outward = normalize(way);
     // Further away the ways to the rim would draw together and cross: around the host on its other
     // side, and along it where it bends.
-    float far = min(corner + width, 1.5f * station(limbs, host, middle.u).radius);
+    float far = min(corner + width, 1.5f * middle.here.radius);
     corner = min(corner, 0.7f * far);
 
     // There over the host's skin, always straight on. Ways that start in one point do not cross
@@ -130,9 +133,61 @@ kernel void collarColumn(uint2 id [[thread_position_in_grid]],
     columns[id.y << grid.level | id.x] = column;
 }
 
+/// A place on a column, `s` of the way from the top to the rim, and in `fallen` how long the way there is.
+float3 placeOn(CollarColumn column, float s, thread float &fallen) {
+    float3 a = column.top, b = column.topHandle, c = column.rimHandle, d = column.rim, place = a;
+    fallen = 0;
+    // The first step ends in no other place than the last would if there were but one.
+    const int steps = 8;
+    for (int i = 1; i <= steps; i++) {
+        float t = i == steps ? s : s * float(i) / float(steps), r = 1 - t;
+        float3 next = r * r * r * a + 3 * r * r * t * b + 3 * r * t * t * c + t * t * t * d;
+        fallen += distance(place, next);
+        place = next;
+    }
+    return place;
+}
+
+/// Where the vertices of a collar lie on the skin of the limb itself. This, and the columns before it, is worked out with the girths at rest, for
+/// what is drawn on the skin belongs to a place of the tissue and stays there while host and limb breathe.
+kernel void collarSkins(uint3 id [[thread_position_in_grid]],
+                        constant FrameUniforms &frame [[buffer(0)]],
+                        const device LimbRecord *records [[buffer(1)]],
+                        const device NodeShape *shapes [[buffer(2)]],
+                        const device NodeGirth *girths [[buffer(3)]],
+                        const device float4 *origins [[buffer(4)]],
+                        const device SurfacePiece *pieces [[buffer(5)]],
+                        constant PieceGrid &grid [[buffer(6)]],
+                        const device CollarColumn *columns [[buffer(7)]],
+                        device CollarPlace *places [[buffer(8)]]) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    uint first = id.z << grid.level, last = (1u << grid.level) - 1;
+    float s = float(id.y) / float(grid.rows - 1), fallen, unused;
+    float3 place = placeOn(columns[first | id.x], s, fallen);
+    // The limb's own strands go down the collar and part as it widens. Close above the limb's tube
+    // they lie as they do on that, for it may come through.
+    SurfacePiece piece = pieces[id.z];
+    Limb limb = limbAt(limbs, piece.limb);
+    float spacing = limb.record.spacing, turn = 2 * M_PI_F * float(id.x) / float(last + 1);
+    Foot own = footOf(limbs, limb, place, piece.to - fallen / spacing, 3);
+    float3 ahead = normalize(own.here.first), base = bearing(limbs, limb, own.u, ahead), off = place - own.here.place;
+    float2 around = float2(dot(off, base), dot(off, cross(ahead, base)));
+    float out = length(around), above = max(out - own.here.radius, 0.0f), lift = above / max(own.here.radius, 1e-9f);
+    float far = smoothstep(0.2f, 1.8f, lift), ring = 0;
+    if (far > 0) {
+        float3 before = placeOn(columns[first | ((id.x + last) & last)], s, unused), after = placeOn(columns[first | ((id.x + 1) & last)], s, unused);
+        ring = distance(before, after) * float(last + 1) / (4 * M_PI_F);
+    }
+    device CollarPlace &result = places[((id.z * grid.rows + id.y) << grid.level) + id.x];
+    result.bearing = normalize(mix(around / max(out, 1e-9f), float2(cos(turn), sin(turn)), far) + 1e-9f);
+    result.along = mix(own.u * spacing - above, piece.to * spacing - fallen, far);
+    result.radius = mix(own.here.radius, ring, far);
+    result.lift = lift;
+}
+
 /// The places of a collar's vertices in rows from the top, where `s` is 0, to the rim, and where
-/// each lies on the skins of the limb and of the host. Where the limb is bent its own tube may come
-/// through at one side, and then that is what is seen.
+/// each lies on the skin of the host. Where the limb is bent its own tube may come through at one
+/// side, and then that is what is seen. On the limb's own skin they lie where `collarSkins` says.
 kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
                          constant FrameUniforms &frame [[buffer(0)]],
                          const device LimbRecord *records [[buffer(1)]],
@@ -145,48 +200,23 @@ kernel void collarPlaces(uint3 id [[thread_position_in_grid]],
                          device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     CollarColumn column = columns[id.z << grid.level | id.x];
-    float3 a = column.top, b = column.topHandle, c = column.rimHandle, d = column.rim;
     float s = float(id.y) / float(grid.rows - 1);
-    CollarPlace result;
-    float3 place = a;
-    float fallen = 0;
-    // The first step ends in no other place than the last would if there were but one.
-    const int steps = 8;
-    for (int i = 1; i <= steps; i++) {
-        float t = i == steps ? s : s * float(i) / float(steps), r = 1 - t;
-        float3 next = r * r * r * a + 3 * r * r * t * b + 3 * r * t * t * c + t * t * t * d;
-        fallen += distance(place, next);
-        place = next;
-    }
+    float fallen;
+    float3 place = placeOn(column, s, fallen);
+    device CollarPlace &result = places[((id.z * grid.rows + id.y) << grid.level) + id.x];
     result.place = place;
 
-    // The limb's own strands go down the collar and part as it widens. Close above the limb's tube
-    // they lie as they do on that, for it may come through.
-    SurfacePiece piece = pieces[id.z];
-    Limb limb = limbAt(limbs, piece.limb);
-    float spacing = limb.record.spacing, turn = 2 * M_PI_F * float(id.x) / float(1u << grid.level);
-    Foot own = footOf(limbs, limb, place, piece.to - fallen / spacing, 3);
-    Station axis = station(limbs, limb, own.u);
-    float3 ahead = normalize(axis.first), base = bearing(limbs, limb, own.u, ahead), off = place - axis.place;
-    float2 around = float2(dot(off, base), dot(off, cross(ahead, base)));
-    float out = length(around);
-    float above = max(out - axis.radius, 0.0f);
-    result.lift = above / max(axis.radius, 1e-9f);
-    float far = smoothstep(0.2f, 1.8f, result.lift);
-    result.bearing = normalize(mix(around / max(out, 1e-9f), float2(cos(turn), sin(turn)), far) + 1e-9f);
-    result.along = mix(own.u * spacing - above, piece.to * spacing - fallen, far);
-    result.radius = axis.radius;
+    Limb limb = limbAt(limbs, pieces[id.z].limb);
 
     Limb host = limbAt(limbs, limb.record.host);
     Foot foot = footOf(limbs, host, place, column.rimPlace, 3);
-    Station here = station(limbs, host, foot.u);
+    Station here = foot.here;
     float3 tangent = normalize(here.first), normal = bearing(limbs, host, foot.u, tangent), away = place - here.place;
     float2 turned = float2(dot(away, normal), dot(away, cross(tangent, normal)));
     result.hostBearing = turned / max(length(turned), 1e-9f);
     result.hostPlace = foot.u * host.record.spacing;
     result.hostRadius = here.radius;
     result.hostAge = ageAt(limbs, host, foot.u);
-    places[((id.z * grid.rows + id.y) << grid.level) + id.x] = result;
 }
 
 /// The columns and the places of one collar.
@@ -207,7 +237,7 @@ SurfacePoint collarPoint(Limbs limbs, Limb limb, float end, Collar collar, uint 
     SurfacePoint point;
     point.coverage = 1;
     // The limb's own strands go on until they get in among those of the host.
-    point.skin = { here.bearing, here.along, mix(here.radius, distance(before, after) * float(last + 1) / (4 * M_PI_F), smoothstep(0.2f, 1.8f, here.lift)) };
+    point.skin = { here.bearing, here.along, here.radius };
     point.age = ageAt(limbs, limb, max(point.skin.along / limb.record.spacing, 0.0f));
     point.hostSkin = { here.hostBearing, here.hostPlace, here.hostRadius };
     point.hostAge = here.hostAge;

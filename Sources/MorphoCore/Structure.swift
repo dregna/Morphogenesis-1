@@ -12,7 +12,8 @@ import simd
 ///
 /// Every load also fades out toward the tip, over a few times the radius that it calls
 /// for. A limb that stops growing right where it bore a child thus ends in a fine tip,
-/// however stout the child becomes.
+/// however stout the child becomes. In lives with a `Succession` it does so beyond the
+/// joint, so that the joint itself is never slighter than the child.
 struct Taper: Equatable {
     /// What a child asks its parent to carry.
     struct Support: Equatable {
@@ -37,6 +38,9 @@ struct Taper: Equatable {
     private let reach: Double?
     /// From which radius on its girth levels off, and by how much more it can still gain; nil for limbs that do not.
     private let level: SIMD2<Double>?
+    /// Whether a load is carried in full right up to its joint, however soon beyond it the limb ends. Else a limb that stops where it bore
+    /// a child holds it by a thread. Follows from the settings: only lives with a `Succession` have it.
+    private let holdsToTheJoint: Bool
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
     /// Thickening by age and energy flow; 1 at birth, or less in a young organism, see `SimConfig.substance`.
@@ -59,6 +63,7 @@ struct Taper: Equatable {
         self.scale = scale
         self.reach = reach
         self.consolidation = consolidation
+        holdsToTheJoint = config.succession != nil
         tipRadius = config.growthRadius * config.structuralThickness * scale
         thickening = config.thickening
         taperExponent = config.taperExponent
@@ -99,8 +104,9 @@ struct Taper: Equatable {
             // As a radius this is R·x(2 − x) with x = distance / 3R. It rises with R as
             // well as with the distance, so neither growth nor a new load thins the limb,
             // and its slope is at most 2/3 for any load.
-            if behindTip < support.fade {
-                let x = behindTip / support.fade
+            let fade = holdsToTheJoint ? min(support.fade, length - support.attachS) : support.fade
+            if behindTip < fade {
+                let x = behindTip / fade
                 area *= pow(x * (2 - x), pipeExponent)
             }
             total += area

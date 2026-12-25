@@ -315,13 +315,15 @@ public final class Organism {
         for branch in branches { branch.revision = revision }
     }
 
-    /// Every mutation on the way from the founder to this branch, oldest first.
+    /// Every mutation on the way from the founder to this branch, oldest first. In a life with a `Succession` the oldest limbs are gone,
+    /// and with them the beginning of the list: it goes back as far as there are limbs in one line, dead ones and those that the lead has
+    /// passed on from included.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
         var next = branch(id: id)
         while let current = next {
             history += current.mutations.reversed().map { (current.id, $0) }
-            next = current.parent.flatMap { branch(id: $0) }
+            next = current.forebear.flatMap { branch(id: $0) }
         }
         return history.reversed()
     }

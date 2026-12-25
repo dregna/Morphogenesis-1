@@ -102,7 +102,7 @@ extension Organism {
     /// Growing axes that lead.
     var leaders: Int { branches.reduce(0) { $0 + ($1.isInTheLead ? 1 : 0) } }
 
-    /// Those among them that are neither starving nor beyond their age. Only the last of all goes on like that.
+    /// Those among them that are neither starving nor beyond their age. Only the last of all that have not resigned goes on like that.
     var soundLeaders: Int {
         branches.reduce(0) { $0 + ($1.isInTheLead && $1.vigor >= Branch.closingVigor && $1.senescence(at: time) <= 1 ? 1 : 0) }
     }
@@ -138,7 +138,11 @@ extension Organism {
         guard let succession = config.succession else { return }
         // Where nothing leads, all that stands is needed to bear the next heir. So the front waits, and nobody has to give way.
         let waits = leaders == 0
-        if !waits { settleSuccession(succession) }
+        if waits {
+            for branch in branches { branch.hasResigned = false }
+        } else {
+            settleSuccession(succession)
+        }
 
         let step = succession.pace * config.growthVelocity * duration
         var moved = false

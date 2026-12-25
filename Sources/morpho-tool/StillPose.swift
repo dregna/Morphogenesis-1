@@ -35,6 +35,8 @@ enum StillPose {
     case skin(Int, Double)
     /// The middle of the n-th largest fan at the side of a limb, from where most of it is to be seen, with so many units of the world across the picture.
     case film(Int, Double)
+    /// The bud in which the tip of the n-th largest growing limb ends, from the side of the usual light, with so many of its own girths across the picture.
+    case bud(Int, Double)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -48,7 +50,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | film:N:WIDTH | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | film:N:WIDTH | bud:N:GIRTHS | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -60,8 +62,8 @@ enum StillPose {
             return
         }
         let parts = text.split(separator: ":")
-        if parts.count == 3, ["skin", "film"].contains(parts[0]), let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
-            self = parts[0] == "skin" ? .skin(n, width) : .film(n, width)
+        if parts.count == 3, ["skin", "film", "bud"].contains(parts[0]), let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
+            self = parts[0] == "skin" ? .skin(n, width) : parts[0] == "film" ? .film(n, width) : .bud(n, width)
             return
         }
         guard let name = parts.first, parts.count <= 2, let n = parts.count == 2 ? Int(parts[1]) : 0, n >= 0 else { return nil }
@@ -143,8 +145,15 @@ enum StillPose {
                 return [0.1, 0.5, 0.9].map { from + (to - from) * (low + (width - low - high) * $0) / width }
             }
             return Self.clearView(of: points, size: 1.7, in: organism, aspect: aspect)
+        case .bud(let n, let girths):
+            let limb = Self.tip(n, organism), end = limb.sample(at: limb.length).position, girth = 2 * limb.tissueRadius(at: limb.length)
+            let ahead = simd_normalize(end - limb.sample(at: max(limb.length - 0.3 * limb.scale, 0)).position), light = Renderer.usualLight
+            let side = simd_normalize(simd_cross(ahead, light)), across = simd_cross(side, ahead)
+            // A little aside of the light, or there would be no shape to be seen.
+            let out = simd_normalize(across + 0.7 * side), target = end + 0.5 * girth * ahead
+            return Self.pose(from: target + 0.5 * girths * girth / aspect / tan(35 * .pi / 360) * out, to: target)
         case .tip(let n):
-            let limb = Self.pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
+            let limb = Self.tip(n, organism)
             let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }
                 + [limb.sample(at: limb.length).position + simd_normalize(limb.sample(at: limb.length).position - limb.sample(at: max(limb.length - 0.2 * limb.scale, 0)).position) * limb.scale]
             return Self.clearView(of: points, size: 1.3, in: organism, aspect: aspect)
@@ -184,6 +193,10 @@ enum StillPose {
         let points = [limb.sample(at: 0), limb.sample(at: 1.3 * size), parent.sample(at: limb.attachS - size),
                       parent.sample(at: limb.attachS + size)]
         return clearView(of: points.map(\.position), size: 1.6, in: organism, aspect: aspect)
+    }
+
+    private static func tip(_ n: Int, _ organism: Organism) -> Branch {
+        pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
     }
 
     private static func pick(_ n: Int, _ limbs: [Branch], _ organism: Organism, by size: (Branch) -> Double) -> Branch {

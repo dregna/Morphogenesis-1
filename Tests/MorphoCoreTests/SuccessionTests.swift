@@ -230,6 +230,10 @@ struct SuccessionTests {
         if beyond > 0.1 { #expect(taper.radius(at: 2 + 0.75 * beyond) < 0.9 * taper.radius(at: 2)) }
         // Where that stretch is short, the narrowing begins before the joint, about a radius from the end.
         if beyond < 0.5 * child { #expect(taper.radius(at: 2) < 0.95 * taper.radius(at: taper.length - child)) }
+        if beyond < 0.15 * child {
+            let share = taper.radius(at: 2) / child, halfway = taper.radius(at: 2 + beyond / 2) / child
+            #expect(share > 0.85 && share < 0.91 && halfway > 0.6 && halfway < 0.72, "\(share) \(halfway)")
+        }
         if beyond < child { #expect(limb(.standard).radius(at: 2) < 0.75 * child) }
     }
 
@@ -250,9 +254,10 @@ struct SuccessionTests {
             if step % 3 == 0 { child += 0.02 }
             while taper.strengthen(consolidation: 1, area: { _ in pow(child, config.pipeExponent) }) {}
             look("a load")
+            let end = taper.length
             taper.length += step < 100 ? 0.002 : 0.03
             // Beyond the former end there is only more.
-            before = before.enumerated().map { Double($0.offset) / 100 < taper.length - 0.03 ? $0.element : 0 }
+            before = before.enumerated().map { Double($0.offset) / 100 <= end ? $0.element : 0 }
             look("growth")
         }
     }

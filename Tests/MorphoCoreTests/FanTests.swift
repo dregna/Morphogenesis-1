@@ -66,6 +66,16 @@ import simd
         #expect(organism.stats.fans == organism.fans.count)
     }
 
+    /// The same laws where sheets spread by the settings of lives without a centre.
+    @Test func fansKeepToTheirLawsInEndlessLives() {
+        var config = MembraneTests.smallEndless
+        config.fanDensity = 1
+        let life = Self.watched(seed: 1, config: config), organism = life.organism
+        #expect(life.violations == [:])
+        #expect(life.seen["formed", default: 0] > 50 && life.seen["lost", default: 0] > 50)
+        #expect(organism.economy.fans.formed == organism.economy.fans.lost + organism.fans.count)
+    }
+
     /// Everything a fan must keep to from one step to the next.
     private static func watched(seed: UInt64, config: SimConfig = small, ticks: Int = 20_000) -> Life {
         let organism = Organism(seed: seed, config: config), config = organism.config

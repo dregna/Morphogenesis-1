@@ -125,3 +125,57 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 - No motes in the air: nothing in the views asked for them.
 - Narrower streaks on limbs far off were tried and made no difference that could be seen.
 - A web that lies almost flat on a limb looks scribbled from afar. Webs were not to be changed.
+
+## Depth without end
+
+The question was no longer what a still picture lacks, but what happens when the eye goes on: nearer, or aside, or simply stays. Judged by the wording "sacred, psychedelic, dream-like": stillness with darkness around it, light from within, not knowing how big one is, an order one senses and never sees drawn. Each view was filmed along the same way before and after (`morpho-tool clip`), and is shown here from the film.
+
+### The endless approach
+
+**Short of it:** with 2 to 3 units across the picture the strands were smooth noodles over flat amber, and from there on nothing new came. In a test of nine steps, each twice as near as the last, neighbouring places differed in light by a half at first, by 6 % at the fifth and by a tenth of a per cent at the last four. Now no step has less than 6 %.
+
+**Changed:** a strand is a bundle of fibres, and each of these a bundle of finer ones, by one law with the golden ratio to the third power from one size to the next. Between strands one looks down on a net, through its openings on a finer one that lies deeper, and in some cells to where the light is. A level is there only as far as a pixel can show it, and what is out of focus is not worked out at all. All of it belongs to the place on the skin, as the strands do.
+
+**First try:** whether a level is there was decided a little too late: where the nets begin, 3 % of all places leapt within one hundredth of the way. No film had shown it. A test did, and now each level is let in from nothing.
+
+**Seen on film:** whole limb, ridges, bundles, fibres, nets, nets within nets, in one move from 14 units to 0.06 across, without a step from one frame to the next. The best of it is that the light lies always one layer further down.
+
+**Not reached:** where fibres of two sizes are in the picture at once they are alike in kind; it is more of the same matter, not a surprise at each level. Threads stand only on the outermost skin.
+
+![The approach, before and after](review/6-approach.jpg)
+
+### The breathing wall
+
+**Short of it:** the swelling of 1 % could not be seen.
+
+**Changed:** breathing has come apart from the crests of light. A place takes in for two fifths of the way from one crest to the next and lets go over the rest, 28 s in all, each place in its own time. At the most a limb swells by 4.5 % of its girth (`skin.swell`); where it leaves its host and at its end it holds still. As each breath begins a wide soft light wells up beneath the skin (`glow.undertow`) and goes the way of the crests, through gaps more than through strands.
+
+**Does the rest stand that?** Collars were measured while host and limb breathe out of step, by the same limits as at rest. The camera keeps clear of tissue at rest and may come as near as 0.056 units, which is less than a stout limb swells. So near an eye it swells by no more than a quarter of the room there is. Collars of a host that swells are no longer left out at the edge of the picture.
+
+**Seen on film:** one is not sure that the wall moved until the light has gone by. **Not reached:** in full light the wave is faint, it belongs to limbs that lie partly in shade.
+
+![The breathing wall](review/7-breathing.jpg)
+
+### Veils through veils
+
+**Short of it:** a sheet was one skin. Two over each other were rare, and nothing passed by anything.
+
+**Changed:** the film of a sheet has three leaves with room between them, each with veins, windows and cells of a size of its own (`sheets.leafDepth`). Each is looked up where the line of sight really meets it, so they pass by each other as the eye moves aside, and they are laid over each other in the order in which they lie, from either side. At the margin, on the limb and on edge they are one. Where sheets are, how many and how large was not touched.
+
+**Seen on film:** three nets drift through each other in one fan, and where another sheet or a limb lies behind it is a fourth and a fifth. Windows line up and close again. **Not reached:** the leaves lie close together, so this is a view from near; from a distance a fan is a little richer and no more. Great veils one behind another in dark water need more and larger sheets, which is growth.
+
+![Veils, before and after](review/8-veils.jpg)
+
+### Crests that change their way
+
+The gap named above is closed: while a limb goes over to another host its light comes by both ways, and the one fades into the other. Nothing goes dark, and nothing races.
+
+### The other three views, tried with the bodies there are
+
+- **Inside the spiral:** coils are there, with smaller ones on them, but they lie tight or are finer than the eye can enter. The skin would hold up; what is missing is a coil wide enough and a way for the camera down its middle.
+- **The cathedral:** from inside looking up, limbs part to the sides instead of closing overhead, and what is near lies out of focus. Drawing lacks light in the distance: films far off are pale, not glowing.
+- **The turn:** from a coil out to the whole body works already in one move, and one does lose the measure. What is missing is a camera that stays in the small long enough for the body to change.
+
+**GPU:** interactive, 1920 × 1080, 21 stills and two watched lives of 250 frames, each measured twice in turn with the version before: stills 15.53 → 16.63 ms (+7.1 %), lives 16.7 → 17.5 ms and 14.2 → 14.9 ms (+5 % each). The limit of 10 % holds for the whole but not for every view: skin that fills the picture in sharp focus goes from 14.2 to 16.3 ms at 2 units across and from 15.5 to 22.1 ms at 0.4, a margin from near from 24.0 to 26.7 ms.
+
+**Left as it is:** the knot at a growing tip still reads as a white bead from afar.

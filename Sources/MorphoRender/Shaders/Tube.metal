@@ -68,7 +68,8 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
             point.skin = { normalize(mix(point.skin.bearing, plain.skin.bearing, merged) + 1e-6f), mix(point.skin.along, plain.skin.along, merged), mix(point.skin.radius, plain.skin.radius, merged) };
             point.age = mix(point.age, plain.age, merged);
             point.hostShare *= 1 - merged;
-            point.sunk = merged * plain.sunk;
+            // Not from its lower end, whose dark would reach up to the next row, far off here.
+            point.sunk = row == 0 ? 0 : merged * plain.sunk;
         }
         return point;
     }

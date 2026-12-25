@@ -119,6 +119,36 @@ struct SuccessionTests {
         #expect(organism.root.nodes[0].birth > 0)
     }
 
+    /// An axis that gives way does not stand bare until the last limb on it is dead: once it has starved it withers from its tip inward,
+    /// as far as nothing living stands on it, and what lives keeps its hold.
+    @Test func whatFallsWithersFromTheTip() {
+        let organism = Organism(seed: 1, config: .endless), config = organism.config
+        var fell: [BranchID: Double] = [:], starved: [BranchID: Double] = [:], begun: [Double] = [], gone: [Double] = [], held = 0
+        while organism.time < 3800 {
+            organism.advance(ticks: 5 * config.economyInterval)
+            for axis in organism.branches where axis.isLeading && axis.length > 40 {
+                if axis.isCollapsing, fell[axis.id] == nil { fell[axis.id] = organism.time }
+                guard fell[axis.id] != nil else { continue }
+                if axis.vigor < Branch.fatalVigor, starved[axis.id] == nil { starved[axis.id] = organism.time }
+                if axis.decay > 0, let since = starved[axis.id], since >= 0 { begun.append(organism.time - since); starved[axis.id] = -1 }
+                guard axis.decay > 0, axis.isLiving else { continue }
+                for id in axis.children {
+                    guard let child = organism.branch(id: id), child.isLiving, child.decay == 0, axis.rear < 0 || child.attachS > axis.rear + 40 else { continue }
+                    held += 1
+                    #expect(axis.surfaceRadius(at: child.attachS) > 0.97 * axis.taper.radius(at: child.attachS), "limb \(id) loses its hold")
+                }
+            }
+            for (id, since) in fell.sorted(by: { $0.key < $1.key }) where organism.branch(id: id) == nil {
+                gone.append(organism.time - since)
+                fell[id] = nil
+            }
+        }
+        #expect(begun.count >= 3 && gone.count >= 3 && held > 0, "\(begun) \(gone) \(held)")
+        // Limbs at the very tip hold it for a while; before, it took 400 s and more.
+        #expect(begun.sorted()[begun.count / 2] < 60, "\(begun)")
+        #expect(gone.max()! < 800, "\(gone)")
+    }
+
     /// The body between two passings of the lead: rich in limbs, some of them stout, and with nothing that hangs free. Each look is one
     /// of those every 10 s from 1500 s on, or one of those every 100 s where the volume is measured.
     @Test func theBodyIsRichAndHoldsTogether() {
@@ -296,11 +326,17 @@ struct SuccessionTests {
 
         // In life: from when a great limb begins to decay until it is gone, and whether it shortens all the while.
         let organism = Organism(seed: 1, config: .endless)
-        var begun: [BranchID: Double] = [:], length: [BranchID: Double] = [:], times: [Double] = []
+        // What is dead stands for a while before it decays, but what gives way may begin at once, even while it lives, and then waits for
+        // the limbs on it, which do stand. So how long it lingers counts for both from when a dead limb would begin.
+        var begun: [BranchID: Double] = [:], due: [BranchID: Double] = [:], length: [BranchID: Double] = [:]
+        var times: [Double] = [], lingers: [Double] = []
         while organism.time < 3200 {
             organism.advance(ticks: organism.config.economyInterval)
             for branch in organism.branches where branch.decay > 0 && branch.decay < 1 && branch.scale > 0.6 && branch.length > 20 && branch.stump == nil {
                 if begun[branch.id] == nil { begun[branch.id] = organism.time }
+                if let diedAt = branch.diedAt {
+                    due[branch.id] = max(begun[branch.id]!, diedAt + organism.config.persistenceAfterDeath * (0.5 + branch.scale) / branch.haste)
+                }
                 let standing = Double(branch.nodeRadii.lastIndex { $0 > 0.03 } ?? 0) * branch.nodeSpacing
                 #expect(standing <= length[branch.id, default: .infinity])
                 length[branch.id] = standing
@@ -312,11 +348,12 @@ struct SuccessionTests {
             }
             for (id, start) in begun.sorted(by: { $0.key < $1.key }) where organism.branch(id: id) == nil {
                 times.append(organism.time - start)
+                lingers.append(organism.time - (due[id] ?? start))
                 begun[id] = nil
             }
         }
         #expect(times.count > 5)
-        #expect(times.min()! > 200 && times.max()! < 600, "\(times)")
+        #expect(times.min()! > 200 && lingers.max()! < 600, "\(times) \(lingers)")
     }
 
     /// With hardly any axes in the lead the last one once starved, old and alone, and bore no heir: after 3600 s one limb was left.

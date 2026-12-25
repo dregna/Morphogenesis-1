@@ -62,6 +62,9 @@ extension Branch {
     /// Whether it has taken over the lead from its mother, who gives way.
     var succeeds: Bool { mother.map { $0.successor == id } ?? false }
 
+    /// Whether it has given way and nothing is left in it that could live, though limbs on it may. Only in lives with a `Succession`.
+    var isWasting: Bool { hasSuccession && isLiving && isCollapsing && vigor < Self.fatalVigor }
+
     /// How much of its length still stands.
     var standingLength: Double { length - min(max(rear, 0), length) }
 

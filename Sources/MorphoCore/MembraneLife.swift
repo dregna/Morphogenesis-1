@@ -80,8 +80,10 @@ extension Organism {
     }
 
     /// How much longer a sheet of `length` could be after a turn, and how wide at its edge.
-    /// Its two sides advance together, at no more than the pace of the slower tip. Asked
-    /// before a membrane forms, for its first step, and then in every turn.
+    /// Its two sides advance together, at `SimConfig.membraneGrowth` times the pace of the slower tip: more slowly than that
+    /// tip as a rule, but up to 2.4 times as fast in `SimConfig.endless`. There a sheet catches up with limbs that have
+    /// grown ahead of it, and in every life it ends short of both tips. Asked before a
+    /// membrane forms, for its first step, and then in every turn.
     func extend(_ kind: Membrane.Kind, size: Double, _ a: Branch, from startA: Double, _ b: Branch, from startB: Double,
                 length: Double, span: Double) -> (length: Double, span: Double)? {
         let pace = kind == .frill ? 0.95 : config.membraneGrowth
@@ -142,7 +144,7 @@ extension Organism {
             membrane.hungAt = membrane.size
         }
         for handle in membrane.handles { veil.setRadius(membrane.ballRadius, of: handle) }
-        while case let count = membrane.handles.count, count < Membrane.ballLimit,
+        while case let count = membrane.handles.count, count < Membrane.ballLimit(config),
               case let s = Double(count + 1) * Membrane.ballSpacing * membrane.size, s <= membrane.rangeA.length {
             let middle = membraneGap(a, membrane.rangeA.start + s, b, membrane.rangeB.start + s).middle
             membrane.handles.append(veil.insert(position: middle, radius: membrane.ballRadius,
@@ -175,9 +177,11 @@ extension Organism {
 
 extension Membrane {
     /// Distance between balls, at size 1, and how many there are at most: enough for the
-    /// longest that `SimConfig.membraneLength` allows by default.
+    /// longest that `SimConfig.membraneLength` allows by default, and in lives with a `Succession` for any length.
     static let ballSpacing = 1.5
-    static let ballLimit = 8
+    static func ballLimit(_ config: SimConfig) -> Int {
+        config.succession == nil ? 8 : max(8, Int(config.membraneLength / ballSpacing))
+    }
     /// Young and failing membranes are hardly in the way.
     var ballRadius: Double { 0.4 * size * vitality }
 }

@@ -123,14 +123,11 @@ extension Organism {
                 let led = branch.isInTheLead
                 pace(branch, isLast: led && leaders == 1)
                 if led, !branch.isInTheLead { leaders -= 1 }
-                // One that gives way does not first come to its end.
-                if branch.isCollapsing, branch.vigor < Branch.fatalVigor, branch.ledger.livingChildren == 0 {
-                    settle(branch)
-                    die(branch)
-                }
+                waste(branch)
             } else {
                 if fuse(branch, fused: fused, living: living) { fused += 1; continue }
                 pace(branch)
+                waste(branch)
             }
         }
         if !changed.isEmpty { markChanged(changed) }
@@ -173,10 +170,14 @@ extension Organism {
 
     /// A closing branch has reached the end of its spiral.
     func settle(_ branch: Branch) {
+        halt(branch)
+        events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
+    }
+
+    private func halt(_ branch: Branch) {
         setVelocity(0, of: branch)
         branch.isAtRest = true
         branch.state = .dormant
-        events.record(.dormancy, time: time, branch: branch, at: branch.sample(at: branch.length).position)
     }
 
     /// Resting tips and the founder's find out now and then whether other limbs have grown over them.
@@ -214,6 +215,14 @@ extension Organism {
         }
     }
 
+    /// One that has given way does not first come to its end: it stops as soon as it has starved, and dies once nothing lives on it.
+    /// That is no coming to rest, and is not reported as such.
+    private func waste(_ branch: Branch) {
+        guard branch.isWasting else { return }
+        halt(branch)
+        if branch.ledger.livingChildren == 0 { die(branch) }
+    }
+
     func die(_ branch: Branch) {
         branch.diedAt = time
         branch.state = .dead
@@ -234,20 +243,37 @@ extension Organism {
         }
     }
 
-    /// Dead tissue stands for a while and then withdraws, children before parents.
+    /// Dead tissue stands for a while and then withdraws, children before parents. A limb that wastes away does so while it still
+    /// lives, at once, from its tip to the outermost limb that stands on it. Should energy reach it again, this pauses until it has
+    /// starved once more; what has withered stays so.
     func decay(for duration: Double) {
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
         let wave = config.succession == nil ? Surface.usualWave : Succession.wave
         var retired: [Branch] = [], changed: [Branch] = []
+        /// The mother's tissue at the attachment outlasts the child's base. In lives with a `Succession` what lies beyond the child may
+        /// go in any case.
+        func hold(_ branch: Branch) {
+            guard let mother = branch.mother, !branch.succeeds else { return }
+            let toTip = mother.length > 0 ? mother.surface.shareToTip(at: branch.attachS) : 0
+            let beyond = branch.hasSuccession ? (1 - toTip) / ((1 + wave) / wave) : 0
+            mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(beyond, branch.decay - toTip / ((1 + wave) / wave)))
+        }
         for branch in branches.reversed() {
-            guard let diedAt = branch.diedAt else { continue }
+            guard branch.diedAt != nil || branch.isWasting else {
+                if branch.hasSuccession {
+                    hold(branch)
+                    branch.ledger.decayLimit = 1
+                }
+                continue
+            }
             if let mother = branch.feeder, mother.haste > branch.haste { branch.haste = mother.haste }
             let hurry = hurry * branch.haste
             if branch.length == 0 {
                 // Of a bud there is nothing that could stand.
                 branch.decay = 1
-            } else if time - diedAt > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry {
-                if branch.state != .decaying {
+            } else if branch.decay > 0 && branch.hasSuccession
+                        || branch.diedAt.map({ time - $0 > config.persistenceAfterDeath * (0.5 + branch.scale) / hurry }) ?? true {
+                if !branch.isLiving, branch.state != .decaying {
                     branch.state = .decaying
                     changed.append(branch)
                 }
@@ -257,12 +283,10 @@ extension Organism {
                 branch.refresh(&tissue)
             }
             if branch.hasSuccession, branch.rear >= branch.length { branch.decay = 1 }
-            if branch.decay >= 1, branch.children.isEmpty, branch.hasWithered {
+            if branch.decay >= 1, !branch.isLiving, branch.children.isEmpty, branch.hasWithered {
                 retired.append(branch)
-            } else if let mother = branch.mother, !branch.succeeds {
-                // The mother's tissue at the attachment outlasts the child's base.
-                let toTip = mother.length > 0 ? mother.surface.shareToTip(at: branch.attachS) : 0
-                mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(0, branch.decay - toTip / ((1 + wave) / wave)))
+            } else {
+                hold(branch)
             }
             branch.ledger.decayLimit = 1
         }

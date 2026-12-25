@@ -17,10 +17,13 @@ import Testing
         case without
         /// Another passing, after the founder's.
         case again
+        /// A great limb that has given way withers from its tip while it still lives, for the sake of what lives on it.
+        case wasting
 
         static func all(of organism: Organism) -> Set<Stage> {
             var stages: Set<Stage> = []
             if organism.branches.contains(where: \.hasResigned) { stages.insert(.resigned) }
+            if organism.branches.contains(where: { $0.isLiving && $0.decay > 0.02 && $0.scale > 0.5 && !$0.children.isEmpty }) { stages.insert(.wasting) }
             let isPassing = organism.branches.contains { limb in limb.successor.map(limb.children.contains) ?? false }
             if isPassing { stages.insert(.passing) }
             if organism.branches[0].id != 0 {

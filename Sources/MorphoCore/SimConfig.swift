@@ -230,6 +230,20 @@ public struct SimConfig: Codable, Equatable {
         config.founderReach = nil
         config.environmentSupply = 14.3
         config.succession = Succession()
+        // The sheets that stand on stout limbs are younger here than in other lives, on average a quarter of their
+        // lifespan and not half of it or more, and axes grow at half the pace. Spreading as
+        // slowly, most would still be small. So they spread faster, are cheaper to lay down and to keep, and may become larger.
+        config.membraneGrowth = 2.4
+        config.membraneSpan = 8
+        config.membraneLength = 22
+        config.membraneRestraint = 4
+        config.membraneCost = 0.035
+        config.membraneUpkeep = 0.001
+        config.fanGrowth = 3
+        config.fanReach = 11
+        config.fanRoot = 10
+        config.fanRestraint = 8
+        config.fanCost = 0.02
         return config
     }()
 

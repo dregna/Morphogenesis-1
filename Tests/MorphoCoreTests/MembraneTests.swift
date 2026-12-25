@@ -6,8 +6,12 @@ import simd
 @Suite struct MembraneTests {
     /// As in `BiologyTests`: past its yolk after some 190 s. Without fans, which `FanTests`
     /// looks at: they have their own steps and accounts, and share the veil.
-    static let small: SimConfig = {
-        var config = SimConfig.standard
+    static let small = small(.standard)
+    /// The same without a centre, where sheets spread by other settings.
+    static let smallEndless = small(.endless)
+
+    private static func small(_ base: SimConfig) -> SimConfig {
+        var config = base
         config.yolk = 170
         config.environmentSupply = 4
         config.maxLiving = 1200
@@ -15,7 +19,7 @@ import simd
         config.maxRetained = 2400
         config.fanDensity = 0
         return config
-    }()
+    }
 
     private static func grown(seconds: Double, seed: UInt64 = 1, _ config: SimConfig = small) -> Organism {
         let organism = Organism(seed: seed, config: config)
@@ -57,9 +61,11 @@ import simd
     // MARK: A long life, watched step by step
 
     /// Everything a membrane must keep to from one step to the next.
-    @Test(arguments: [1, 2] as [UInt64])
-    func membranesKeepToTheirLawsThroughoutALongLife(seed: UInt64) {
-        let organism = Organism(seed: seed, config: Self.small), config = organism.config
+    @Test(arguments: [(1, false), (2, false), (1, true)] as [(UInt64, Bool)])
+    func membranesKeepToTheirLawsThroughoutALongLife(seed: UInt64, isEndless: Bool) {
+        let organism = Organism(seed: seed, config: isEndless ? Self.smallEndless : Self.small), config = organism.config
+        // Webs that spread faster than limbs grow follow those that have grown ahead of them.
+        let haste = max(1, config.membraneGrowth)
         var violations: [String: Int] = [:]
         func check(_ holds: Bool, _ what: @autoclosure () -> String) {
             if !holds { violations[what(), default: 0] += 1 }
@@ -113,8 +119,8 @@ import simd
                 check(m.size >= before.size && m.size - before.size < 0.05 * m.size, "size only rises, gradually")
                 check(m.rangeA.start == before.rangeA.start && m.rangeB.start == before.rangeB.start, "starts stay")
                 for (now, then, branch) in [(m.rangeA, before.rangeA, a), (m.rangeB, before.rangeB, b)] {
-                    check(now.end >= then.end && now.end - then.end <= branch.fullVelocity * turn + 1e-9,
-                          "ends advance no faster than tips")
+                    check(now.end >= then.end && now.end - then.end <= haste * branch.fullVelocity * turn + 1e-9,
+                          "ends advance at a finite pace, in lives with a centre no faster than tips")
                     if now.end > then.end, let closing = branch.closingStart, now.end > closing {
                         let radius = 1 / simd_length(branch.line.bend(at: now.end))
                         check(radius >= config.membraneCurl * m.size * (1 - 1e-9), "they stop where spirals grow tight")

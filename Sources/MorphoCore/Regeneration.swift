@@ -54,16 +54,18 @@ extension Organism {
         return max(place, branch.rear, 0.1 * branch.length)
     }
 
-    private func openCentre(on branch: Branch, isHeir: Bool = false) {
+    func openCentre(on branch: Branch, isHeir: Bool = false) {
         let own = config.expressed(by: branch.genome)
         let childScale = isHeir ? own.heirScale(ofParent: branch.scale) : own.childScale(ofParent: branch.scale)
         let cost = config.initialEnergy * childScale
         guard branch.energy > cost else { return }
-        let vacant = branch.taper.supports.filter { $0.child == nil }.map(\.attachS)
         let isLastHope = isHeir && soundLeaders == 0
         let oldest = config.succession.map { oldestPlace(on: branch, forHeir: isHeir, isLastHope: isLastHope, childScale: childScale, $0) }
         if let oldest, oldest > 0.9 * branch.length { return }
-        let mayAddSite = branch.taper.supports.count < Self.siteLimit + branch.furtherSites(config)
+        // Nor is a place taken again where the tissue has withered or soon will, and what has withered counts no more.
+        let vacant = branch.taper.supports.filter { $0.child == nil && $0.attachS >= oldest ?? 0 }.map(\.attachS)
+        let sites = branch.taper.supports.reduce(0) { $0 + ($1.attachS >= branch.rear ? 1 : 0) }
+        let mayAddSite = sites < Self.siteLimit + branch.furtherSites(config)
         guard mayAddSite || !vacant.isEmpty else { return }
 
         var best: (s: Double, azimuth: Double, value: Double)?

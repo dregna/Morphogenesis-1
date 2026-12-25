@@ -414,7 +414,7 @@ struct Planner {
         let isSheet = [.fan, .web, .margin].contains(region.key.kind)
         var place = SIMD2(random.range(0.08, 0.3) * (random.unit() < 0.5 ? 1 : -1), random.range(-0.12, 0.12))
         // So that not all of the picture hangs on one side of it, beside empty water.
-        let first = region.foot.map { view.eye + $0 - region.stand! } ?? view.subject, mass = scout.picture(from: view.eye, toward: first, fovY: plan.fovY).mass
+        let first = region.foot.map { scout.firstGaze(from: view.eye, along: $0 - region.stand!, risingTo: view.subject, fovY: 0.9) } ?? view.subject, mass = scout.picture(from: view.eye, toward: first, fovY: plan.fovY).mass
         place = plan.isOrdered ? .zero : 0.5 * place - Self.balance(of: mass)
         plan.shot = Shot(behaviour: plan.behaviour, key: region.key, limb: region.limb, what: Self.words(for: region), why: candidate.reason,
                          travel: plan.route, stay: Route(plan.stay), pace: pace * random.range(0.85, 1.15), stayTime: stayTime,

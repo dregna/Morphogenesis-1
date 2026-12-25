@@ -25,6 +25,17 @@ import simd
         #expect(compared > 300)
     }
 
+    /// Beside the thin end of a limb that tapers much there is open water, whatever its girth is on average.
+    @Test func whatTapersEndsWhereItIsThin() throws {
+        let tree = SolidTree([.init(a: SIMD4(0, 0, 0, 2), b: SIMD4(6, 0, 0, 0.1), c: .zero, owner: 7, kind: .limb)])
+        let beside = SIMD3(5.6, 0.9, 0)
+        #expect(try #require(tree.nearest(to: beside, within: 2, padded: false)).distance > 0.6)
+        #expect(tree.cast(from: beside, along: SIMD3(0, 1, 0), within: 1).limb == nil && tree.cast(from: beside, along: SIMD3(0, -1, 0), within: 0.3).limb == nil)
+        let ahead = try #require(tree.cast(from: beside, along: SIMD3(0, -1, 0), within: 3).limb)
+        #expect(abs(ahead.distance - 0.673) < 0.02, "\(ahead.distance)")
+        #expect(tree.cast(from: SIMD3(1, 0.5, 0), along: SIMD3(0, 1, 0), within: 1).limb?.distance == 0)
+    }
+
     /// Against trying every solid in turn.
     @Test func theTreeFindsWhatIsNearestAndFirst() {
         var random = RandomStream(seed: 2, label: "test")

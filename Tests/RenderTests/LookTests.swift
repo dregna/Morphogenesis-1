@@ -98,7 +98,7 @@ extension RenderTests {
 
     /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`. It may use
     /// `frame`, and `records` and `flows` if there is a renderer that has some limbs.
-    private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
+    func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
         -> [SIMD2<Float>] {
         try work(out: code, for: inputs, frames: [frame], of: renderer, look: look)[0]
     }
@@ -558,12 +558,70 @@ extension RenderTests {
         #expect(found.allSatisfy { $0 > 0.06 }, "\(found)")
     }
 
-    /// What is finer comes in gradually on the way: as a pixel grows smaller by a hundredth at a time, no place leaps, wherever a level begins.
+    /// Nets between strands close around the limb: just before and just behind the line where the angle begins anew they are the same.
+    @Test(.enabled(if: hasGPU, noGPU)) func netsCloseAroundTheLimb() throws {
+        let lines = 1024
+        // How fine a pixel is decides how many of the nets there are.
+        var kinds: [(strands: Float, print: Float)] = [], places: [SIMD4<Float>] = []
+        for strands in [Float(5), 8, 13, 21, 32, 64, 128, 208] {
+            for print in [Float(0.05), 0.01, 0.001] {
+                kinds.append((strands, print))
+                for line in 0..<lines {
+                    for side in [Float(-0.5), 0.5] { places.append(SIMD4(side, Float(line) * 0.037, strands, print)) }
+                }
+            }
+        }
+        for wanted in ["float2(net.firm, net.open)", "net.rise", "float2(net.shade, net.down)"] {
+            let found = try work(out: "Depths net = depthsAt(p.x * p.z, p.y, float2(0.2f, 0.1f), p.z, p.w, 77); found = \(wanted);", for: places)
+            for (index, kind) in kinds.enumerated() {
+                var torn = 0
+                for line in 0..<lines {
+                    let at = 2 * (index * lines + line), step = simd_abs(found[at] - found[at + 1])
+                    if step.max() > 0.05 { torn += 1 }
+                }
+                #expect(torn <= lines / 100, "\(kind), \(wanted): \(torn) of \(lines) places on the line are torn")
+            }
+        }
+    }
+
+    /// Where a strand ends the next thing begins: from however near one looks, no strip lies beside it that has nothing on it.
+    @Test(.enabled(if: hasGPU, noGPU)) func nothingIsBlankBesideStrands() throws {
+        var random = SeededNumbers(10)
+        let across = 1024, lines = 48
+        for pixels in [Float(120), 300, 600, 1200, 2400] {
+            var widest: [Int] = []
+            for radius in [Float(0.4), 1.5, 5] {
+                let starts = (0..<lines).map { _ in (Float.random(in: 0..<6, using: &random), Float.random(in: 5..<60, using: &random)) }
+                let places = starts.flatMap { start in (0..<across).map { SIMD4(start.0, start.1, radius, Float($0)) } }
+                // The light there, and 1 where what is higher than all else is no strand's back: there it is the edge of one, or what lies below.
+                let seen = try work(out: """
+                    float width = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands), pixel = width / \(pixels)f, angle = p.x + p.w * pixel / p.z;
+                    Weave w = weave({ float2(cos(angle), sin(angle)), p.y, p.z }, { pixel / p.z, pixel }, float2(0), 0.0f, 12345, look);
+                    float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                    found = float2(open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint + 0.2f * w.inside + 0.1f * w.floor, w.lift < -0.35f);
+                    """, for: places)
+                for line in 0..<lines {
+                    // How many pixels in a row there lie within a hundredth of the first of them.
+                    var run = 0, longest = 0, first: Float = 0
+                    for place in seen[line * across..<(line + 1) * across] {
+                        if place.y > 0, run > 0, abs(place.x - first) < 0.01 { run += 1 } else { (run, first) = (place.y > 0 ? 1 : 0, place.x) }
+                        longest = max(longest, run)
+                    }
+                    widest.append(longest)
+                }
+            }
+            // The finest net has 51 cells to a strand, and some are a little wider than others. From farther off a line of 12 pixels is no strip.
+            #expect(widest.max()! <= max(12, Int(pixels / 45)), "\(pixels) pixels to a strand: \(widest.max()!) of them blank side by side")
+        }
+    }
+
+    /// What is finer comes in gradually on the way: as a pixel grows smaller by a hundredth at a time, hardly any place leaps (less than one in a hundred),
+    /// wherever a level begins, until the finest net is there as a whole.
     @Test(.enabled(if: hasGPU, noGPU)) func detailComesInGradually() throws {
         var random = SeededNumbers(8)
         let places = (0..<4096).map { index in SIMD4(Float.random(in: 0..<2 * .pi, using: &random), Float.random(in: 5..<60, using: &random), [Float(0.4), 1.5, 5][index % 3], 0) }
-        let steps = 420, group = 60
-        // Pixels to the width of a strand: from 5 to more than 300.
+        let steps = 600, group = 60
+        // Pixels to the width of a strand: from 5 to nearly 2000.
         var last: [Float] = [], greatest: Float = 0, at = 0
         for first in stride(from: 0, to: steps, by: group) {
             let all = try work(out: """
@@ -691,10 +749,39 @@ extension RenderTests {
             #expect(zip(steps, places).allSatisfy { abs($1 - $0 / 10 * height) < 1e-4 })
         }
         // The sides of a sheet stay what they are when one goes around it, and along it nothing is endlessly far.
-        let turned = try work(out: "float3 to = toLeaf(normalize(float3(-p.x, 0, 10)), float3(0, 0, 1), 1); found = float2(to.z, length(to));", for: steps.map { SIMD4($0, 0, 0, 0) })
-        #expect(turned.allSatisfy { abs($0.x - 1) < 1e-4 })
+        let turned = try work(out: "float3 to = toLeaf(normalize(float3(-p.x, 0, 10)), float3(0, 0, 1), 1); found = float2(to.z, isBefore(to, normalize(float3(-p.x, 0, 10))));", for: steps.map { SIMD4($0, 0, 0, 0) })
+        #expect(turned.allSatisfy { abs($0.x - 1) < 1e-4 && $0.y == 0 })
+        // The leaf above the sheet comes before it for an eye above, and that below comes after it.
+        let order = try work(out: "float3 forward = normalize(float3(-p.x, 0, -10)); found = float2(isBefore(toLeaf(forward, float3(0, 0, 1), 1), forward), isBefore(toLeaf(forward, float3(0, 0, 1), -1), forward));", for: steps.map { SIMD4($0, 0, 0, 0) })
+        #expect(order.allSatisfy { $0 == SIMD2(1, 0) })
         let grazing = try work(out: "found.x = length(toLeaf(normalize(float3(1, 0, p.x)), float3(0, 0, 1), 1));", for: [-0.1, -1e-6, 0, 1e-6, 0.1].map { SIMD4($0, 0, 0, 0) })
         #expect(grazing.allSatisfy { $0.x < 3.1 })
+    }
+
+    /// In a picture: through one side of a fan as through the other one sees leaves that are not there without depth, and nothing breaks.
+    @Test(.enabled(if: hasGPU, noGPU)) func leavesAreSeenFromBothSides() throws {
+        let organism = grown(seed: 1, to: 500), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        (renderer.profile.width, renderer.profile.height) = (320, 180)
+        var clear = 0
+        for fan in organism.fans.filter({ $0.place == .side }).sorted(by: { $0.reach(at: 0.5) > $1.reach(at: 0.5) }).prefix(8) {
+            let limb = organism.branch(id: fan.branch)!, middle = fan.point(along: 0.5, out: 0.6, on: limb), size = fan.reach(at: 0.5)
+            let normal = simd_normalize(simd_cross(fan.point(along: 0.6, out: 0.6, on: limb) - middle, fan.point(along: 0.5, out: 0.8, on: limb) - middle))
+            let up = simd_normalize(fan.point(along: 0.5, out: 0.9, on: limb) - middle)
+            let changed = try [1.0, -1].map { side -> Double in
+                let pose = CameraPose(position: middle + side * 1.2 * size * normal, forward: -side * normal, up: up, fovY: 0.6, focusDistance: 1.2 * size, aperture: 0)
+                let depths: [Float] = [0, 1]
+                let pictures = try depths.map { depth -> [UInt8] in
+                    renderer.look.sheets.leafDepth = depth
+                    let image = try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time)
+                    return [UInt8](image.dataProvider!.data! as Data)
+                }
+                return Double(zip(pictures[0], pictures[1]).filter { abs(Int($0) - Int($1)) > 6 }.count) / Double(pictures[0].count)
+            }
+            // Of some fans one side is hidden by other tissue.
+            if changed.min()! > 0.05 { clear += 1 }
+        }
+        #expect(clear >= 4, "only \(clear) of 8 fans have leaves on both sides")
     }
 
     /// What is near hides what is far, and not the other way round; and together they let through what is left by the one of what the other leaves.

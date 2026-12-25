@@ -245,6 +245,23 @@ Station station(Limbs limbs, Limb which, float u) {
     return result;
 }
 
+/// The girth of a limb at rest as a share of that which it is drawn with. All that is drawn on its skin goes by the girth at rest: if it went by the
+/// other, it would change with every breath, and with how near the eye is. `rest` holds the girths that breathing has not touched.
+float shareAtRest(Limbs limbs, const device NodeGirth *rest, Limb which, float u) {
+    float x = max(u, 0.0f);
+    uint cell = min(uint(x), which.record.nodeCount - 1);
+    float t = x - float(cell);
+    // The weights of the four nodes in the spline of `station`.
+    float4 w = 0.5f * float4(t * (-1 + t * (2 - t)), 2 + t * t * (3 * t - 5), t * (1 + t * (4 - 3 * t)), t * t * (t - 1)), drawn, still;
+    for (uint i = 0; i < 4; i++) {
+        uint slot = which.record.firstNode + cell + i;
+        drawn[i] = mix(limbs.girths[slot].before, limbs.girths[slot].now, which.girthProgress);
+        still[i] = mix(rest[slot].before, rest[slot].now, which.girthProgress);
+    }
+    float now = dot(w, drawn);
+    return now > 0 ? saturate(dot(w, still) / now) : 1;
+}
+
 /// The normal that angles about a limb are measured from.
 float3 bearing(Limbs limbs, Limb which, float u, float3 tangent) {
     const device LimbRecord &limb = which.record;

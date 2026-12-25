@@ -40,10 +40,10 @@ final class SkinReader {
                              constant PieceGrid &grid [[buffer(6)]],
                              const device CollarColumn *columns [[buffer(7)]],
                              const device CollarPlace *places [[buffer(8)]],
-                             device ReadVertex *result [[buffer(9)]]) {
+                             device ReadVertex *result [[buffer(9)]], const device NodeGirth *rest [[buffer(10)]]) {
             Limbs limbs = { records, shapes, girths, origins, frame };
             Collar collar = { columns + (id.z << grid.level), places + ((id.z * grid.rows) << grid.level) };
-            SurfacePoint point = surfacePoint(limbs, pieces[id.z], collar, id.y, id.x, grid);
+            SurfacePoint point = surfacePoint(limbs, rest, pieces[id.z], collar, id.y, id.x, grid);
             result[((id.z * (grid.rows + 1) + id.y) << grid.level) + id.x] = {
                 point.place, point.normal, float4(point.skin.bearing, point.skin.along, point.skin.radius),
                 float4(point.hostSkin.bearing, point.hostSkin.along, point.hostSkin.radius), point.hostShare
@@ -76,6 +76,7 @@ final class SkinReader {
         let encoder = commands.makeComputeCommandEncoder()!
         encoder.setBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         for (index, buffer) in renderer.limbBuffers.enumerated() { encoder.setBuffer(buffer, offset: 0, index: index + 1) }
+        encoder.setBuffer(renderer.limbBuffers[2], offset: 0, index: 10)
         if let girths { encoder.setBuffer(girths, offset: 0, index: 3) }
         encoder.setBuffer(input, offset: 0, index: 5)
         encoder.setBytes(&grid, length: MemoryLayout<PieceGrid>.stride, index: 6)
@@ -109,10 +110,15 @@ final class SkinReader {
         }, level: level, rows: rows, frame: frame, girths: girths)
     }
 
+    /// See `Renderer.swollen`.
+    func swollen(_ frame: FrameUniforms) throws -> MTLBuffer { try renderer.swollen(frame) }
+}
+
+extension Renderer {
     /// All girths as they are drawn while limbs breathe, for the processor to read as well.
     func swollen(_ frame: FrameUniforms) throws -> MTLBuffer {
-        let device = renderer.device, store = renderer.store, look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
-        let pass = try BreathingPass(device: device, library: ShaderLibrary.make(device: device)), commands = renderer.queue.makeCommandBuffer()!
+        let look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
+        let pass = try BreathingPass(device: device, library: ShaderLibrary.make(device: device)), commands = queue.makeCommandBuffer()!
         store.staging.flush(into: commands)
         try pass.prepare(store, flows: flows)
         let source = pass.encode(frame, store: store, flows: flows, flowBuffer: device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!,

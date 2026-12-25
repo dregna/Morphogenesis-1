@@ -740,6 +740,9 @@ float3 toLeaf(float3 forward, float3 normal, float height) {
     return forward * (height / (steep < 0 ? min(steep, -0.33f) : max(steep, 0.33f)));
 }
 
+/// Whether a leaf that lies `way` from the sheet is met before it.
+bool isBefore(float3 way, float3 forward) { return dot(way, forward) < 0; }
+
 /// What one leaf is like at a place.
 struct Leaf {
     /// Of its windows, and how near a vein is, both from 0 to 1.
@@ -842,14 +845,13 @@ fragment FilmColor sheetFilmFragment(SheetFragment in [[stage_in]], constant Fra
     if (leaves >= 0.002f) {
         // They belong to the sides of the sheet, whichever of these one looks at.
         float3 own = unit(in.normal, view);
-        bool isFront = dot(own, view) > 0;
         float worn = saturate(sheet.state.perforation + sheet.state.tear);
         float3 glow = sound(throughAir(faintEmber(in.hue, look) * (0.22f * rimHeat(sheet, look) + 1.5f * in.heat), in.place, frame, look));
         for (int i = 0; i < 2; i++) {
             float height = apart * (i == 0 ? 1.0f : -1.618f);
             float3 way = toLeaf(view * -1, own, height);
             Leaf leaf = leafAt(sheet, in.rest + way, i == 0 ? 1.618f : 2.618f, 21 + uint(i), worn, look, lace);
-            bool isNear = (i == 0) == isFront;
+            bool isNear = isBefore(way, view * -1);
             float dense = look.filmDensity * (0.02f + 0.30f * leaf.cloud) + 2.2f * leaf.vein, part = leaves * (1 - leaf.open) * (1 - exp(-dense / slant));
             // The far one is hidden by cords, and by what the sheet lies against.
             if (!isNear) part *= (1 - film.firm * (1 - film.lost)) * (behind > 0 ? smoothstep(0.0f, 2 * length(way), behind) : 0);

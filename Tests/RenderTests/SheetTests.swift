@@ -97,10 +97,12 @@ private final class SheetReader {
         return Array(UnsafeBufferPointer(start: output.contents().bindMemory(to: Result.self, capacity: count), count: count))
     }
 
-    func places(_ spots: [SIMD4<Float>]) throws -> [SIMD4<Float>] {
+    /// `girths` are those that `Renderer.swollen` gives, or else those at rest.
+    func places(_ spots: [SIMD4<Float>], girths: MTLBuffer? = nil) throws -> [SIMD4<Float>] {
         let input = renderer.device.makeBuffer(bytes: spots, length: spots.count * 16)!
         return try work(spots.count, SIMD4<Float>.self) { encoder, _ in
             encoder.setBuffer(input, offset: 0, index: 5)
+            if let girths { encoder.setBuffer(girths, offset: 0, index: 3) }
             encoder.setComputePipelineState(rest)
             encoder.dispatchThreads(MTLSize(width: spots.count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         }
@@ -182,6 +184,53 @@ private extension PackedVector {
 }
 
 extension RenderTests {
+    /// Also while a limb breathes a sheet comes out of its skin without a gap, and by no more farther out than the limb has grown stouter.
+    @Test(.enabled(if: hasGPU, noGPU)) func sheetsHoldToLimbsThatBreathe() throws {
+        let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 4, to: 900)
+        try reader.take(organism)
+        var frame = reader.frame
+        (frame.beatPart, frame.eyeCell.x, frame.focalPixels) = (0.45, 10_000, 1e9)
+        let girths = try reader.renderer.swollen(frame), steps = 160
+        var spots: [SIMD4<Float>] = [], isFan: [Bool] = []
+        for sheet in reader.renderer.sheetStore.sheets {
+            let index = Float(sheet.index)
+            if sheet.key.isFan {
+                let fan = try #require(organism.fan(id: sheet.key.id))
+                for u in [0.3, 0.5, 0.7] where fan.reach(at: u) > 0 {
+                    isFan.append(true)
+                    spots += (0..<steps).map { SIMD4(Float(u), Float(fan.reach(at: u) * Double($0) / Double(steps - 1)), index, 0) }
+                }
+            } else {
+                let web = try #require(organism.membrane(id: sheet.key.id))
+                isFan.append(false)
+                // From the one limb to the middle.
+                spots += (0..<steps).map { SIMD4(0.5 * Float($0) / Float(steps - 1), Float(0.7 * web.rangeA.length), index, 0) }
+            }
+        }
+        let rest = try reader.places(spots), awake = try reader.places(spots, girths: girths)
+        var moved = 0, all = 0
+        for row in isFan.indices {
+            let range = row * steps..<(row + 1) * steps, still = rest[range], now = awake[range]
+            #expect(still.first!.w < 0 && now.first!.w < 0, "a gap at \(spots[range.lowerBound])")
+            // Where it leaves the skin.
+            guard let before = still.firstIndex(where: { $0.w >= 0 }) else { continue }
+            guard let after = now.firstIndex(where: { $0.w >= 0 }) else {
+                Issue.record("swallowed at \(spots[range.lowerBound])")
+                continue
+            }
+            all += 1
+            func way(_ place: SIMD4<Float>, _ from: SIMD4<Float>) -> Float { simd_distance(SIMD3(place.x, place.y, place.z), SIMD3(from.x, from.y, from.z)) }
+            let root = still.first!, size = way(rest[before], root), step = way(rest[before], rest[before - 1])
+            // The tissue of a fan does not move at all: the limb only covers a little more of it.
+            if isFan[row] { #expect(zip(still, now).allSatisfy { way($0, $1) < 1e-4 }) }
+            // Some rise at a slant.
+            let further = way(awake[after], rest[before])
+            #expect(further <= 0.10 * size + 2 * step, "\(further) further out, where it was \(size), at \(spots[range.lowerBound])")
+            if after != before || !isFan[row] { moved += 1 }
+        }
+        #expect(all > 50 && moved > 5, "\(moved) of \(all) moved")
+    }
+
     /// The tissue of a fan lies where the organism says, and begins within its limb. That of a web lies between its two, and begins in both.
     @Test(.enabled(if: hasGPU, noGPU)) func sheetsLieWhereTheyGrow() throws {
         let reader = try SheetReader(device: #require(MTLCreateSystemDefaultDevice())), organism = grown(seed: 1, to: 500)

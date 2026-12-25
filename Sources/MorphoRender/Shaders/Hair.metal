@@ -9,6 +9,8 @@ struct HairVertex {
     float4 position [[position]];
     float3 place, normal, forth;
     float4 skin;
+    /// The radius at rest, by which strands go: `skin` has the one that is drawn.
+    float rest;
     /// How far the shell is from the skin.
     float reach;
     uint limb [[flat]];
@@ -22,7 +24,7 @@ vertex HairVertex hairVertex(uint vertexIndex [[vertex_id]], uint instance [[ins
                              const device float4 *origins [[buffer(4)]],
                              const device SurfacePiece *pieces [[buffer(5)]],
                              constant PieceGrid &grid [[buffer(6)]],
-                             constant LookUniforms &look [[buffer(9)]]) {
+                             constant LookUniforms &look [[buffer(9)]], const device NodeGirth *rest [[buffer(12)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     HairVertex out = {};
@@ -30,8 +32,10 @@ vertex HairVertex hairVertex(uint vertexIndex [[vertex_id]], uint instance [[ins
     if (piece.kind != pieceTube) return out;
     uint row = vertexIndex >> grid.level;
     float u = row == grid.rows ? piece.to : mix(piece.from, piece.to, float(row) / float(grid.rows));
-    SurfacePoint point = tubePoint(limbs, limbAt(limbs, piece.limb), u, vertexIndex & ((1u << grid.level) - 1), grid.level);
-    WeaveLevel level = weaveLevel(point.skin.radius, look);
+    Limb limb = limbAt(limbs, piece.limb);
+    SurfacePoint point = tubePoint(limbs, limb, u, vertexIndex & ((1u << grid.level) - 1), grid.level);
+    out.rest = point.skin.radius * shareAtRest(limbs, rest, limb, u);
+    WeaveLevel level = weaveLevel(out.rest, look);
     out.reach = look.hairLength * mix(level.width.x, level.width.y, level.split);
     out.place = point.place + out.reach * point.normal;
     out.position = frame.clipFromEye * float4(out.place, 1);
@@ -61,7 +65,7 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
     float alongPixel = length(float2(dfdx(in.skin.z), dfdy(in.skin.z)));
     if (facing < 0 || height < 0 || height > 1 || perPixel > 0.7f) discard_fragment();
 
-    WeaveLevel level = weaveLevel(radius, look);
+    WeaveLevel level = weaveLevel(in.rest, look);
     float width = level.width.x, cell = 4 * width, spot = along / cell, first = floor(spot), light = 0;
     for (int k = -1; k <= 1; k++) {
         for (uint hair = 0; hair < 7; hair++) {

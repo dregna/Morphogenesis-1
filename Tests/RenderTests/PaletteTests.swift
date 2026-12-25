@@ -128,7 +128,7 @@ extension RenderTests {
         let prints = try pictures(of: organism, [.ivoryAmber], RenderProfile.Kind.allCases)[0].map { picture in
             String(picture.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)
         }
-        #expect(prints == ["90f773987260195a", "4cf755ca8a108319", "25b5bfb62c11396e", "b805ac9095857784", "b03ebbc65df922f3", "1b6abde98f598f3d"])
+        #expect(prints == ["3a015346ee23d207", "986afe3d8e053a6a", "c13830ec0187abd1", "4b62c16c27ff73e4", "f2fb462a9ab36433", "661d003b9ac05917"])
     }
 
     /// At a glance: over the whole picture, and in what is not background.

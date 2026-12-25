@@ -534,6 +534,7 @@ public final class Renderer {
         encoder.setFragmentBuffer(flowBuffers[slot], offset: 0, index: 5)
         encoder.setVertexBuffer(flowBuffers[slot], offset: 0, index: 11)
         encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 10)
+        encoder.setVertexBuffer(store.girths.buffer, offset: 0, index: 12)
         picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) { _ in pipeline.limbs }
         timer?.stop(encoder)
         timer?.start("strands", encoder)
@@ -558,6 +559,7 @@ public final class Renderer {
         if profile.hasHairs {
             timer?.start("hairs", encoder)
             encoder.setVertexBytes(&look, length: MemoryLayout<LookUniforms>.stride, index: 9)
+            encoder.setVertexBuffer(store.girths.buffer, offset: 0, index: 12)
             encoder.setCullMode(.back)
             picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) { grid in
                 Self.hairGrids.contains(grid) ? hairPipeline : nil

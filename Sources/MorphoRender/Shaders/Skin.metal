@@ -194,8 +194,9 @@ Fibres fibresOf(float d, float l, float print, uint strand) {
 
 /// Where a place lies in a net of cells of uneven form and size.
 struct Mesh {
-    /// Distance from the nearest thread of the net, in widths of a cell, and the way in which that grows.
-    float off;
+    /// Distance from the nearest thread of the net, in widths of a cell, and how far along the thread it is, from its middle.
+    float off, run;
+    /// The way in which the distance grows.
     float2 rise;
     /// Of the cell, and of the cord there, which is the same on both of its sides.
     float chance, cord;
@@ -210,7 +211,7 @@ Mesh meshAt(float2 p, int period, uint seed) {
     float2 cell = floor(p), t = p - cell;
     float2 first = 0, second = 0;
     float nearest = 1e6f, next = 1e6f;
-    Mesh mesh = { 0, 0, 0, 0, 0, 0 };
+    Mesh mesh = { 0, 0, 0, 0, 0, 0, 0 };
     float other = 0;
     // From the middle outward. Of a cell that lies farther off than two points that are known already nothing is asked.
     for (int j = 0; j < 3; j++) {
@@ -240,6 +241,8 @@ Mesh meshAt(float2 p, int period, uint seed) {
     mesh.middle = max(1 - 1.6f * nearest, 0.0f);
     mesh.side = mesh.chance < other ? -1 : 1;
     mesh.cord = fract(7.31f * (mesh.chance + other));
+    // Going by the two points and not by the count of cells, which begins anew where the net closes around the limb.
+    mesh.run = 0.5f * mesh.side * dot(first + second, float2(-mesh.rise.y, mesh.rise.x));
     return mesh;
 }
 
@@ -265,9 +268,10 @@ Depths depthsAt(float x, float l, float2 lean, float strands, float print, uint 
         if (seen <= 0 || left < 0.1f) break;
         // Cells are longer than wide.
         float2 p = float2((x - lean.x * deep) * finer, 0.72f * (l - lean.y * deep) * finer);
-        p += 0.22f * sin(1.7f * p.yx + float2(k, 2 * k));
-        // So that it closes around the limb: the wave goes by the length alone there.
-        p.x = (x - lean.x * deep) * finer + 0.22f * sin(1.7f * p.y + k);
+        // Bent a little, by waves of which there is a whole number around the limb, so that the net closes there.
+        float wave = 2 * M_PI_F * max(rint(1.7f * lanes / (2 * M_PI_F)), 1.0f) / lanes;
+        p.y += 0.22f * sin(wave * p.x + 2 * k);
+        p.x += 0.22f * sin(1.7f * p.y + k);
         Mesh mesh = meshAt(p, int(lanes), scatter(seed, uint(40 + k)));
         float thick = k == 0 ? 0.028f + 0.016f * mesh.cord : 0.040f + 0.060f * mesh.cord, soft = max(0.6f * print * finer, 0.010f);
         float firm = seen * (1 - smoothstep(thick - soft, thick + soft, mesh.off)), r = saturate(mesh.off / thick);
@@ -279,7 +283,7 @@ Depths depthsAt(float x, float l, float2 lean, float strands, float print, uint 
         if (left * firm > found) {
             // Where on the cord the place is, across it and along.
             (found = left * firm, wide = 2 * thick / finer);
-            spot = float3(mesh.side * r, dot(p, float2(-mesh.rise.y, mesh.rise.x)) * mesh.side / (2 * thick), mesh.cord);
+            spot = float3(mesh.side * r, mesh.run / (2 * thick), mesh.cord);
         }
         left *= 1 - firm;
         // Before light from deeper down they stand dark.
@@ -311,6 +315,8 @@ struct Heap {
     float top, across;
     float2 along;
     uint2 name;
+    /// Whether the slope beside a strand that ends lies above the one that this is, so that `slope` and `round` know nothing of it.
+    bool isBeside;
 
     void add(float level, float rise, float edge, float shade, float within) {
         float weight = exp2(sharpness * level);
@@ -346,7 +352,14 @@ void addStrands(thread Heap &heap, float x, float along, WeaveLevel level, float
         float d = (x - middle) / wide, bulge = max(1 - d * d, 0.0f), beyond = max(abs(d) - 1, 0.0f);
         float height = 0.95f * wide * unit * bulge + 0.2f * mix(dive.x, dive.y, t) - sunk - heap.fall * beyond;
         heap.add(height, beyond > 0 ? 0 : -1.7f * d, bulge, 2 * mix(parent.z, child.z, t) - 1, 0);
-        if (height > heap.top) (heap.top = height, heap.across = d, heap.along = along / level.width, heap.name = name);
+        // Of two the one that is a strand there, and not only the slope beside it.
+        bool isOn = beyond <= 0, wasOn = abs(heap.across) <= 1;
+        if (isOn == wasOn ? height > heap.top : isOn) {
+            heap.isBeside = isOn && !wasOn && heap.top > height;
+            (heap.top = height, heap.across = d, heap.along = along / level.width, heap.name = name);
+        } else if (wasOn && !isOn && height > heap.top) {
+            heap.isBeside = true;
+        }
     }
 }
 
@@ -415,11 +428,23 @@ Pores poresAt(float turn, float along, float length, float count, float strands,
 float netSeen(float netPrint) { return 1 - smoothstep(0.05f, 0.11f, netPrint); }
 
 /// What strands consist of, and what lies between them. A pixel is `print` widths of a strand wide, and `netPrint` of those the way it is longest.
-void addFineTissue(thread Weave &weave, thread const Heap &heap, float turn, float along, float2 lean, WeaveLevel level, float print, float netPrint, uint seed) {
-    float t = level.split, inside = weave.inside, on = 1 - smoothstep(0.93f, 1.05f, abs(heap.across));
-    // Beside a strand, where it is gone and what lies below does not begin yet, it is dark.
-    float nets = netSeen(netPrint);
-    weave.lift -= 0.7f * (1 - on) * (1 - inside) * nets;
+/// `ground` is the height of what lies below them.
+void addFineTissue(thread Weave &weave, thread const Heap &heap, float ground, float turn, float along, float2 lean, WeaveLevel level, float print, float netPrint, uint seed) {
+    // The edge is as sharp as a pixel can show it.
+    float t = level.split, soft = clamp(6 * print, 0.008f, 0.06f), on = 1 - smoothstep(0.99f - soft, 0.99f + soft, abs(heap.across)), nets = netSeen(netPrint);
+    // Beside a strand, where it is gone and has not yet fallen to what lies below, there is nothing to be seen of either. There one looks down on
+    // the nets already, in the shade of the strand, or a blank strip would lie there that is the wider the nearer one is.
+    if (heap.isBeside && nets > 0) {
+        weave.slope = mix(weave.slope, -1.7f * heap.across, nets);
+        weave.round = mix(weave.round, 1 - heap.across * heap.across, nets);
+    }
+    float bare = (1 - on) * (1 - weave.inside) * nets;
+    weave.lift -= bare * (weave.height - ground);
+    weave.floor = mix(weave.floor, ground, bare);
+    weave.inside += bare * (1 - weave.inside);
+    weave.round = mix(weave.round, 0.5f, bare);
+    weave.slope *= 1 - bare;
+    float inside = weave.inside;
     if (inside < 0.98f && on > 0) {
         // While a strand splits, the fibres of what it was go over into those of what it becomes.
         float share = smoothstep(0.42f, 0.58f, t);
@@ -455,7 +480,7 @@ void addFineTissue(thread Weave &weave, thread const Heap &heap, float turn, flo
             weave.floor += share * (found.firm * (0.45f - 0.8f * found.down) - 0.7f * found.shade);
             weave.lift += share * 0.55f * found.firm * (1 - found.down);
             weave.round *= 1 + share * (0.6f * found.firm - 0.75f * clamp(found.shade, -0.4f, 1.0f));
-            weave.inside -= share * 0.70f * found.firm * (1 - 0.6f * found.down);
+            weave.inside -= share * 0.85f * found.firm * (1 - 0.6f * found.down);
             weave.glint += share * found.open;
         }
     }
@@ -498,7 +523,7 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
     float width = 2 * M_PI_F * place.radius / shown;
     if (result.relief > 0) {
         // From near its edge is as clear as a pixel can show it.
-        Heap heap = { clamp(0.8f / max(footprint, 0.02f), 2.5f, 40.0f), 2 + 4 * (1 - smoothstep(0.02f, 0.10f, footprint)), 0, 0, 0, 0, 0, 0, -1e6f, 0, 0, 0 };
+        Heap heap = { clamp(0.8f / max(footprint, 0.02f), 2.5f, 40.0f), 2 + 4 * (1 - smoothstep(0.02f, 0.10f, footprint)), 0, 0, 0, 0, 0, 0, -1e6f, 2, 0, 0, false };
         for (uint layer = 0; layer < 2; layer++) {
             uint own = scatter(seed, layer + 1);
             float depth = float(layer) * 0.5f + (layer == 0 ? 1.3f * hollow + 2.7f * result.deep : 0.3f * hollow + 0.8f * result.deep);
@@ -531,7 +556,7 @@ Weave weave(SkinPlace place, SkinReach reach, float2 lean, float aperture, uint 
         float fine = footprint * max(1.0f, 0.7f * reach.blur);
         // Strands run along the limb and do not mind if one looks along it, but nets do.
         float net = max(fine, 0.45f * reach.along / mix(level.width.x, level.width.y, level.split) * max(1.0f, 0.7f * reach.blur));
-        if (seenAtPrint(fineStep * fine) > 0 || netSeen(net) > 0) addFineTissue(result, heap, turn, place.along, lean, level, fine, net, seed);
+        if (seenAtPrint(fineStep * fine) > 0 || netSeen(net) > 0) addFineTissue(result, heap, mix(-0.7f, -2.6f, result.deep), turn, place.along, lean, level, fine, net, seed);
     } else {
         result.floor = result.height = result.slope = result.round = result.tone = result.inside = 0;
     }

@@ -30,8 +30,8 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     return point;
 }
 
-/// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only.
-SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row, uint column,
+/// `surfacePoint` without its skin put to rest.
+SurfacePoint drawnPoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row, uint column,
                           PieceGrid grid) {
     Limb limb = limbAt(limbs, piece.limb);
     float along = float(row) / float(grid.rows);
@@ -41,13 +41,26 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
     return tubePoint(limbs, limb, row == grid.rows ? piece.to : mix(piece.from, piece.to, along), column, grid.level);
 }
 
+/// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only, and `rest` as for `shareAtRest`: the place is that on the
+/// limb as it is drawn, and the girths in `skin` and `hostSkin`, by which patterns go, are those at rest.
+SurfacePoint surfacePoint(Limbs limbs, const device NodeGirth *rest, SurfacePiece piece, Collar collar, uint row, uint column, PieceGrid grid) {
+    SurfacePoint point = drawnPoint(limbs, piece, collar, row, column, grid);
+    Limb limb = limbAt(limbs, piece.limb);
+    point.skin.radius *= shareAtRest(limbs, rest, limb, point.skin.along / limb.record.spacing);
+    if (point.hostShare > 0 && limb.record.host != noLimb) {
+        Limb host = limbAt(limbs, limb.record.host);
+        point.hostSkin.radius *= shareAtRest(limbs, rest, host, point.hostSkin.along / host.record.spacing);
+    }
+    return point;
+}
+
 struct SurfaceVertex {
     float4 position [[position, invariant]];
     /// Relative to the eye.
     float3 place;
     float3 normal, forth;
     float coverage, age;
-    /// `SkinPlace`: bearing, along, radius.
+    /// `SkinPlace`: bearing, along, radius at rest.
     float4 skin, hostSkin;
     float hostAge, hostShare;
     /// `swellAt` of the limb and of the host.
@@ -67,11 +80,12 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
                                    const device CollarPlace *places [[buffer(8)]],
-                                   const device LimbFlow *flows [[buffer(9)]], constant LookUniforms &look [[buffer(10)]]) {
+                                   const device LimbFlow *flows [[buffer(9)]], constant LookUniforms &look [[buffer(10)]],
+                                   const device NodeGirth *rest [[buffer(12)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
-    SurfacePoint point = surfacePoint(limbs, piece, collar, vertexIndex >> grid.level,
+    SurfacePoint point = surfacePoint(limbs, rest, piece, collar, vertexIndex >> grid.level,
                                       vertexIndex & ((1u << grid.level) - 1), grid);
     SurfaceVertex out;
     out.position = frame.clipFromEye * float4(point.place, 1);
@@ -118,7 +132,7 @@ vertex DepthVertex depthVertex(uint vertexIndex [[vertex_id]], uint instance [[i
                                const device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
-    SurfacePoint point = surfacePoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
+    SurfacePoint point = drawnPoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
                                       vertexIndex & ((1u << grid.level) - 1), grid);
     return { frame.clipFromEye * float4(point.place, 1), point.coverage };
 }

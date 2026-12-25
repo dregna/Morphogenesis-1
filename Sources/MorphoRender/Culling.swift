@@ -58,7 +58,7 @@ struct Culling {
     /// For each of `grids`. Kept from frame to frame for their memory.
     private(set) var pieces = [ContiguousArray<SurfacePiece>](repeating: [], count: grids.count)
     private(set) var visibleLimbs = 0
-    /// Of all limbs, by their indices, as last seen: girths change slowly, and to ask every host anew takes time.
+    /// Of all limbs, by their indices.
     private var girths: [Float] = []
     var pieceCount: Int { pieces.reduce(0) { $0 + $1.count } }
     var triangleCount: Int { zip(pieces, Self.grids).reduce(0) { $0 + $1.0.count * 2 * $1.1.rows << $1.1.level } }
@@ -67,6 +67,12 @@ struct Culling {
                          detail: Detail) {
         for index in pieces.indices { pieces[index].removeAll(keepingCapacity: true) }
         visibleLimbs = 0
+        // All of them first: a host may come after what rises from it, and an index may have been another limb's.
+        for index in limbs.indices {
+            let place = limbs[index].index
+            if place >= girths.count { girths.append(contentsOf: repeatElement(0, count: place + 1 - girths.count)) }
+            girths[place] = limbs[index].bounds.whole.girth
+        }
         for index in limbs.indices {
             let before = pieceCount
             choose(limbs[index], frustum: frustum, frame: frame, detail: detail)
@@ -105,13 +111,11 @@ struct Culling {
 
     private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, detail: Detail) {
         let whole = limb.bounds.whole, record = limb.record
-        if limb.index >= girths.count { girths.append(contentsOf: repeatElement(0, count: limb.index + 1 - girths.count)) }
-        girths[limb.index] = whole.girth
         guard whole.girth > 0 else { return }
         let tip = limb.tip(at: frame), index = UInt32(limb.index)
         let collar = detail.hasCollars ? Self.collar(of: limb, frame: frame) : nil
         // As its host breathes it is carried along, by less than a tenth of the host's girth. Tubes have more room than that already.
-        let carried = collar != nil && Int(record.host) < girths.count ? 0.1 * girths[Int(record.host)] : 0
+        let carried = collar == nil ? 0 : 0.1 * girths[Int(record.host)]
         let showsCollar = collar != nil && frustum.shows(limb.collar.center, limb.collar.reach + carried)
         guard showsCollar || frustum.shows(whole.center, whole.reach + 1.2 * whole.girth) else { return }
         guard detail.finest == 0 || whole.girth * magnification(whole.center, whole.reach, frustum, frame) > detail.finest else { return }

@@ -218,7 +218,7 @@ public final class Director {
             state.drift = .zero
         }
         // When the lead passes on it looks at what it looks at for only as long as it takes to think of a way there.
-        if shot.isStaying, shot.isOrdered != true, !state.holdsWhole, state.time >= state.insideUntil, world.region(shot.key)?.isPassing != true,
+        if shot.isStaying, shot.isOrdered != true, !state.holdsWhole, world.region(shot.key)?.isPassing != true,
            world.regions.contains(where: { $0.isPassing && state.memory.visit($0.key) == nil }) {
             shot.stayTime = min(shot.stayTime, max(shot.elapsed + Self.forethought, 1))
         }

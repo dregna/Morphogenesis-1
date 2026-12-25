@@ -20,7 +20,9 @@ struct Planner {
     /// What there is to do near by, and not with the young.
     private static let near: [Behaviour] = [.approach, .follow, .traverse, .observe, .microscopic, .discover]
 
-    private var isInside: Bool { time < insideUntil }
+    private var isInside: Bool { time < insideUntil && !hasPassingToSee }
+    /// The lead passes on once in a long while. For that it leaves everything else, the inside too.
+    private var hasPassingToSee: Bool { world.regions.contains { $0.isPassing && memory.visit($0.key) == nil } }
     /// The young are looked at as a whole, from outside: one founder, and what it has borne so far.
     private var seesOnlyTheWhole: Bool { world.isYoung && world.founders == 1 && simd_distance(body.position, world.center) > world.radius }
     /// Whether what is in view is so small that nothing tells how large it is.
@@ -58,8 +60,7 @@ struct Planner {
                                               change: memory.change(of: world), isInside: isInside, hasBeenInside: hasBeenInside, events: fresh,
                                               tips: world.regions.contains { $0.key.kind == .tip } ? 1 : 0)
             plan.behaviour = grammar.choose(context, without: plan.failed + (seesOnlyTheWhole ? Self.near : []), &random)
-            // The lead passes on once in a long while. For that it leaves everything else.
-            if !isInside, !seesOnlyTheWhole, !plan.failed.contains(.observe), world.regions.contains(where: { $0.isPassing && memory.visit($0.key) == nil }) { plan.behaviour = .observe }
+            if hasPassingToSee, !seesOnlyTheWhole, !plan.failed.contains(.observe) { plan.behaviour = .observe }
         }
         let behaviour = plan.behaviour, model = InterestModel(world: world, memory: memory, time: time)
         let near: (SIMD3<Double>, Double)?
@@ -72,6 +73,7 @@ struct Planner {
         }
         let toEye = simd_normalize(body.position - world.center + SIMD3(1e-9, 0, 0))
         var found: [Plan.Candidate] = []
+        let isInside = self.isInside
         for region in world.regions where !plan.isOrdered && !seesOnlyTheWhole || region.key.kind == .body {
             var interest = model.interest(in: region, for: behaviour, near: near)
             guard interest.value > 0 else { continue }

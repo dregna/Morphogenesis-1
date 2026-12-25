@@ -145,6 +145,36 @@ extension RenderTests {
         }
     }
 
+    /// Where an heir takes over from its mother no ring is to be seen: the skin has no step where the hollow wall ends, and the base of the heir does not come
+    /// through the collar, but keeps well within the limb that bears it, until the break comes near.
+    @Test func anHeirRunsOnFromItsMotherWithoutASeam() throws {
+        var joints = 0, walls = 0, step = 0.0, proud = 0.0
+        for seed in [UInt64](1...3) {
+            let organism = grown(seed: seed, to: 2000, config: .endless)
+            for _ in 0..<12 {
+                organism.advance(ticks: 1000)
+                let builder = SceneBuilder()
+                _ = builder.delta(from: organism)
+                for heir in organism.branches where heir.isHeirOfItsMother && heir.length > 40 {
+                    guard let mother = heir.parent.flatMap({ builder.forms[$0] }), let form = builder.forms[heir.id] else { continue }
+                    let front = organism.witheringFront(on: heir), girths = form.girths.map { Double($0.now) }, last = Int(60 / form.spacing)
+                    // The torn end itself is as uneven as it likes.
+                    let first = 2 + Int(max(front + Double(EndRoom.deepest), 0) / form.spacing)
+                    joints += 1
+                    if front > -Branch.witheringReach { walls += 1 }
+                    // Node 0 is the second of them.
+                    for i in stride(from: first, to: min(last, girths.count - 2), by: 1) { step = max(step, abs(girths[i + 1] - 2 * girths[i] + girths[i - 1]) / girths[i]) }
+                    guard front < -Double(EndRoom.deepest) else { continue }
+                    proud = max(proud, girths[1] / Double(mother.girths[Int(heir.attachS / mother.spacing) + 1].now))
+                }
+            }
+        }
+        print("joints of heirs: \(joints), \(walls) with a wall, step \(step), base \(proud) of the mother's girth")
+        #expect(joints >= 10 && walls >= 3)
+        #expect(step < 0.005)
+        #expect(proud < 0.85)
+    }
+
     /// Tissue breathes where it lives, and holds still where it is dull and dead, as far as an end may be broken off. Up to there the girths at rest are those
     /// that are drawn, so that the pattern of the skin lies as the hollow wall does.
     @Test(.enabled(if: hasGPU, noGPU)) func whatHasWitheredDoesNotBreathe() throws {
@@ -187,6 +217,15 @@ extension RenderTests {
             // As it lives, half dull, and dead.
             if index % 3 == 0 { #expect(light == SIMD2(1, 1)) } else { #expect(light.x < 0.05 && light.y < 0.05, "\(light)") }
         }
+
+        // Nor in a limb that dies, though no front has come there: it goes with its decay.
+        let dying = try work(out: """
+            Tissue tissue = {};
+            (tissue.emission = 1, tissue.stray = 1);
+            tissue = whereDead(tissue, p.x);
+            found = float2(tissue.emission.r, tissue.stray.r);
+            """, for: [Float(0), 0.3, 0.6, 1].map { SIMD4($0, 0, 0, 0) })
+        #expect(dying[0] == SIMD2(1, 1) && dying[1].max() < 0.6 && dying[1].min() > 0.4 && dying[2] == .zero && dying[3] == .zero, "\(dying)")
 
         // In the picture, with no light but what the body makes itself: into the hollow from behind.
         var look = LookConfig()

@@ -4,6 +4,8 @@
 
 constant uint strandRib = 0, strandFork = 1, strandRim = 2, strandThread = 3, strandArc = 4, strandWebRim = 5, strandWebThread = 6, strandHair = 7, strandRoot = 9, strandCurl = 10;
 constant int mostPoints = 64, mostKnots = 24;
+/// The part of the curl at a tip that is a bud: the first of it.
+constant float budPart = 0.375f;
 
 struct StrandItem {
     uint owner, kind, index;
@@ -23,6 +25,7 @@ struct StrandPoint {
     float along;
     packed_float3 side;
     float heat;
+    /// `tone` is that of a rib among the others. For the curl at a tip, which has none, it is how far behind the tip of its limb it begins.
     float share, tone, cool, light, hue;
 };
 
@@ -237,18 +240,19 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
     float3 places[mostPoints + 1];
     float radii[mostPoints + 1], heats[mostPoints + 1], cools[mostPoints + 1], hues[mostPoints + 1];
     float share = item.share, light = 1, tone = 0, hue = 0;
+    float3 first = 0;
     // Only what crosses a web from limb to limb goes over from hue to hue.
     bool isManyHued = false;
 
     if (item.kind == strandCurl) {
-        // The tip swells to a knot full of light, and goes on from there as a long thin curl.
+        // The tip goes on as a bud, in which the strands of the limb gather to a point, and from there as a long thin curl.
         Limb limb = limbAt(limbs, item.owner);
         const device LimbRecord &record = limb.record;
         LimbLife life = lifeOf(record, frame);
         float awake = life.growing * smoothstep(0.1f, 0.7f, life.glow), scale = record.scale;
         Station here = station(limbs, limb, limb.tip);
         float4 h = fractions(scatter(record.seed, 27));
-        float girth = min(here.radius, 0.2f * scale), thin = 2.2f * look.sprayGirth * scale;
+        float girth = here.radius, size = min(girth, 0.2f * scale), thin = 2.2f * look.sprayGirth * scale;
         // It goes on as the last stretch of the limb does, and curls up the way that this has bent. Told from the tip alone, both would leap
         // with every new node.
         float3 last = here.place - station(limbs, limb, max(limb.tip - 0.8f * scale / record.spacing, 0.0f)).place;
@@ -256,20 +260,34 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         float3 way = unit(last, normalize(here.first)), normal = bearing(limbs, limb, limb.tip, way), bend = way - unit(longer, way);
         float3 axis = unit(cross(way, bend + (0.1f + 0.2f * h.y) * normal), normal);
         float whole = look.curlLength * scale * (0.7f + 0.5f * h.w) * awake, turn = 2 * M_PI_F * (1.1f + 0.7f * h.x);
-        int knot = count / 4;
-        float3 place = here.place - 0.9f * girth * way;
+        // It begins within the limb and goes along its axis, as stout as that but for a little. So it comes out of the skin nearly parallel to it,
+        // goes on from the tip the way the limb was going, and swells only then.
+        int knot = int(budPart * count);
+        float back = min(1.6f * size, 0.2f * scale), ahead = 5.2f * size, widest = 2.2f * size, slant = 0.05f, part = (back + ahead) / knot;
+        Station before = station(limbs, limb, max(limb.tip - 0.5f * back / record.spacing, 0.0f));
+        float3 straight = unit(here.place - before.place, way), place = here.place;
+        // The girth from the tip to the widest place, as a curve that begins with the slope of the limb.
+        float begin = girth + 0.5f * slant * back, rise = (clamp((girth - before.radius) / (0.5f * back), -0.5f, 0.2f) + slant) * widest, most = look.knotSize * girth;
+        Station low = station(limbs, limb, max(limb.tip - back / record.spacing, 0.0f));
+        (first = bearing(limbs, limb, max(limb.tip - back / record.spacing, 0.0f), normalize(low.first)), tone = back);
         for (int i = 0; i <= count; i++) {
-            float t = saturate(float(i - knot) / (count - knot)), s = min(float(i) / knot, 1.0f) * 3.4f, off = (s - 1.0f) / (s < 1.0f ? 0.9f : 1.25f), round = exp(-off * off);
-            places[i] = place;
+            float t = saturate(float(i - knot) / (count - knot)), s = min(float(i) / knot, 1.0f) * (back + ahead) - back, stout;
+            if (s <= 0) {
+                Station within = station(limbs, limb, max(limb.tip + s / record.spacing, 0.0f));
+                stout = within.radius + slant * (s + 0.5f * back);
+                places[i] = within.place;
+            } else {
+                float y = s / widest, z = (s - widest) / (ahead - widest);
+                stout = y < 1 ? begin + y * (rise + y * (3 * (most - begin) - 2 * rise + y * (rise - 2 * (most - begin)))) : most * max(1 - z * z, 0.0f);
+                if (i <= knot) place += normalize(mix(straight, way, smoothstep(0.0f, ahead, s))) * min(part, s);
+                places[i] = place;
+            }
             // Of the matter of the limb, and clear as a hair only toward its end.
             cools[i] = 0.55f + 0.45f * t * t;
-            float stem = mix(thin + 0.4f * girth * exp(-9 * t), 0.35f * thin, t);
-            radii[i] = max(stem, look.knotSize * girth * round) * awake;
-            heats[i] = look.glow * awake * (1.7f * round + 1.0f * exp(-7 * t));
-            if (i < knot) {
-                place += way * 3.4f * girth / knot;
-                continue;
-            }
+            float stem = mix(thin, 0.35f * thin, t);
+            radii[i] = length(float2(stem * smoothstep(0.0f, ahead, s), stout)) * awake;
+            heats[i] = look.glow * awake * exp(-7 * t);
+            if (i < knot) continue;
             float2 step = curling(t, 0.2f);
             // A little to the other side first.
             way = turnedBy(way, axis, (1.9f * (t - 0.22f) * exp(-3 * t) * 3 + turn * step.y) / (count - knot));
@@ -383,8 +401,9 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         }
     }
 
-    // Frames that turn as little as they can.
-    float3 forth = unit(places[1] - places[0], frame.forward.xyz), side = unit(cross(forth, abs(forth.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0)), frame.right.xyz);
+    // Frames that turn as little as they can. That of a bud begins with the one of its limb, or their strands would not meet.
+    float3 forth = unit(places[1] - places[0], frame.forward.xyz), aside = unit(cross(forth, abs(forth.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0)), frame.right.xyz);
+    float3 side = unit(first - dot(first, forth) * forth, aside);
     float along = 0;
     for (int i = 0; i <= count; i++) {
         float3 next = unit(places[min(i + 1, count)] - places[max(i - 1, 0)], forth);
@@ -413,7 +432,7 @@ struct StrandVertex {
     float along, radius, heat, coverage, part;
     float cool, hue;
     float tone [[flat]], light [[flat]];
-    uint owner [[flat]];
+    uint owner [[flat]], kind [[flat]];
 };
 
 vertex StrandVertex strandVertex(uint index [[vertex_id]], uint instance [[instance_id]], constant FrameUniforms &frame [[buffer(0)]],
@@ -443,6 +462,12 @@ vertex StrandVertex strandVertex(uint index [[vertex_id]], uint instance [[insta
     v.light = p.light;
     v.hue = p.hue;
     v.owner = items[instance].owner;
+    v.kind = items[instance].kind;
+    if (v.kind == strandCurl && row > 0 && row < grid.points) {
+        // A bud swells and draws to a point, and is lit as it leans.
+        const device StrandPoint &before = points[instance * (grid.points + 1) + row - 1], &after = points[instance * (grid.points + 1) + row + 1];
+        v.normal = normalize(out - (after.radius - before.radius) / max(after.along - before.along, 1e-6f) * forth);
+    }
     return v;
 }
 
@@ -450,8 +475,32 @@ fragment FineMask strandDepthFragment(StrandVertex in [[stage_in]], constant Fra
     return { samplesOf(in.coverage, in.position.xy + frame.corner) };
 }
 
+/// The tissue of the bud at a growing tip. It is the skin of the limb that goes on: the same strands run together to a point, thinner on the way, so that
+/// more of the light within comes through between them. `normal` comes back with their relief.
+Tissue budTissue(StrandVertex in, const device LimbRecord &limb, LimbFlow flow, float3 view, float3 smooth, float3 forth, thread float3 &normal,
+                 constant FrameUniforms &frame, constant LookUniforms &look) {
+    float3 across = cross(forth, smooth);
+    float tip = tipOf(limb, frame), along = tip + in.along - in.tone, facing = max(dot(view, smooth), 0.0f);
+    SkinPlace skin = { normalize(in.around), along, in.radius };
+    Weave weave = ::weave(skin, skinReach(skin, blurAt(dot(in.place, frame.forward.xyz), frame)), float2(dot(view, across), dot(view, forth)) / max(facing, 0.3f), 0, limb.seed, look);
+    Tissue tissue = limbTissue(weave, limb, tip, along, in.radius, 0, wavesOn(flowAt(flow, along), flow, along, frame, look), in.hue, frame, look);
+    float withered = hasWithered ? witheredAt(lifeOf(limb, frame).front, along) : 0;
+    normal = normalize(smooth - look.relief * (weave.slope * across + weave.climb * forth));
+    // Where it leaves the skin of the limb, after a quarter of it, it is nearly that skin. Farther out it is thin tissue around a light. Straight on one
+    // looks through the least of it, and aslant through more and more.
+    float thin = smoothstep(0.15f, 0.72f, in.part / budPart), high = smoothstep(-0.25f, 0.5f, weave.height);
+    float3 own = emberColor(look.tipGlow * look.glow * in.light, in.hue, look) * (0.10f + 0.34f * facing * facing) * (1.15f - 0.75f * high);
+    tissue.emission = mix(tissue.emission, own, thin);
+    tissue.albedo *= mix(float3(1), look.thin.rgb * mix(look.gold.rgb, look.pearl.rgb, 0.35f + 0.4f * high), thin);
+    tissue.translucency = mix(tissue.translucency, 1.3f, thin);
+    // On a short limb where all withers its bud goes dull with the skin.
+    if (hasWithered && withered > 0) tissue = whereWithered(tissue, weave, withered, look);
+    return tissue;
+}
+
 fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]], constant LookUniforms &look [[buffer(2)]],
                                constant ShadowUniforms &shadows [[buffer(3)]], const device SheetRecord *sheets [[buffer(7)]],
+                               const device LimbRecord *records [[buffer(1)]], const device LimbFlow *flows [[buffer(5)]],
                                depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]], texture2d<float> occlusion [[texture(2)]]) {
     float3 view = -normalize(in.place), smooth = unit(in.normal, view), forth = unit(in.forth, view), across = cross(forth, smooth);
     float2 pixel = in.position.xy + frame.corner;
@@ -461,12 +510,14 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
         // Hairs are clear as glass, warm where they begin and cool at their ends.
         float clear = saturate(2 * in.cool - 1);
         tissue = { mix(look.pearl.rgb, beadColor(in.hue, look), (0.45f + 0.5f * in.part) * clear), emberColor(in.heat, in.hue, look) + beadColor(in.hue, look) * look.beadLight * 0.09f * in.light * in.part * clear, 1, 1.3f, 0.1f, 1 };
+        float isBud = in.kind == strandCurl ? 1 - smoothstep(0.75f * budPart, 1.05f * budPart, in.part) : 0;
+        if (isBud > 0) tissue = mix(tissue, budTissue(in, records[in.owner], flows[in.owner], view, smooth, forth, normal, frame, look), isBud);
     } else {
         Sheet sheet = sheetAt(sheets[in.owner], frame);
         tissue = sheetTissue(sheet, frame, look);
         // It is woven as limbs are.
         SkinPlace skin = { normalize(in.around), in.along + 7 * in.tone, in.radius };
-        Weave weave = ::weave(skin, skinReach(skin), float2(dot(view, across), dot(view, forth)) / max(dot(view, smooth), 0.3f), 0, scatter(in.owner, uint(1000 * (in.tone + 1))), look);
+        Weave weave = ::weave(skin, skinReach(skin, blurAt(dot(in.place, frame.forward.xyz), frame)), float2(dot(view, across), dot(view, forth)) / max(dot(view, smooth), 0.3f), 0, scatter(in.owner, uint(1000 * (in.tone + 1))), look);
         float high = smoothstep(-0.25f, 0.5f, weave.height), root = saturate(-in.cool);
         normal = normalize(smooth - look.relief * weave.slope * across);
         tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.8f, 0.6f * root);
@@ -475,7 +526,7 @@ fragment float4 strandFragment(StrandVertex in [[stage_in]], constant FrameUnifo
         tissue.albedo = mix(tissue.albedo, look.gold.rgb, 0.75f * saturate(0.5f * in.heat));
         tissue.emission = emberColor(in.heat, in.hue, look) * mix(1.0f, 0.55f, high) * 0.8f;
     }
-    return litTissue(tissue, in.place, normal, smooth, pixel, frame, look, shadows, fineShadow, wideShadow, occlusion);
+    return litTissue(tissue, in.place, normal, smooth, pixel, in.cool <= 0.5f, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }
 
 // MARK: Beads and buds
@@ -600,7 +651,7 @@ fragment float4 beadFragment(BeadVertex in [[stage_in]], constant FrameUniforms 
         tissue.openness = 0.55f + 0.45f * seam;
         tissue.emission = emberColor(in.heat, in.hue, look) * (1.25f - seam) * (0.5f + 0.5f * smoothstep(-0.4f, 1.0f, high));
     }
-    return litTissue(tissue, in.place, normal, normal, in.position.xy + frame.corner, frame, look, shadows, fineShadow, wideShadow, occlusion);
+    return litTissue(tissue, in.place, normal, normal, in.position.xy + frame.corner, false, frame, look, shadows, fineShadow, wideShadow, occlusion);
 }
 
 // MARK: Made once

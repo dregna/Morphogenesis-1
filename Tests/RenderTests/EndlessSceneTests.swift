@@ -56,6 +56,16 @@ extension RenderTests {
             lastCheck = organism.time
             // The organism looks only from time to time what it has to report. In such haste much has gone on since: it looks once more.
             organism.report()
+            // Decay that is held up by what lives on a limb goes on by less than is worth telling. It stays that near to what was told, and is told now.
+            let decaying = organism.branches.filter { $0.decay > 0 }
+            #expect(decaying.allSatisfy { abs($0.decay - $0.reportedDecay) < 0.0101 })
+            // So it is with the room at an end, which goes by the girth of a mother that still thickens: by less than `agrees` allows for the foot.
+            let ending = organism.branches.filter { organism.witheringFront(on: $0) > -Branch.witheringReach }
+            for limb in ending {
+                let told = try #require(renderer.store.limb(limb.id)).record.life.foot, now = EndRoom(of: limb, front: organism.witheringFront(on: limb), in: organism).foot
+                #expect(abs(told - now) <= 0.04, "the foot of limb \(limb.id) is \(told), not \(now)")
+            }
+            organism.markChanged(decaying + ending.filter { $0.decay == 0 })
             try renderer.apply(builder.delta(from: organism))
             let other = try Renderer(device: renderer.device)
             try other.apply(SceneBuilder().delta(from: organism))
@@ -114,6 +124,91 @@ extension RenderTests {
             }
         }
         #expect(seen >= 5, "\(seen)")
+    }
+
+    /// Limbs near the front of withering, each seen from the side, at some moments of two lives.
+    private func witheringLimbs(_ look: (_ organism: Organism, _ renderer: Renderer, _ limb: Branch, _ front: Double) throws -> Void) throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        renderer.profile = .interactive
+        (renderer.profile.width, renderer.profile.height) = (480, 270)
+        for seed in [UInt64](1...2) {
+            let organism = grown(seed: seed, to: 1100, config: .hastyEndless)
+            for _ in 0..<5 {
+                organism.advance(ticks: 2500)
+                try renderer.apply(SceneBuilder().delta(from: organism))
+                for limb in organism.branches where limb.radius > 0.3 && limb.length > 8 {
+                    let front = organism.witheringFront(on: limb)
+                    guard front > -Branch.witheringReach, front < limb.length - 4 else { continue }
+                    try look(organism, renderer, limb, front)
+                }
+            }
+        }
+    }
+
+    /// Tissue breathes where it lives, and holds still where it is dull and dead, as far as an end may be broken off. Up to there the girths at rest are those
+    /// that are drawn, so that the pattern of the skin lies as the hollow wall does.
+    @Test(.enabled(if: hasGPU, noGPU)) func whatHasWitheredDoesNotBreathe() throws {
+        var still = 0, awake = 0
+        try witheringLimbs { organism, renderer, limb, front in
+            var frame = FrameUniforms()
+            frame.focalPixels = 1e6
+            frame.tick = Int32(organism.tick + 1000)
+            let stored = try #require(renderer.store.limb(limb.id)), index = Float(stored.index)
+            let places = stride(from: max(front, 0), through: limb.length, by: 0.5).map { SIMD4(index, Float($0), 0, 0) }
+            for part in stride(from: Float(0), to: 1, by: 0.125) {
+                frame.beatPart = part
+                let swells = try work(out: "found.x = swellAt(frame, records[uint(p.x)], flows[uint(p.x)], p.y, look);", for: places, frame: frame, of: renderer).map(\.x)
+                for (place, swell) in zip(places, swells) {
+                    if Double(place.y) - front < EndRoom.deepest {
+                        still += 1
+                        #expect(swell == 1, "limb \(limb.id) swells by \(swell) at \(Double(place.y) - front) from the front")
+                    } else if swell > 1.005 {
+                        awake += 1
+                    }
+                }
+            }
+        }
+        #expect(still > 1000 && awake > 100, "\(still) \(awake)")
+    }
+
+    /// No light comes from within dead tissue, neither from embers nor what is spread beneath the skin, nor out of the hollow of the end.
+    @Test(.enabled(if: hasGPU, noGPU)) func nothingShinesInWhatHasWithered() throws {
+        // By the shader, on skin of all kinds: embers and what lies beneath, as if all of it were at its brightest.
+        let left = try work(out: """
+            Weave weave = {};
+            weave.inside = p.x;
+            weave.deep = p.y;
+            Tissue tissue = {};
+            (tissue.albedo = 0.5f, tissue.emission = 1, tissue.stray = 1);
+            Tissue dead = whereWithered(tissue, weave, p.z, look);
+            found = float2(max3(dead.emission.r, dead.emission.g, dead.emission.b), max3(dead.stray.r, dead.stray.g, dead.stray.b));
+            """, for: [Float(0), 0.5, 1].flatMap { inside in [Float(0), 0.6, 1].map { SIMD4(inside, 0.5, $0, 0) } })
+        for (index, light) in left.enumerated() {
+            // As it lives, half dull, and dead.
+            if index % 3 == 0 { #expect(light == SIMD2(1, 1)) } else { #expect(light.x < 0.05 && light.y < 0.05, "\(light)") }
+        }
+
+        // In the picture, with no light but what the body makes itself: into the hollow from behind.
+        var look = LookConfig()
+        (look.light.key, look.light.rim, look.light.ambientLow, look.light.ambientHigh) = (.zero, .zero, .zero, .zero)
+        (look.atmosphere.deep, look.atmosphere.haze, look.atmosphere.shaft) = (.zero, .zero, .zero)
+        (look.film.grain, look.film.bloom) = (0, 0)
+        var ends = 0, brightest: [Int] = []
+        try witheringLimbs { organism, renderer, limb, front in
+            guard limb.parent == nil, limb.radius > 1, front > (limb.forebear == nil ? 30 : 3), min(limb.length, limb.stump ?? .infinity) - front > 35 else { return }
+            renderer.look = look
+            renderer.profile.hasSheets = false
+            let there = limb.sample(at: front + 4), girth = limb.soundRadius(at: front + 5), back = -there.frame.tangent
+            let pose = CameraPose(position: there.position + 7 * girth * back, forward: -back, up: there.frame.normal, fovY: 0.6, focusDistance: 7 * girth, aperture: 0)
+            let bytes = [UInt8](try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time).dataProvider!.data! as Data)
+            // The middle of the end: a quarter of its girth about the axis.
+            let reach = Int(0.25 * 270 / (2 * 7 * tan(0.3))), middle = (x: 240, y: 135)
+            var most = 0
+            for y in middle.y - reach...middle.y + reach { for x in middle.x - reach...middle.x + reach { most = max(most, (0..<3).reduce(0) { max($0, Int(bytes[4 * (480 * y + x) + $1])) }) } }
+            ends += 1
+            brightest.append(most)
+        }
+        #expect(ends >= 4 && brightest.max() ?? 255 < 30, "\(brightest)")
     }
 
     /// The withered end is broken off where nothing needs its skin, and that comes and goes gradually.

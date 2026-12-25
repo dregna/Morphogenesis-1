@@ -45,8 +45,9 @@ final class ShadowPass {
     }
 
     /// Places the lamp for a picture, and returns what the picture's shaders have to know about it.
-    /// `bounds` is a sphere around the organism.
-    func aim(for space: ViewSpace, light: SIMD3<Float>, lamp: Float, bounds: (center: SIMD3<Double>, radius: Double),
+    /// `bounds` is a sphere around the organism. In a life in which limbs wither away an axis goes from one tick to the next with all its length, and that
+    /// sphere shrinks with it. If `isSteady` the lamp does not go by it, or all shadows in the picture would leap.
+    func aim(for space: ViewSpace, light: SIMD3<Float>, lamp: Float, bounds: (center: SIMD3<Double>, radius: Double), isSteady: Bool,
              uniforms: (ViewSpace) -> FrameUniforms) -> ShadowUniforms {
         let pose = space.pose, half = tan(pose.fovY / 2), aspect = Double(space.width) / Double(space.height)
         let seen = 1.15 * pose.focusDistance * half * (1 + aspect * aspect).squareRoot()
@@ -55,10 +56,12 @@ final class ShadowPass {
         result.lamp = lamp
         spaces = []
         for (index, reach) in [seen, 6 * seen].enumerated() {
-            let isWhole = reach >= bounds.radius
+            let isWhole = reach >= bounds.radius && !isSteady
             let center = isWhole ? bounds.center : focus, radius = isWhole ? bounds.radius : reach
             // Beyond all that might stand in its light, and far enough for shadows to be nearly parallel.
-            let distance = max(simd_distance(center, bounds.center) + bounds.radius + 0.1 * radius, 3 * radius)
+            var distance = max(simd_distance(center, bounds.center) + bounds.radius + 0.1 * radius, 3 * radius)
+            // Farther off than such a body is large, and if need be twice as far, and so on.
+            if isSteady { distance = 512 * exp2(max(log2(distance / 512), 0).rounded(.up)) }
             let half = asin(min(radius / distance, 0.9)), size = maps[index].width
             let lampPose = CameraPose(position: center + distance * direction, forward: -direction, up: pose.up, fovY: 2 * half,
                                       focusDistance: distance, aperture: 0)

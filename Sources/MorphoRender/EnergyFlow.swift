@@ -18,7 +18,7 @@ struct LimbFlow: Equatable {
     var own: Float = 0
     /// Over how long a stretch the one gives way to the other.
     var reach: Float = 1
-    /// All power is multiplied by this. Below 1 while the way changes for which the crests go.
+    /// All power is multiplied by this.
     var fade: Float = 1
     /// The family of the host there and that of the limb, by which living light has its colour, and how well both are. The limb goes over from the one
     /// to the other as with the power.
@@ -26,8 +26,14 @@ struct LimbFlow: Equatable {
     var ownKin: Float = 0
     var vigor: Float = 0
     var ownVigor: Float = 0
-    /// By what share of its girth the limb swells at the height of the strongest crest. 0 if that could not be seen now, which spares the shaders the work.
+    /// By what share of its girth the limb swells at the height of the deepest breath. 0 if that could not be seen now, which spares the shaders the work.
     var stir: Float = 0
+    /// While the limb, or one that it stands on, goes over to another host: how much of its light still comes by the old way, and `ahead`
+    /// of that. The crests of both ways are lit meanwhile, the one fading into the other, so that no light races and none goes out.
+    var past: Float = 0
+    var aheadBefore: Float = 0
+    /// Over what length the limb comes into its own count: four times `ahead`, whichever way that is.
+    var settling: Float = 0
 
     /// What a limb adds to the family that it comes from: -0.5 to 0.5, by its seed. As `fractions(scatter(seed, 61)).x - 0.5f` in the shaders.
     static func character(of seed: UInt32) -> Float {
@@ -41,10 +47,16 @@ struct LimbFlow: Equatable {
         return (ownKin + (kin - ownKin) * share, ownVigor + (vigor - ownVigor) * share)
     }
 
-    /// How far crests have come at a place of the limb, and how much energy there is, without `fade`.
+    /// How far crests have come at a place of the limb: by the way they go now, and by that which they went before.
+    func ways(_ along: Float) -> (now: Float, before: Float) {
+        let share = exp(-max(along - exit, 0) / (settling + 1e-3))
+        return (start + along - share * ahead, start + along - share * (past > 0 ? aheadBefore : ahead))
+    }
+
+    /// How far they have come there, half way between both while the way changes, and how much energy there is, without `fade`.
     func at(_ along: Float) -> (path: Float, power: Float) {
-        let since = max(along - exit, 0)
-        return (start + along - exp(-since / (4 * abs(ahead) + 1e-3)) * ahead, own + (power - own) * exp(-since / reach))
+        let ways = ways(along), since = max(along - exit, 0)
+        return (ways.now + (ways.before - ways.now) * past, own + (power - own) * exp(-since / reach))
     }
 }
 
@@ -58,24 +70,22 @@ extension LimbFlow {
     /// Ticks in which a limb goes over to another host. Like those of `LimbLife`.
     static let change: Float = 30
 
-    /// On the way from what was to `self`, of which `t` is over. Where crests would have to cross a great
-    /// distance they would race. So the limb goes dark first, and is lit again when they are in place.
-    /// Not so a limb whose host has withered away beneath it: there it is dark already, further out all stays as it is, and the whole body gets its light from there.
-    func following(_ former: LimbFlow, _ t: Float, isAlone: Bool = false) -> LimbFlow {
+    /// On the way from what was to `self`, of which `t` is over. A limb whose host has withered away beneath it goes over in the
+    /// same way: further out both ways are one, so that its light stays as it is.
+    func following(_ former: LimbFlow, _ t: Float) -> LimbFlow {
         guard t < 1 else { return self }
-        func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {
-            let y = min(max((x - low) / (high - low), 0), 1)
-            return y * y * (3 - 2 * y)
-        }
-        func mix(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
-        let isFar = isAlone ? 0 : smooth(0.5, 2, abs(ahead - former.ahead) + abs(exit - former.exit)), half = 0.5 - 0.43 * isFar
-        let crossed = smooth(0.5 - half, 0.5 + half, t), over = smooth(0, 1, t), dip = 1 - (1 - 2 * t) * (1 - 2 * t)
+        let over = t * t * (3 - 2 * t)
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * over }
         var flow = self
-        flow.exit = mix(former.exit, exit, crossed)
-        flow.ahead = mix(former.ahead, ahead, crossed)
-        flow.power = mix(former.power, power, over)
-        (flow.kin, flow.ownKin, flow.vigor) = (mix(former.kin, kin, over), mix(former.ownKin, ownKin, over), mix(former.vigor, vigor, over))
-        flow.fade = mix(former.fade, fade, over) * (1 - isFar * dip)
+        // If its host is under way too, that is taken half way between.
+        if past > 0 { flow.ahead = ahead + (aheadBefore - ahead) * past }
+        flow.past = 1 - over
+        // If it was under way already it is taken as it stood.
+        flow.aheadBefore = former.ahead + (former.aheadBefore - former.ahead) * former.past
+        (flow.exit, flow.settling) = (mix(former.exit, exit), mix(former.settling, settling))
+        flow.power = mix(former.power, power)
+        (flow.kin, flow.ownKin, flow.vigor) = (mix(former.kin, kin), mix(former.ownKin, ownKin), mix(former.vigor, vigor))
+        flow.fade = mix(former.fade, fade)
         return flow
     }
 }
@@ -107,9 +117,6 @@ extension NodeStore.Limb {
         let whole = bounds.whole, distance = max(simd_distance(whole.center, eye) - whole.reach - whole.girth, Frustum.near)
         let size = min(max((whole.girth * frame.focalPixels / distance - 24) / 24, 0), 1)
         guard size > 0 else { return 0 }
-        // Crests run outward, so the end of the limb is the nearest behind the last that has left it. Of that not a ten-thousandth of the girth is left.
-        let first = look.crestPhase(flow.at(flow.exit).path, frame.beatPart), last = look.crestPhase(flow.at(max(record.length, record.lengthBefore)).path, frame.beatPart)
-        if first.rounded(.down) == last.rounded(.down), (last - last.rounded(.down)) * look.crestSpacing > 6 * look.crestLength { return 0 }
         return look.swell * size * size * (3 - 2 * size)
     }
 
@@ -128,19 +135,19 @@ extension NodeStore.Limb {
         (flow.ownKin, flow.ownVigor) = (LimbFlow.character(of: record.seed), life.vigor)
         (flow.kin, flow.vigor) = (flow.ownKin, flow.ownVigor)
         if let host {
-            let there = host.flow.at(root.seat * host.spacing)
-            flow.ahead = flow.start + flow.exit - there.path
+            let there = host.flow.at(root.seat * host.spacing), ways = host.flow.ways(root.seat * host.spacing)
+            flow.ahead = flow.start + flow.exit - ways.now
+            flow.settling = 4 * abs(flow.ahead)
+            if host.flow.past > 0 {
+                (flow.past, flow.aheadBefore) = (host.flow.past, flow.start + flow.exit - ways.before)
+                flow.settling += 4 * (abs(flow.aheadBefore) - abs(flow.ahead)) * flow.past
+            }
             flow.power = there.power
             flow.fade = host.flow.fade
             (flow.kin, flow.vigor) = host.flow.family(root.seat * host.spacing)
             flow.ownKin += 0.618 * flow.kin
         }
         guard let former else { return flow }
-        return flow.following(former.flow, frame.progress(since: former.tick, over: LimbFlow.change), isAlone: host == nil)
+        return flow.following(former.flow, frame.progress(since: former.tick, over: LimbFlow.change))
     }
-}
-
-extension LookUniforms {
-    /// As `crestPhase` in the shaders.
-    func crestPhase(_ path: Float, _ beatPart: Float) -> Float { beatPart - (path + 4.2 * sin(0.057 * path) + 1.68 * sin(0.131 * path + 2)) / crestSpacing }
 }

@@ -98,7 +98,7 @@ extension RenderTests {
 
     /// What shader code that turns `float4 p` into `float2 found` makes of each of `inputs`. It may use
     /// `frame`, and `records` and `flows` if there is a renderer that has some limbs.
-    private func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
+    func work(out code: String, for inputs: [SIMD4<Float>], frame: FrameUniforms = FrameUniforms(), of renderer: Renderer? = nil, look: LookConfig = LookConfig()) throws
         -> [SIMD2<Float>] {
         try work(out: code, for: inputs, frames: [frame], of: renderer, look: look)[0]
     }
@@ -354,7 +354,7 @@ extension RenderTests {
         #expect(zip(begins, ends).filter { abs($0 - $1) > 0.1 }.count > limbs.count / 4)
     }
 
-    /// Limbs swell by about a hundredth as crests pass, each when they get there. What is dormant is still, and so is a limb where it leaves its host and at its end.
+    /// Limbs swell by up to a twentieth as they breathe, each place in its time. What is dormant is still, and so is a limb where it leaves its host and at its end.
     @Test(.enabled(if: hasGPU, noGPU)) func onlyWhatIsAwakeSwells() throws {
         let organism = grown(seed: 1, to: 600), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
         try renderer.apply(SceneBuilder().delta(from: organism))
@@ -380,7 +380,7 @@ extension RenderTests {
         for swells in try work(out: code, for: places, frames: frames, of: renderer) {
             for (index, swell) in swells.enumerated() { (most[index], least[index]) = (max(most[index], swell.x), min(least[index], swell.x)) }
         }
-        #expect(least.allSatisfy { $0 >= 1 } && most.max()! < 1.02 && most.max()! > 1.004)
+        #expect(least.allSatisfy { $0 >= 1 } && most.max()! < 1.05 && most.max()! > 1.03)
         var awake = 0, dormant = 0
         for (index, limb) in limbs.enumerated() {
             let along = most[index * (steps + 1)...index * (steps + 1) + steps]
@@ -390,7 +390,7 @@ extension RenderTests {
                 #expect(along.allSatisfy { $0 == 1 })
             } else if flows[limb.index].own > 0.5, limb.record.length - flows[limb.index].exit > 8 * limb.record.scale {
                 awake += 1
-                #expect(along.max()! > 1.002)
+                #expect(along.max()! > 1.01)
             }
         }
         #expect(awake > 4 && dormant > 100)
@@ -403,7 +403,9 @@ extension RenderTests {
         try renderer.apply(SceneBuilder().delta(from: organism))
         let breathing = try BreathingPass(device: device, library: ShaderLibrary.make(device: device))
         var frame = FrameUniforms()
-        frame.focalPixels = 1e6
+        // From far off, where a breath has all the room it wants, with an eye for the smallest.
+        frame.eyeCell.x = 10_000
+        frame.focalPixels = 1e8
         frame.tick = Int32(organism.tick + 1000)
         let look = LookUniforms(LookConfig()), flows = store.flows(at: frame, look: look)
         let flowBuffer = device.makeBuffer(bytes: flows, length: flows.count * MemoryLayout<LimbFlow>.stride)!
@@ -451,6 +453,19 @@ extension RenderTests {
                 (0..<(Int(limb.record.nodeCount) + 3)).map { Int(limb.record.firstNode) + $0 }
             }.filter { isSwollen[$0] || girths[0][$0].before != girths[1][$0].before || girths[0][$0].now != girths[1][$0].now }
             #expect(changed.isEmpty, "\(changed.count) of limbs that are still")
+        }
+    }
+
+    /// However deep the breath, it leaves an eye close by three quarters of its room, and one far off notices nothing of that.
+    @Test(.enabled(if: hasGPU, noGPU)) func breathsLeaveRoomForTheEye() throws {
+        let gaps: [Float] = [-1, 0, 0.01, 0.056, 0.2, 1, 3, 10, 100]
+        let more = try work(out: "found.x = roomFor(p.x, p.y);", for: gaps.flatMap { gap in [Float(0), 0.01, 0.3].map { SIMD4($0, gap, 0, 0) } }).map(\.x)
+        for (index, gap) in gaps.enumerated() {
+            for (place, wanted) in [Float(0), 0.01, 0.3].enumerated() {
+                let got = more[3 * index + place]
+                #expect(got >= 0 && got <= wanted && got <= 0.2501 * max(gap, 0))
+                if gap >= 3 { #expect(got >= 0.95 * wanted) }
+            }
         }
     }
 
@@ -503,7 +518,7 @@ extension RenderTests {
                 func mean(_ reach: String) throws -> SIMD2<Float> {
                     let code = """
                         Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { \(reach), \(reach) }, float2(0), \(aperture), 12345, look);
-                        found = { mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height)) * mix(0.55f, 1.0f, w.round), w.inside };
+                        found = { mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round), w.inside };
                         """
                     return try work(out: code, for: places).reduce(.zero, +) / Float(places.count)
                 }
@@ -513,28 +528,154 @@ extension RenderTests {
         }
     }
 
-    /// However far crests have to go to be where another host has them, no light races along the limb or flashes.
+    /// However near one comes, there is something to be made out: on limbs of any girth, from where strands can just be told apart to where a
+    /// single one is wider than the picture, neighbouring places differ in light.
+    @Test(.enabled(if: hasGPU, noGPU)) func detailNeverRunsOutOnApproach() throws {
+        var random = SeededNumbers(7)
+        // Windows of 16 × 16 places, each 4 pixels from the next, all over limbs of several girths.
+        let windows = (0..<96).map { index in SIMD4(Float.random(in: 0..<2 * .pi, using: &random), Float.random(in: 5..<60, using: &random), [Float(0.4), 1.5, 5][index % 3], 0) }
+        var found: [Float] = []
+        for step in 0..<9 {
+            // Pixels to the width of a strand: 8, and then twice as many each time.
+            let pixels = 8 * exp2(Float(step)), code = """
+                float width = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands), pixel = width / \(pixels)f;
+                float sum = 0, squares = 0;
+                for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+                    float angle = p.x + 4 * x * pixel / p.z;
+                    Weave w = weave({ float2(cos(angle), sin(angle)), p.y + 4 * y * pixel, p.z }, { pixel / p.z, pixel }, float2(0), 0.3f, 12345, look);
+                    float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                    // With the light from one side, as it is for the most part.
+                    float light = open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint;
+                    (sum += light, squares += light * light);
+                }
+                float mean = sum / 256;
+                found = { sqrt(max(squares / 256 - mean * mean, 0.0f)) / mean, 0 };
+                """
+            let contrasts = try work(out: code, for: windows).map(\.x).sorted()
+            // Of ten windows nine have more than this.
+            found.append(contrasts[contrasts.count / 10])
+        }
+        #expect(found.allSatisfy { $0 > 0.06 }, "\(found)")
+    }
+
+    /// Nets between strands close around the limb: just before and just behind the line where the angle begins anew they are the same.
+    @Test(.enabled(if: hasGPU, noGPU)) func netsCloseAroundTheLimb() throws {
+        let lines = 1024
+        // How fine a pixel is decides how many of the nets there are.
+        var kinds: [(strands: Float, print: Float)] = [], places: [SIMD4<Float>] = []
+        for strands in [Float(5), 8, 13, 21, 32, 64, 128, 208] {
+            for print in [Float(0.05), 0.01, 0.001] {
+                kinds.append((strands, print))
+                for line in 0..<lines {
+                    for side in [Float(-0.5), 0.5] { places.append(SIMD4(side, Float(line) * 0.037, strands, print)) }
+                }
+            }
+        }
+        for wanted in ["float2(net.firm, net.open)", "net.rise", "float2(net.shade, net.down)"] {
+            let found = try work(out: "Depths net = depthsAt(p.x * p.z, p.y, float2(0.2f, 0.1f), p.z, p.w, 77); found = \(wanted);", for: places)
+            for (index, kind) in kinds.enumerated() {
+                var torn = 0
+                for line in 0..<lines {
+                    let at = 2 * (index * lines + line), step = simd_abs(found[at] - found[at + 1])
+                    if step.max() > 0.05 { torn += 1 }
+                }
+                #expect(torn <= lines / 100, "\(kind), \(wanted): \(torn) of \(lines) places on the line are torn")
+            }
+        }
+    }
+
+    /// Where a strand ends the next thing begins: from however near one looks, no strip lies beside it that has nothing on it.
+    @Test(.enabled(if: hasGPU, noGPU)) func nothingIsBlankBesideStrands() throws {
+        var random = SeededNumbers(10)
+        let across = 1024, lines = 48
+        for pixels in [Float(120), 300, 600, 1200, 2400] {
+            var widest: [Int] = []
+            for radius in [Float(0.4), 1.5, 5] {
+                let starts = (0..<lines).map { _ in (Float.random(in: 0..<6, using: &random), Float.random(in: 5..<60, using: &random)) }
+                let places = starts.flatMap { start in (0..<across).map { SIMD4(start.0, start.1, radius, Float($0)) } }
+                // The light there, and 1 where what is higher than all else is no strand's back: there it is the edge of one, or what lies below.
+                let seen = try work(out: """
+                    float width = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands), pixel = width / \(pixels)f, angle = p.x + p.w * pixel / p.z;
+                    Weave w = weave({ float2(cos(angle), sin(angle)), p.y, p.z }, { pixel / p.z, pixel }, float2(0), 0.0f, 12345, look);
+                    float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                    found = float2(open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint + 0.2f * w.inside + 0.1f * w.floor, w.lift < -0.35f);
+                    """, for: places)
+                for line in 0..<lines {
+                    // How many pixels in a row there lie within a hundredth of the first of them.
+                    var run = 0, longest = 0, first: Float = 0
+                    for place in seen[line * across..<(line + 1) * across] {
+                        if place.y > 0, run > 0, abs(place.x - first) < 0.01 { run += 1 } else { (run, first) = (place.y > 0 ? 1 : 0, place.x) }
+                        longest = max(longest, run)
+                    }
+                    widest.append(longest)
+                }
+            }
+            // The finest net has 51 cells to a strand, and some are a little wider than others. From farther off a line of 12 pixels is no strip.
+            #expect(widest.max()! <= max(12, Int(pixels / 45)), "\(pixels) pixels to a strand: \(widest.max()!) of them blank side by side")
+        }
+    }
+
+    /// What is finer comes in gradually on the way: as a pixel grows smaller by a hundredth at a time, hardly any place leaps (less than one in a hundred),
+    /// wherever a level begins, until the finest net is there as a whole.
+    @Test(.enabled(if: hasGPU, noGPU)) func detailComesInGradually() throws {
+        var random = SeededNumbers(8)
+        let places = (0..<4096).map { index in SIMD4(Float.random(in: 0..<2 * .pi, using: &random), Float.random(in: 5..<60, using: &random), [Float(0.4), 1.5, 5][index % 3], 0) }
+        let steps = 600, group = 60
+        // Pixels to the width of a strand: from 5 to nearly 2000.
+        var last: [Float] = [], greatest: Float = 0, at = 0
+        for first in stride(from: 0, to: steps, by: group) {
+            let all = try work(out: """
+                float width = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands), pixel = width / (5 * pow(1.01f, p.w));
+                Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { pixel / p.z, pixel }, float2(0), 0.3f, 12345, look);
+                float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                found.x = open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint;
+                """, for: (0..<group).flatMap { step in places.map { SIMD4($0.x, $0.y, $0.z, Float(first + step)) } }).map(\.x)
+            for step in 0..<group {
+                let now = Array(all[step * places.count..<(step + 1) * places.count])
+                if !last.isEmpty {
+                    let change = Float(zip(last, now).filter { abs($0 - $1) > 0.05 }.count) / Float(places.count)
+                    if change > greatest { (greatest, at) = (change, first + step) }
+                }
+                last = now
+            }
+        }
+        #expect(greatest < 0.01, "\(greatest) of all places leap at step \(at)")
+    }
+
+    /// However far crests have to go to be where another host has them, no light races along the limb or flashes, and none goes out either.
     @Test(.enabled(if: hasGPU, noGPU)) func crestsDoNotRaceToAnotherHost() throws {
         let steps = 600, beats = 40
         for distance in [Float(0.3), 1, 2, 5, 34] {
-            let old = LimbFlow(start: 60, exit: 1, ahead: 2, power: 1, own: 0.8, reach: 6)
+            let old = LimbFlow(start: 60, exit: 1, ahead: 2, power: 1, own: 0.8, reach: 6, settling: 8)
             var new = old
-            (new.ahead, new.power) = (old.ahead - distance, 0.3)
-            #expect(new.following(old, 0) == old && new.following(old, 1) == new)
+            (new.ahead, new.power, new.settling) = (old.ahead - distance, 0.3, 4 * abs(old.ahead - distance))
+            #expect(new.following(old, 1) == new)
+            #expect(new.following(old, 0).at(2) == old.at(2))
             let places = (0..<beats).flatMap { beat in
                 (0...steps).map { step -> SIMD4<Float> in
-                    let t = Float(step) / Float(steps), flow = new.following(old, t), here = flow.at(2)
+                    let t = Float(step) / Float(steps)
                     // Crests go on meanwhile, at their usual pace: 3 seconds of the 28 between two of them.
-                    return SIMD4(here.path, Float(beat) / Float(beats) * 8 + t * 3 / 28, here.power * flow.fade, 0)
+                    return SIMD4(new.following(old, t).past, Float(beat) / Float(beats) * 8 + t * 3 / 28, new.following(old, t).at(2).power, 0)
                 }
             }
-            let light = try work(out: "found.x = crestAt(p.x, int(p.y), fract(p.y), look) * p.z;", for: places).map(\.x)
+            func light(_ past: String) throws -> [Float] {
+                try work(out: """
+                    LimbFlow limb = {};
+                    (limb.start = 60, limb.exit = 1, limb.ahead = \(new.ahead)f, limb.aheadBefore = 2, limb.settling = mix(\(new.settling)f, 8.0f, p.x), limb.past = \(past));
+                    {
+                        struct { int beat; float beatPart; } frame = { int(p.y), fract(p.y) };
+                        found.x = onBothWays(crestAt, limb, 2, 0) * p.z;
+                    }
+                    """, for: places).map(\.x)
+            }
+            let shown = try light("p.x"), now = try light("0"), before = try light("1")
             // Two seconds' worth of change is what a crest makes that passes by at its usual pace.
             var fastest: Float = 0
             for beat in 0..<beats {
-                for step in 1...steps { fastest = max(fastest, abs(light[beat * (steps + 1) + step] - light[beat * (steps + 1) + step - 1])) }
+                for step in 1...steps { fastest = max(fastest, abs(shown[beat * (steps + 1) + step] - shown[beat * (steps + 1) + step - 1])) }
             }
             #expect(fastest * Float(steps) / 3 < 1.5, "\(distance): \(fastest * Float(steps) / 3) per second")
+            #expect(shown.indices.allSatisfy { shown[$0] > min(now[$0], before[$0]) - 1e-4 })
         }
     }
 
@@ -549,6 +690,26 @@ extension RenderTests {
             // Most of the body is dark at any time, and yet some light goes by.
             #expect(crests.max()! > 0.3)
             #expect(crests.filter { $0 > 0.15 }.count < steps / 8)
+        }
+    }
+
+    /// All of the body breathes, so slowly that at first one is not sure of it: a limb takes ten seconds and more to swell, never leaps, and comes to
+    /// rest between two breaths. A wave of light wells up as each begins.
+    @Test(.enabled(if: hasGPU, noGPU)) func breathsAreSlowAndWhole() throws {
+        let steps = 20_000, look = LookConfig(), perSecond = Float(look.glow.crestSpeed / look.glow.crestSpacing)
+        // In beats, 40 of them.
+        let step: Float = 0.002
+        let places = (0..<steps).map { SIMD4(83, Float($0) * step, 0, 0) }
+        let found = try work(out: "found = float2(breathAt(p.x, int(p.y), fract(p.y), look), lightAt(p.x, int(p.y), fract(p.y), look).y);", for: places)
+        let breaths = found.map(\.x), waves = found.map(\.y)
+        #expect(breaths.allSatisfy { (0...1).contains($0) } && waves.allSatisfy { (0...1).contains($0) })
+        let fastest = zip(breaths, breaths.dropFirst()).map { abs($0 - $1) }.max()! / step * perSecond
+        #expect(fastest < 0.15, "\(fastest) of a full breath per second")
+        #expect(zip(waves, waves.dropFirst()).allSatisfy { abs($0 - $1) / step * perSecond < 0.16 })
+        // Each beat has its whole breath and its light, none weaker than half and two fifths.
+        for beat in 0..<39 {
+            let some = beat * 500..<(beat + 1) * 500
+            #expect(breaths[some].min()! < 0.02 && breaths[some].max()! > 0.45 && waves[some].min()! < 0.02 && waves[some].max()! > 0.3)
         }
     }
 
@@ -575,6 +736,59 @@ extension RenderTests {
         let usual = SIMD3<Float>(Renderer.usualLight)
         for wrong in [SIMD3<Double>.zero, SIMD3(.nan, 1, 0), SIMD3(0, .infinity, 0)] { #expect(Renderer.direction(wrong) == usual) }
         for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
+    }
+
+    /// One looks through the leaves of a sheet at once, and as the eye moves aside they pass by each other, each by as much as it lies deep.
+    @Test(.enabled(if: hasGPU, noGPU)) func leavesPassByEachOther() throws {
+        // An eye 10 above the sheet, which moves aside: where on each leaf the place 0 of the sheet is seen.
+        let steps = (0..<40).map { Float($0) * 0.1 }, heights: [Float] = [1, -1.618]
+        let seen = try heights.map { height in
+            try work(out: "found.x = toLeaf(normalize(float3(-p.x, 0, -10)), float3(0, 0, 1), p.y).x;", for: steps.map { SIMD4($0, height, 0, 0) }).map(\.x)
+        }
+        for (height, places) in zip(heights, seen) {
+            #expect(zip(steps, places).allSatisfy { abs($1 - $0 / 10 * height) < 1e-4 })
+        }
+        // The sides of a sheet stay what they are when one goes around it, and along it nothing is endlessly far.
+        let turned = try work(out: "float3 to = toLeaf(normalize(float3(-p.x, 0, 10)), float3(0, 0, 1), 1); found = float2(to.z, isBefore(to, normalize(float3(-p.x, 0, 10))));", for: steps.map { SIMD4($0, 0, 0, 0) })
+        #expect(turned.allSatisfy { abs($0.x - 1) < 1e-4 && $0.y == 0 })
+        // The leaf above the sheet comes before it for an eye above, and that below comes after it.
+        let order = try work(out: "float3 forward = normalize(float3(-p.x, 0, -10)); found = float2(isBefore(toLeaf(forward, float3(0, 0, 1), 1), forward), isBefore(toLeaf(forward, float3(0, 0, 1), -1), forward));", for: steps.map { SIMD4($0, 0, 0, 0) })
+        #expect(order.allSatisfy { $0 == SIMD2(1, 0) })
+        let grazing = try work(out: "found.x = length(toLeaf(normalize(float3(1, 0, p.x)), float3(0, 0, 1), 1));", for: [-0.1, -1e-6, 0, 1e-6, 0.1].map { SIMD4($0, 0, 0, 0) })
+        #expect(grazing.allSatisfy { $0.x < 3.1 })
+    }
+
+    /// In a picture: through one side of a fan as through the other one sees leaves that are not there without depth, and nothing breaks.
+    @Test(.enabled(if: hasGPU, noGPU)) func leavesAreSeenFromBothSides() throws {
+        let organism = grown(seed: 1, to: 500), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        try renderer.apply(SceneBuilder().delta(from: organism))
+        (renderer.profile.width, renderer.profile.height) = (320, 180)
+        var clear = 0
+        for fan in organism.fans.filter({ $0.place == .side }).sorted(by: { $0.reach(at: 0.5) > $1.reach(at: 0.5) }).prefix(8) {
+            let limb = organism.branch(id: fan.branch)!, middle = fan.point(along: 0.5, out: 0.6, on: limb), size = fan.reach(at: 0.5)
+            let normal = simd_normalize(simd_cross(fan.point(along: 0.6, out: 0.6, on: limb) - middle, fan.point(along: 0.5, out: 0.8, on: limb) - middle))
+            let up = simd_normalize(fan.point(along: 0.5, out: 0.9, on: limb) - middle)
+            let changed = try [1.0, -1].map { side -> Double in
+                let pose = CameraPose(position: middle + side * 1.2 * size * normal, forward: -side * normal, up: up, fovY: 0.6, focusDistance: 1.2 * size, aperture: 0)
+                let depths: [Float] = [0, 1]
+                let pictures = try depths.map { depth -> [UInt8] in
+                    renderer.look.sheets.leafDepth = depth
+                    let image = try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time)
+                    return [UInt8](image.dataProvider!.data! as Data)
+                }
+                return Double(zip(pictures[0], pictures[1]).filter { abs(Int($0) - Int($1)) > 6 }.count) / Double(pictures[0].count)
+            }
+            // Of some fans one side is hidden by other tissue.
+            if changed.min()! > 0.05 { clear += 1 }
+        }
+        #expect(clear >= 4, "only \(clear) of 8 fans have leaves on both sides")
+    }
+
+    /// What is near hides what is far, and not the other way round; and together they let through what is left by the one of what the other leaves.
+    @Test(.enabled(if: hasGPU, noGPU)) func nearVeilsHideFarOnes() throws {
+        let code = "Veil a = { float3(p.x), float3(p.y) }, b = { float3(p.z), float3(p.w) }; Veil both = over(a, b); found = float2(both.light.x, both.kept.x);"
+        let found = try work(out: code, for: [SIMD4(0.7, 1, 5, 0.5), SIMD4(0, 0, 0.3, 0.4), SIMD4(0.2, 0.5, 0.4, 0.5)])
+        for (sum, should) in zip(found, [SIMD2<Float>(0.7, 1), SIMD2(0.3, 0.4), SIMD2(0.4, 0.75)]) { #expect(simd_distance(sum, should) < 1e-5) }
     }
 
     /// Pores come in groups: in some regions of an old limb stand many together, and in others few.

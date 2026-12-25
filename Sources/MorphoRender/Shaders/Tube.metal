@@ -49,8 +49,8 @@ SurfacePoint capPoint(Limbs limbs, Limb limb, SurfacePiece piece, uint row, uint
     return point;
 }
 
-/// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only.
-SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row, uint column,
+/// `surfacePoint` without its skin put to rest.
+SurfacePoint drawnPoint(Limbs limbs, SurfacePiece piece, Collar collar, uint row, uint column,
                           PieceGrid grid) {
     Limb limb = limbAt(limbs, piece.limb);
     float along = float(row) / float(grid.rows);
@@ -76,13 +76,27 @@ SurfacePoint surfacePoint(Limbs limbs, SurfacePiece piece, Collar collar, uint r
     return tubePoint(limbs, limb, row == grid.rows ? piece.to : mix(piece.from, piece.to, along), column, grid.level);
 }
 
+/// The vertex of a piece in row `row`, from its lower end up. `collar` is for collars only, and `rest` as for `shareAtRest`: the place is that on the
+/// limb as it is drawn, and the girths in `skin` and `hostSkin`, by which patterns go, are those at rest.
+SurfacePoint surfacePoint(Limbs limbs, const device NodeGirth *rest, SurfacePiece piece, Collar collar, uint row, uint column, PieceGrid grid) {
+    SurfacePoint point = drawnPoint(limbs, piece, collar, row, column, grid);
+    Limb limb = limbAt(limbs, piece.limb);
+    // For collars that is done already, see `collarSkins`.
+    if (piece.kind != pieceCollar || row == grid.rows) point.skin.radius *= shareAtRest(limbs, rest, limb, point.skin.along / limb.record.spacing);
+    if (point.hostShare > 0 && limb.record.host != noLimb) {
+        Limb host = limbAt(limbs, limb.record.host);
+        point.hostSkin.radius *= shareAtRest(limbs, rest, host, point.hostSkin.along / host.record.spacing);
+    }
+    return point;
+}
+
 struct SurfaceVertex {
     float4 position [[position, invariant]];
     /// Relative to the eye.
     float3 place;
     float3 normal, forth;
     float coverage, age;
-    /// `SkinPlace`: bearing, along, radius.
+    /// `SkinPlace`: bearing, along, radius at rest.
     float4 skin, hostSkin;
     float hostAge, hostShare, sunk;
     /// `swellAt` of the limb and of the host.
@@ -102,11 +116,12 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
                                    constant PieceGrid &grid [[buffer(6)]],
                                    const device CollarColumn *columns [[buffer(7)]],
                                    const device CollarPlace *places [[buffer(8)]],
-                                   const device LimbFlow *flows [[buffer(9)]], constant LookUniforms &look [[buffer(10)]]) {
+                                   const device LimbFlow *flows [[buffer(9)]], constant LookUniforms &look [[buffer(10)]],
+                                   const device NodeGirth *rest [[buffer(12)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     SurfacePiece piece = pieces[instance];
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
-    SurfacePoint point = surfacePoint(limbs, piece, collar, vertexIndex >> grid.level,
+    SurfacePoint point = surfacePoint(limbs, rest, piece, collar, vertexIndex >> grid.level,
                                       vertexIndex & ((1u << grid.level) - 1), grid);
     SurfaceVertex out;
     out.position = frame.clipFromEye * float4(point.place, 1);
@@ -154,7 +169,7 @@ vertex DepthVertex depthVertex(uint vertexIndex [[vertex_id]], uint instance [[i
                                const device CollarPlace *places [[buffer(8)]]) {
     Limbs limbs = { records, shapes, girths, origins, frame };
     Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
-    SurfacePoint point = surfacePoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
+    SurfacePoint point = drawnPoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
                                       vertexIndex & ((1u << grid.level) - 1), grid);
     return { frame.clipFromEye * float4(point.place, 1), point.coverage };
 }
@@ -224,20 +239,21 @@ float poreAperture(const device LimbRecord &limb, float radius, float age, const
     return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout);
 }
 
-/// Pores open a little as a crest passes, by more than the limb swells.
-float opened(float swell) { return 1 + 9 * (swell - 1); }
+/// Pores open as a limb swells, by more than that does.
+float opened(float swell) { return 1 + 6 * (swell - 1); }
 
 fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
                                 const device LimbRecord *records [[buffer(1)]],
                                 constant LookUniforms &look [[buffer(2)]],
-                                constant ShadowUniforms &shadows [[buffer(3)]],
+                                constant ShadowUniforms &shadows [[buffer(3)]], const device LimbFlow *flows [[buffer(5)]],
                                 depth2d<float> fineShadow [[texture(0)]], depth2d<float> wideShadow [[texture(1)]],
                                 texture2d<float> occlusion [[texture(2)]]) {
     float3 view = -normalize(in.place), smooth = unit(in.normal, view);
     float3 forth = unit(in.forth - dot(in.forth, smooth) * smooth, unit(cross(smooth, frame.up.xyz), frame.right.xyz)), across = cross(forth, smooth);
     SkinPlace skin = { in.skin.xy, in.skin.z, in.skin.w };
     SkinPlace hostSkin = { in.hostSkin.xy, in.hostSkin.z, in.hostSkin.w };
-    SkinReach reach = skinReach(skin), hostReach = skinReach(hostSkin);
+    float blur = blurAt(dot(in.place, frame.forward.xyz), frame);
+    SkinReach reach = skinReach(skin, blur), hostReach = skinReach(hostSkin, blur);
 
     const device LimbRecord &limb = records[in.limb];
     float outward = max(dot(view, smooth), 0.3f);
@@ -248,9 +264,9 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float aperture = poreAperture(limb, skin.radius, in.age, frame, look) * opened(in.swell.x), withered = hasWithered ? witheredAt(lifeOf(limb, frame).front, skin.along) : 0;
         if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * smoothstep(0.0f, 0.6f, withered) * smoothstep(0.0f, 0.5f, skin.radius / look.poreGirth), 1.0f);
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, aperture, limb.seed, look);
-        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
+        tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, wavesOn({ in.flow.x, in.flow.y, 0, 0 }, flows[in.limb], skin.along, frame, look), in.flow.z, frame, look);
         if (hasWithered && withered > 0) tissue = whereWithered(tissue, own, withered, look);
-        rise = own.slope * across;
+        rise = own.slope * across + own.climb * forth;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
         const device LimbRecord &host = records[limb.host];
@@ -262,9 +278,9 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * smoothstep(0.0f, 0.6f, withered) * smoothstep(0.0f, 0.5f, hostSkin.radius / look.poreGirth), 1.0f);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
                       aperture, host.seed, look);
-        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
+        Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, wavesOn({ in.hostFlow.x, in.hostFlow.y, 0, 0 }, flows[limb.host], hostSkin.along, frame, look), in.hostFlow.z, frame, look);
         if (hasWithered && withered > 0) below = whereWithered(below, other, withered, look);
-        float3 hostRise = other.slope * hostAcross;
+        float3 hostRise = other.slope * hostAcross + other.climb * hostForth;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.
             float share = 3.2f * (in.hostShare - 0.5f) + other.height - own.height;
@@ -273,9 +289,10 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
             share = smoothstep(-0.12f, 0.12f, share);
             // Their light and colour go over evenly meanwhile, or strands of the one would stand out on the other like teeth.
             float even = smoothstep(0.0f, 1.0f, in.hostShare);
-            float3 emission = mix(tissue.emission, below.emission, even), albedo = mix(tissue.albedo, below.albedo, even);
+            float3 emission = mix(tissue.emission, below.emission, even), stray = mix(tissue.stray, below.stray, even), albedo = mix(tissue.albedo, below.albedo, even);
             tissue = mix(tissue, below, share);
             tissue.emission = mix(tissue.emission, emission, 0.8f);
+            tissue.stray = mix(tissue.stray, stray, 0.8f);
             tissue.albedo = mix(tissue.albedo, albedo, 0.5f);
             rise = mix(rise, hostRise, share);
         } else {
@@ -301,23 +318,35 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     ambient *= 1 - 0.8f * touch;
     key.share *= 1 - 0.6f * touch;
     tissue.emission *= 1 - 0.7f * touch;
+    tissue.stray *= 1 - 0.7f * touch;
     float3 color = lightTissue(tissue, in.place, normal, smooth, key, ambient, frame, look);
+    // Its own light goes apart, since it comes farther through the air.
+    float3 shine = tissue.emission;
     if (hasWithered) {
         // On the slivers of triangles into which skin is drawn together or folded there, what is given at the corners may come out far beyond all of them. No
-        // tissue is as bright as that, and the lens would make a star of it.
-        color = min(color, 6.0f);
+        // tissue is as bright as that, and the lens would make a star of it. Both together, and
+        // its own light keeps its hue.
+        shine *= min(6 / max(max3(shine.r, shine.g, shine.b), 1e-6f), 1.0f);
+        color = min(color, 6 - shine);
         // Where an end is dull nothing glitters, not even an edge on which the skin turns over: no more light comes from it than from what is matt. Nor where
         // the skin is drawn together so closely that what lies between its corners is no place on the limb.
         float front = lifeOf(limb, frame).front;
-        if (front > -witheringReach && (witheredAt(front, skin.along) > 0.3f || skin.along > tipOf(limb, frame) + 1)) color = min(color, 4 * min(tissue.albedo, 0.3f) + min(tissue.emission, 0.3f));
+        if (front > -witheringReach && (witheredAt(front, skin.along) > 0.3f || skin.along > tipOf(limb, frame) + 1)) {
+            color = min(color, 4 * min(tissue.albedo, 0.3f));
+            shine = min(shine, 0.3f);
+        }
         // Within the hollow nothing lives, and no light comes: the less, the deeper. Which way the torn wall is turned there makes no difference.
         float within = in.hostShare < 1 ? withinAt(lifeOf(limb, frame), skin, limb.seed) : 0;
         if (in.hostShare > 0 && limb.host != noLimb) within = mix(within, withinAt(lifeOf(records[limb.host], frame), hostSkin, records[limb.host].seed), in.hostShare);
         // Nor on the sides of a splinter, where the wall goes from one that stands to one that has fallen.
         within = max(within, smoothstep(0.1f, 0.6f, in.sunk));
-        if (within > 0) color = mix(color, min(tissue.albedo, 0.3f) * look.ambientLow.rgb * 0.5f * (1 - within), smoothstep(0.0f, 0.5f, within));
+        if (within > 0) {
+            float hidden = smoothstep(0.0f, 0.5f, within);
+            color = mix(color, min(tissue.albedo, 0.3f) * look.ambientLow.rgb * 0.5f * (1 - within), hidden);
+            shine *= 1 - hidden;
+        }
     }
-    return float4(sound(throughAir(color, in.place, frame, look)), 1);
+    return float4(sound(throughAir(color, shine, airTo(in.place, frame, look))), 1);
 }
 
 /// The background, behind all limbs.

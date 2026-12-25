@@ -268,10 +268,10 @@ struct CollarColumn {
 /// A vertex of a collar, and where on the skin of its limb and of the host it would be.
 struct CollarPlace {
     var place: PackedVector
-    /// Cosine and sine of the angle about the limb, arc length along it, and its radius there.
+    /// Cosine and sine of the angle about the limb, arc length along it, and the radius that its pattern goes by: all as they are at rest.
     var bearingX: Float, bearingY: Float
     var along: Float, radius: Float
-    /// How far above the limb's own tube it is, in radii of that; 0 where the tube comes through.
+    /// How far above the limb's own tube it is, in radii of that; 0 where the tube comes through. At rest as well.
     var lift: Float
     /// Cosine and sine of the angle about the host, arc length along it, its radius there, and the
     /// age of the tissue in seconds.

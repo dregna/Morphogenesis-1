@@ -33,6 +33,12 @@ enum StillPose {
     case tip(Int)
     /// The end that withers away from behind, in a life without a centre.
     case rear
+    /// The skin of the n-th largest limb half way along, straight from its clearest side, with so many units of the world across the picture.
+    case skin(Int, Double)
+    /// The middle of the n-th largest fan at the side of a limb, from where most of it is to be seen, with so many units of the world across the picture.
+    case film(Int, Double)
+    /// The bud in which the tip of the n-th largest growing limb ends, from the side of the usual light, with so many of its own girths across the picture.
+    case bud(Int, Double)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -46,7 +52,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | rear | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | film:N:WIDTH | bud:N:GIRTHS | rear | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -58,6 +64,10 @@ enum StillPose {
             return
         }
         let parts = text.split(separator: ":")
+        if parts.count == 3, ["skin", "film", "bud"].contains(parts[0]), let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
+            self = parts[0] == "skin" ? .skin(n, width) : parts[0] == "film" ? .film(n, width) : .bud(n, width)
+            return
+        }
         guard let name = parts.first, parts.count <= 2, let n = parts.count == 2 ? Int(parts[1]) : 0, n >= 0 else { return nil }
         switch name {
         case "whole": self = .whole
@@ -138,8 +148,15 @@ enum StillPose {
                 return [0.1, 0.5, 0.9].map { from + (to - from) * (low + (width - low - high) * $0) / width }
             }
             return Self.clearView(of: points, size: 1.7, in: organism, aspect: aspect)
+        case .bud(let n, let girths):
+            let limb = Self.tip(n, organism), end = limb.sample(at: limb.length).position, girth = 2 * limb.tissueRadius(at: limb.length)
+            let ahead = simd_normalize(end - limb.sample(at: max(limb.length - 0.3 * limb.scale, 0)).position), light = Renderer.usualLight
+            let side = simd_normalize(simd_cross(ahead, light)), across = simd_cross(side, ahead)
+            // A little aside of the light, or there would be no shape to be seen.
+            let out = simd_normalize(across + 0.7 * side), target = end + 0.5 * girth * ahead
+            return Self.pose(from: target + 0.5 * girths * girth / aspect / tan(35 * .pi / 360) * out, to: target)
         case .tip(let n):
-            let limb = Self.pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
+            let limb = Self.tip(n, organism)
             let points = (0...4).map { limb.sample(at: max(limb.length - 1.6 * limb.scale * Double($0) / 4, 0)).position }
                 + [limb.sample(at: limb.length).position + simd_normalize(limb.sample(at: limb.length).position - limb.sample(at: max(limb.length - 0.2 * limb.scale, 0)).position) * limb.scale]
             return Self.clearView(of: points, size: 1.3, in: organism, aspect: aspect)
@@ -147,6 +164,31 @@ enum StillPose {
             let found = organism.branches.filter { $0.parent == nil }.map { ($0, organism.witheringFront(on: $0)) }.filter { $0.1 > -Branch.witheringReach && $0.1 < $0.0.length }
             guard let (limb, front) = found.max(by: { $0.0.radius < $1.0.radius }) else { return StillPose.whole.pose(in: organism, aspect: aspect) }
             return Self.clearView(of: (0...6).map { limb.sample(at: min(max(front, 0) + 2.5 * Double($0), limb.length)).position }, size: 1.1, in: organism, aspect: aspect)
+        case .skin(let n, let width):
+            let limb = Self.pick(n, organism.branches.filter { $0.length > 6 * $0.radius && $0.isLiving }, organism) { $0.radius * $0.length }
+            let here = limb.sample(at: 0.5 * limb.length), radius = limb.tissueRadius(at: 0.5 * limb.length), light = Renderer.usualLight
+            let ahead = simd_normalize(limb.sample(at: 0.52 * limb.length).position - here.position)
+            func value(_ out: SIMD3<Double>) -> Double {
+                // The nearest tissue on the way out, and light from the side.
+                let free = (1...24).map { step -> Double in
+                    let far = radius + 8 * radius * Double(step) / 24
+                    return (organism.nearestSurface(to: here.position + far * out, within: 2 * radius)?.distance ?? 2 * radius) - 0.4 * (far - radius)
+                }.min()!
+                return min(free / radius, 0.2) + 0.3 * (1 - abs(simd_dot(out, light) - 0.55))
+            }
+            let side = simd_normalize(simd_cross(ahead, abs(ahead.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0))), other = simd_cross(ahead, side)
+            let ways = (0..<48).map { index -> SIMD3<Double> in
+                let angle = Double(index) * .pi / 24
+                return cos(angle) * side + sin(angle) * other
+            }
+            let out = ways.max { value($0) < value($1) }!
+            let target = here.position + radius * out, distance = 0.5 * width / aspect / tan(35 * .pi / 360)
+            return Self.pose(from: target + distance * out, to: target)
+        case .film(let n, let width):
+            let whole = StillPose.fan(n).pose(in: organism, aspect: aspect)
+            guard let fan = Self.pickFan(n, organism, { $0.place == .side }), let limb = organism.branch(id: fan.branch) else { return whole }
+            let target = fan.point(along: 0.5, out: 0.5, on: limb), distance = 0.5 * width / aspect / tan(35 * .pi / 360)
+            return Self.pose(from: target - distance * whole.forward, to: target)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }
@@ -165,6 +207,10 @@ enum StillPose {
         let points = [limb.sample(at: 0), limb.sample(at: 1.3 * size), parent.sample(at: limb.attachS - size),
                       parent.sample(at: limb.attachS + size)]
         return clearView(of: points.map(\.position), size: 1.6, in: organism, aspect: aspect)
+    }
+
+    private static func tip(_ n: Int, _ organism: Organism) -> Branch {
+        pick(n, organism.branches.filter { [.growing, .exploratory].contains($0.state) && $0.scale > 0.2 && $0.glow > 0.4 }, organism) { $0.scale * $0.glow }
     }
 
     private static func pick(_ n: Int, _ limbs: [Branch], _ organism: Organism, by size: (Branch) -> Double) -> Branch {

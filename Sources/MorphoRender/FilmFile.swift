@@ -45,8 +45,10 @@ public final class FilmFile {
     private var left = 0
     private let counting = NSLock()
     private func miss() { counting.withLock { left += 1 } }
-    /// Seconds of film so far.
+    /// Seconds of film so far, from its first frame to the latest.
     public private(set) var length = 0.0
+    /// The time of the first frame, whatever the caller counts from. The film begins there.
+    private var beginning = 0.0
     /// Why there is no film after `finish`, though there may be one in what it has left under its hidden name. `sweep` tries that again.
     public private(set) var trouble: String?
 
@@ -83,7 +85,6 @@ public final class FilmFile {
             try? FileManager.default.removeItem(at: hidden)
             throw Problem.brokenOff(writer.error?.localizedDescription ?? "it cannot be written")
         }
-        writer.startSession(atSourceTime: .zero)
     }
 
     deinit { if writer.status == .writing { writer.cancelWriting(); try? FileManager.default.removeItem(at: hidden) } }
@@ -160,9 +161,13 @@ public final class FilmFile {
             }
             usleep(1000)
         }
-        guard count == 0 || time > length + 0.5e-3 else { return }
+        if count == 0 {
+            beginning = time
+            writer.startSession(atSourceTime: CMTime(seconds: time, preferredTimescale: Self.scale))
+        }
+        guard count == 0 || time > beginning + length + 0.5e-3 else { return }
         guard adaptor.append(frame.buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: Self.scale)) else { throw problem }
-        (count, length) = (count + 1, time)
+        (count, length) = (count + 1, time - beginning)
     }
 
     /// The same for a picture of this size.
@@ -185,10 +190,10 @@ public final class FilmFile {
 
     // MARK: The end
 
-    /// Ends the film at `end` seconds, and gives it its name. Returns where it is, or nil if there is nothing in it that could be played. Waits for that.
+    /// Ends the film at `end` seconds, counted as the times of its frames are, and gives it its name. Returns where it is, or nil if there is nothing in it that could be played. Waits for that.
     public func finish(at end: Double? = nil) -> URL? {
         if writer.status == .writing {
-            if count > 0 { writer.endSession(atSourceTime: CMTime(seconds: max(end ?? length, length + 1e-3), preferredTimescale: Self.scale)) }
+            if count > 0 { writer.endSession(atSourceTime: CMTime(seconds: max(end ?? 0, beginning + length + 1e-3), preferredTimescale: Self.scale)) }
             input.markAsFinished()
             let done = DispatchSemaphore(value: 0)
             writer.finishWriting { done.signal() }

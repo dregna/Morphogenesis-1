@@ -98,7 +98,8 @@ extension Organism {
             living += 1
             if branch.fusedTo != nil { fused += 1 }
         }
-        // The last axis that leads goes on through hunger and age, or there would soon be none.
+        // The last axis that leads goes on through hunger and age, or there would soon be none. Only one that has resigned does not: it
+        // no longer counts as leading, and the front of withering waits until another limb has borne an heir.
         var leaders = config.succession == nil ? 0 : self.leaders
         var changed: [Branch] = []
         for branch in branches where branch.isLiving {

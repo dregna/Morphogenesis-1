@@ -43,20 +43,25 @@ extension Organism {
         }
     }
 
+    /// From where on a leading axis, or another limb of such a life, may bear: not where all will wither before long.
+    private func oldestPlace(on branch: Branch, forHeir isHeir: Bool, isLastHope: Bool, childScale: Double, _ succession: Succession) -> Double {
+        // Where nothing leads, any place that still stands will do.
+        if isLastHope { return min(max(branch.rear, 0) + 1, 0.9 * branch.length) }
+        let notice = isHeir ? succession.notice : succession.notice(of: childScale)
+        var place = branch.place(laidDownAt: time - succession.span + 1.5 * notice)
+        // An heir that is needed takes the best place there is.
+        if isHeir { place = min(place, 0.6 * (branch.closingStart ?? branch.length)) }
+        return max(place, branch.rear, 0.1 * branch.length)
+    }
+
     private func openCentre(on branch: Branch, isHeir: Bool = false) {
         let own = config.expressed(by: branch.genome)
         let childScale = isHeir ? own.heirScale(ofParent: branch.scale) : own.childScale(ofParent: branch.scale)
         let cost = config.initialEnergy * childScale
         guard branch.energy > cost else { return }
         let vacant = branch.taper.supports.filter { $0.child == nil }.map(\.attachS)
-        // Not where all will wither before long. An heir that is needed takes the best place there is, and where nothing leads any
-        // that still stands.
         let isLastHope = isHeir && soundLeaders == 0
-        let oldest = config.succession.map {
-            isLastHope ? min(max(branch.rear, 0) + 1, 0.9 * branch.length)
-                : max(min(branch.place(laidDownAt: time - $0.span + 1.5 * (isHeir ? $0.notice : $0.notice(of: childScale))), isHeir ? 0.6 * (branch.closingStart ?? branch.length) : .infinity),
-                      branch.rear, 0.1 * branch.length)
-        }
+        let oldest = config.succession.map { oldestPlace(on: branch, forHeir: isHeir, isLastHope: isLastHope, childScale: childScale, $0) }
         if let oldest, oldest > 0.9 * branch.length { return }
         let mayAddSite = branch.taper.supports.count < Self.siteLimit + branch.furtherSites(config)
         guard mayAddSite || !vacant.isEmpty else { return }

@@ -12,7 +12,8 @@ import simd
 ///
 /// Every load also fades out toward the tip, over a few times the radius that it calls
 /// for. A limb that stops growing right where it bore a child thus ends in a fine tip,
-/// however stout the child becomes.
+/// however stout the child becomes. In lives with a `Succession` it does so beyond the
+/// joint, so that the joint itself is never slighter than the child.
 struct Taper: Equatable {
     /// What a child asks its parent to carry.
     struct Support: Equatable {
@@ -37,6 +38,9 @@ struct Taper: Equatable {
     private let reach: Double?
     /// From which radius on its girth levels off, and by how much more it can still gain; nil for limbs that do not.
     private let level: SIMD2<Double>?
+    /// Whether a load is carried in full right up to its joint, however soon beyond it the limb ends. Else a limb that stops where it bore
+    /// a child holds it by a thread. Follows from the settings: only lives with a `Succession` have it.
+    private let holdsToTheJoint: Bool
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
     /// Thickening by age and energy flow; 1 at birth, or less in a young organism, see `SimConfig.substance`.
@@ -59,6 +63,7 @@ struct Taper: Equatable {
         self.scale = scale
         self.reach = reach
         self.consolidation = consolidation
+        holdsToTheJoint = config.succession != nil
         tipRadius = config.growthRadius * config.structuralThickness * scale
         thickening = config.thickening
         taperExponent = config.taperExponent
@@ -99,8 +104,9 @@ struct Taper: Equatable {
             // As a radius this is R·x(2 − x) with x = distance / 3R. It rises with R as
             // well as with the distance, so neither growth nor a new load thins the limb,
             // and its slope is at most 2/3 for any load.
-            if behindTip < support.fade {
-                let x = behindTip / support.fade
+            let fade = holdsToTheJoint ? min(support.fade, length - support.attachS) : support.fade
+            if behindTip < fade {
+                let x = behindTip / fade
                 area *= pow(x * (2 - x), pipeExponent)
             }
             total += area
@@ -253,7 +259,7 @@ struct Surface: Equatable {
     }
 
     /// What withers from behind goes sooner in some places than in others, so that the end has knots and waists and is no smooth point. This is how many
-    /// times wider it is at a place than a horn that began at the front: 0.6 to 1.2, and no more, or the tissue would fall away in leaps as the front
+    /// times wider it is at a place than a horn that began at the front: 0.55 to 1.1, and no more, or the tissue would fall away in leaps as the front
     /// goes on. It belongs to the tissue and never changes, so that nothing becomes thicker again.
     static func wear(at s: Double, seed: UInt64) -> Double {
         func noise(_ x: Double, _ octave: UInt64) -> Double {
@@ -263,7 +269,7 @@ struct Surface: Equatable {
             }
             return value(cell) + (value(cell + 1) - value(cell)) * t * t * (3 - 2 * t)
         }
-        return 0.6 + 0.42 * noise(s / 5, 1) + 0.18 * noise(s / 2, 2)
+        return 0.55 + 0.38 * noise(s / 5, 1) + 0.17 * noise(s / 2, 2)
     }
 
     /// How far out a place lies on the part that decays from the tip, 0 to 1.

@@ -128,8 +128,9 @@ extension Organism {
 
     /// How far a tip is from the origin, as its supply feels it.
     func supplyDistance(of branch: Branch) -> Double {
-        // Without a centre, each leading axis is a source for what stands on it.
-        if config.succession != nil { return branch.axisDistance + branch.standingLength }
+        // Without a centre, each leading axis is a source, for its own tip as for what stands on it: it gathers all along its length, and
+        // the way from its rear end, which will not last, is nobody's way.
+        if config.succession != nil { return branch.isLeading ? 0 : branch.axisDistance + branch.length }
         let ampleness = root.ampleness(config), whole = branch.pathDistanceAtBase + branch.length
         guard ampleness > 1 else { return whole }
         return whole - (branch.parent == nil ? branch.length : branch.founderDistance) * (1 - 1 / ampleness)

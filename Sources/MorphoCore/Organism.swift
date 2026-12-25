@@ -321,8 +321,9 @@ public final class Organism {
         for branch in branches { branch.revision = revision }
     }
 
-    /// Every mutation on the way to this branch, oldest first: from the founder, or in a life without a centre from the oldest
-    /// forebear of which there is still something.
+    /// Every mutation on the way from the founder to this branch, oldest first. In a life with a `Succession` the oldest limbs are gone,
+    /// and with them the beginning of the list: it goes back as far as there are limbs in one line, dead ones and those that the lead has
+    /// passed on from included.
     public func mutationHistory(of id: BranchID) -> [(branch: BranchID, mutation: Mutation)] {
         var history: [(branch: BranchID, mutation: Mutation)] = []
         var next = branch(id: id)

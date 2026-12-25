@@ -69,8 +69,8 @@ extension RenderTests {
             }
             guard !fresh.isEmpty || organism.time > lastCheck + 250 else { continue }
             lastCheck = organism.time
-            // In such haste the dying come further between two reports of the organism than those may lag behind.
-            organism.markChanged(organism.branches.filter { $0.vigor < 0.05 || $0.state == .senescent })
+            // The organism looks only from time to time what it has to report. In such haste much has gone on since: it looks once more.
+            organism.report()
             try renderer.apply(builder.delta(from: organism))
             let other = try Renderer(device: renderer.device)
             try other.apply(SceneBuilder().delta(from: organism))

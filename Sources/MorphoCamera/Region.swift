@@ -419,8 +419,8 @@ struct RegionFinder {
 
     /// Places deep inside from where great limbs are seen to cross overhead.
     private func vaults() -> [Region] {
-        // Neither at the edge nor in a cleft.
-        let deep = roadmap.places.filter { $0.enclosure > 0.45 && $0.clearance > 0.03 * bodyRadius && simd_distance($0.position, center) < 0.7 * bodyRadius }
+        // Neither at the edge nor in a cleft. A slender body closes in few places by half; what stands overhead the rays tell.
+        let deep = roadmap.places.filter { $0.enclosure > 0.28 && $0.clearance > 0.03 * bodyRadius && simd_distance($0.position, center) < 0.7 * bodyRadius }
             .sorted { ($0.enclosure * $0.clearance.squareRoot(), $1.position.x) > ($1.enclosure * $1.clearance.squareRoot(), $0.position.x) }.prefix(8)
         var regions: [Region] = []
         for place in deep {

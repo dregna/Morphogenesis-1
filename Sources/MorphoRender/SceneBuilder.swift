@@ -64,7 +64,13 @@ public final class SceneBuilder {
         let updated = withThickenedMothers(changed, in: organism)
         let updatedForms = updated.map { forms[$0.id]! }
         Self.inParallel(updated.count) { index in
-            updatedForms[index].front = Float(organism.witheringFront(on: updated[index]))
+            let front = organism.witheringFront(on: updated[index])
+            updatedForms[index].front = Float(front)
+            // Half way to the first limb, so that its joint keeps the skin on which it lies; and on beyond it when that limb itself is all but gone.
+            updatedForms[index].room = front <= -Branch.witheringReach ? Float(Branch.witheringReach) : Float(updated[index].children.reduce(Branch.witheringReach) {
+                let child = organism.branch(id: $1)!, half = max(0.5 * (child.attachS - front), 0), gone = max((child.decay - 0.85) / 0.15, 0)
+                return min($0, half + gone * gone * gone * max(Branch.witheringReach - half, 0))
+            })
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
             }

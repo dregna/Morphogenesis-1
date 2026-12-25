@@ -38,12 +38,13 @@ extension NodeStore {
             func isNear(_ member: KeyPath<LimbRecord, Float>, _ step: Float) -> Bool {
                 abs(record[keyPath: member] - other.record[keyPath: member]) <= 2 * step
             }
+            // The room at a withered end follows the last of the decay of a limb near it: 16 lengths go by while that goes from 0.85 to 1.
             guard isNear(\.life.glow, 0.05), isNear(\.life.vigor, 0.05), isNear(\.life.damage, 0.05), isNear(\.life.porosity, 0.05),
-                  isNear(\.life.decay, 0.01), girths.count == other.girths.count,
+                  isNear(\.life.decay, 0.01), isNear(\.life.room, 1.6), girths.count == other.girths.count,
                   zip(girths, other.girths).allSatisfy({ abs($0 - $1) <= 2 * 0.01 * max($0, $1) }) else { return false }
             var same = self
             same.girths = other.girths
-            for member in [\LimbRecord.life.glow, \.life.vigor, \.life.damage, \.life.porosity, \.life.decay] {
+            for member in [\LimbRecord.life.glow, \.life.vigor, \.life.damage, \.life.porosity, \.life.decay, \.life.room] {
                 same.record[keyPath: member] = other.record[keyPath: member]
             }
             return same == other

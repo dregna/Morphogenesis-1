@@ -27,12 +27,12 @@ struct RingCorner {
 };
 
 /// What is left of the girth of a withered end at an angle about the limb, `gap` ahead of the front: bundles of fibres stand on for a while when what
-/// lay between them is gone.
-float frayAt(float angle, float along, float gap, uint seed) {
+/// lay between them is gone. So it is for as far as `reach`.
+float frayAt(float angle, float along, float gap, float reach, uint seed) {
     float turn = angle / (2 * M_PI_F);
     float broad = valueNoise(float2(turn * 5, along * 0.05f), 5, seed), fine = valueNoise(float2(turn * 14, along * 0.12f), 14, seed + 1);
-    float back = 0.62f * witheringReach * smoothstep(0.3f, 0.75f, broad) + 0.2f * witheringReach * fine;
-    float stands = smoothstep(back - 1, back + 5, gap), ridges = 1 - smoothstep(0.0f, witheringReach, gap);
+    float back = reach * (0.55f * smoothstep(0.3f, 0.75f, broad) + 0.15f * fine);
+    float stands = smoothstep(back - 0.06f * reach, back + 0.3f * reach, gap), ridges = 1 - smoothstep(0.0f, reach, gap);
     return mix(0.55f, 1.0f, stands) * (1 - 0.22f * ridges * smoothstep(0.3f, 0.7f, valueNoise(float2(turn * 31, along * 0.2f), 31, seed + 2)));
 }
 
@@ -40,7 +40,7 @@ float frayAt(float angle, float along, float gap, uint seed) {
 float brokenAt(float angle, float front, uint seed) {
     float turn = angle / (2 * M_PI_F);
     float broad = valueNoise(float2(turn * 4, front * 0.07f), 4, seed + 3), fine = valueNoise(float2(turn * 17, front * 0.1f), 17, seed + 4);
-    return 0.25f + 0.4f * broad + 0.35f * fine * fine;
+    return 0.45f + 0.3f * broad + 0.25f * fine * fine;
 }
 
 /// The corner of the ring at `u` for column `column` of a grid of 2^level columns.
@@ -64,16 +64,17 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
     float angle = 2 * M_PI_F * index / float(1u << own);
     corner.angle = angle;
     corner.along = max(u, 0.0f) * limb.record.spacing;
-    float front = mix(limb.record.lifeBefore.front, limb.record.life.front, progress(limbs.frame, limb.record.lifeTick, limb.record.lifeTicks));
+    float passed = progress(limbs.frame, limb.record.lifeTick, limb.record.lifeTicks), front = mix(limb.record.lifeBefore.front, limb.record.life.front, passed);
     corner.withered = witheredAt(front, corner.along);
     corner.tilt = 0;
     corner.sunk = 0;
     if (corner.withered > 0) {
         // Before it would run out to a point it is broken off, and one sees into the hollow. What stands on it stands further ahead than that.
         float spacing = limb.record.spacing, last = float(limb.record.nodeCount - 1), gap = corner.along - front;
-        float most = min(0.5f * witheringReach, 2.2f * station(limbs, limb, clamp((front + 0.75f * witheringReach) / spacing, 0.0f, last)).radius);
+        float room = max(mix(limb.record.lifeBefore.room, limb.record.life.room, passed), 1e-3f);
+        float most = min(min(0.7f * witheringReach, room), 5 * station(limbs, limb, clamp((front + min(room, 0.75f * witheringReach)) / spacing, 0.0f, last)).radius);
         float broken = most * brokenAt(angle, front, limb.record.seed);
-        if (gap < broken) {
+        if (gap < broken && broken > 0) {
             float out = saturate(gap / broken);
             corner.sunk = 1 - out;
             corner.along = front + broken + 0.6f * most * (1 - out * out);
@@ -85,8 +86,8 @@ RingCorner ringCorner(Limbs limbs, Limb limb, float u, uint column, uint level) 
             gap = broken;
         }
         float at = front + gap;
-        float before = frayAt(angle - 0.08f, at, gap, limb.record.seed), after = frayAt(angle + 0.08f, at, gap, limb.record.seed);
-        float left = frayAt(angle, at, gap, limb.record.seed);
+        float before = frayAt(angle - 0.08f, at, gap, room, limb.record.seed), after = frayAt(angle + 0.08f, at, gap, room, limb.record.seed);
+        float left = frayAt(angle, at, gap, room, limb.record.seed);
         corner.tilt = clamp((after - before) / (0.16f * left), -2.5f, 2.5f);
         corner.radius = max(corner.radius * left, limbs.frame.minimumRadius / size);
     }

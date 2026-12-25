@@ -36,7 +36,7 @@ struct LimbRoot {
 };
 
 struct LimbLife {
-    float glow, vigor, damage, porosity, decay, growing, ending, front;
+    float glow, vigor, damage, porosity, decay, growing, ending, front, room;
 };
 
 struct LimbRecord {
@@ -171,7 +171,7 @@ LimbLife lifeOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
     LimbLife a = limb.lifeBefore, b = limb.life;
     float t = progress(frame, limb.lifeTick, limb.lifeTicks);
     return { mix(a.glow, b.glow, t), mix(a.vigor, b.vigor, t), mix(a.damage, b.damage, t), mix(a.porosity, b.porosity, t),
-             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t), mix(a.ending, b.ending, t), mix(a.front, b.front, t) };
+             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t), mix(a.ending, b.ending, t), mix(a.front, b.front, t), mix(a.room, b.room, t) };
 }
 
 /// How far the tissue has withered at a place, from 0 to 1. `front` is `LimbLife.front`.

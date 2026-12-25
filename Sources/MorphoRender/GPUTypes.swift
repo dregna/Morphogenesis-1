@@ -65,13 +65,15 @@ struct LimbLife: Equatable {
     var ending: Float = 0
     /// Where the front of withering stands, as an arc length: from there on less and less of the tissue is withered, and at `Branch.witheringReach` none.
     var front = -Float(Branch.witheringReach)
+    /// So far ahead of the front its end may be broken off and frayed: not where a limb stands on it.
+    var room = Float(Branch.witheringReach)
 
     func mixed(with other: LimbLife, _ share: Float) -> LimbLife {
         // Without key paths, which take long: this is done for every limb in every frame.
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }
         return LimbLife(glow: mix(glow, other.glow), vigor: mix(vigor, other.vigor), damage: mix(damage, other.damage),
                         porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing),
-                        ending: mix(ending, other.ending), front: mix(front, other.front))
+                        ending: mix(ending, other.ending), front: mix(front, other.front), room: mix(room, other.room))
     }
 }
 

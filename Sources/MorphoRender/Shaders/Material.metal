@@ -216,13 +216,10 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
                   constant LookUniforms &look) {
     LimbLife life = lifeOf(limb, frame);
     float mature = 1 - exp(-age / look.matureAge), old = look.aging * (1 - exp(-age / look.oldAge)), dying = saturate(2 * life.decay + 0.3f * (1 - smoothstep(0.0f, 0.1f, life.vigor)));
-    // What withers from behind is dull and dark, and no light is left in it.
-    float withered = witheredAt(life.front, along);
-    dying = max(dying, withered);
     float crest = smoothstep(-0.25f, 0.5f, weave.height), fine = exp(-radius / look.fineRadius);
     float3 outer = mix(look.pearl.rgb, look.ivory.rgb, mature);
     outer = mix(outer, mix(look.champagne.rgb, look.bronze.rgb, 0.12f), old);
-    outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying + 0.15f * withered);
+    outer = mix(outer, look.champagne.rgb * 0.45f, 0.6f * dying);
     float3 strand = mix(mix(look.champagne.rgb, look.gold.rgb, 0.12f), outer, crest) * (1 + look.strandContrast * weave.tone);
     float down = saturate(-0.6f * weave.floor);
     float3 inner = mix(mix(look.gold.rgb, look.amber.rgb, saturate(2.5f * down)), look.bronze.rgb, saturate(1.6f * down - 0.8f));
@@ -245,9 +242,7 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     float ember = look.emberGlow * weave.ember * breath * life.vigor * (1 - dying) * mature;
     // Wounds are known only for a limb as a whole. They are seen to heal deep in its pores.
     float healing = look.glow * look.healingGlow * life.damage * life.vigor * (0.12f + weave.deep);
-    float strength = (inside + ember + healing) * (1 - withered);
-    tissue.sheen *= 1 - 0.7f * withered;
-    tissue.moisture *= 1 - withered;
+    float strength = inside + ember + healing;
     // Mostly between the strands, and a little through them.
     float shown = weave.inside * (1 - 0.35f * down) + (1 - weave.inside) * mix(look.glowThrough, 0.8f, fine) * (1.4f - 0.4f * crest);
     // What comes from deep below has lost the most of what tissue swallows.
@@ -256,6 +251,15 @@ Tissue limbTissue(Weave weave, const device LimbRecord &limb, float tip, float a
     // Even where nothing glows, light that got in elsewhere comes back warm.
     float3 stray = mix(look.amber.rgb, look.gold.rgb, 0.3f * (1 - down));
     if (look.variety > 0) stray = mix(stray, livingColor(hue, look), 0.6f * look.variety);
-    tissue.emission += look.innerWarmth * (1 - 0.85f * withered) * weave.inside * (1 - 0.6f * down) * stray;
+    tissue.emission += look.innerWarmth * weave.inside * (1 - 0.6f * down) * stray;
+    return tissue;
+}
+
+/// What withers from behind is dull and dark, and no light is left in it. By itself, so that all other tissue is drawn to the last bit as if there were no such thing.
+Tissue whereWithered(Tissue tissue, float withered, constant LookUniforms &look) {
+    tissue.albedo = mix(tissue.albedo, look.champagne.rgb * 0.45f, 0.7f * withered);
+    tissue.emission *= 1 - 0.9f * withered;
+    tissue.sheen *= 1 - 0.7f * withered;
+    tissue.moisture *= 1 - withered;
     return tissue;
 }

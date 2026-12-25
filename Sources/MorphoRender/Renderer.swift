@@ -116,6 +116,8 @@ public final class Renderer {
     private let fineDepthPipeline: MTLRenderPipelineState
     private let airPipeline: MTLRenderPipelineState
     private let hairPipeline: MTLRenderPipelineState
+    /// Whether the scene has a limb that withers from behind.
+    private var hasWithered = false
     private var surfacePipelines: [SurfaceParts: SurfacePipelines] = [:]
     /// `LimbFlow`s of all limbs, for each frame in flight.
     private var flowBuffers: [MTLBuffer]
@@ -133,8 +135,11 @@ public final class Renderer {
     /// What a profile's surfaces are drawn with.
     private struct SurfaceParts: Hashable {
         let hasShadows: Bool, hasOcclusion: Bool, shadowTaps: Int
+        /// Whether something may be withering from behind.
+        let hasWithered: Bool
 
-        init(_ profile: RenderProfile) {
+        init(_ profile: RenderProfile, hasWithered: Bool) {
+            self.hasWithered = hasWithered
             hasShadows = profile.shadowSize > 0 && profile.shadowTaps > 0
             hasOcclusion = profile.occlusionTaps > 0
             shadowTaps = hasShadows ? profile.shadowTaps : 0
@@ -252,10 +257,11 @@ public final class Renderer {
     private func surfacePipeline(_ parts: SurfaceParts) throws -> SurfacePipelines {
         if let known = surfacePipelines[parts] { return known }
         let constants = MTLFunctionConstantValues()
-        var (hasShadows, hasOcclusion, taps) = (parts.hasShadows, parts.hasOcclusion, Int32(parts.shadowTaps))
+        var (hasShadows, hasOcclusion, taps, hasWithered) = (parts.hasShadows, parts.hasOcclusion, Int32(parts.shadowTaps), parts.hasWithered)
         constants.setConstantValue(&hasShadows, type: .bool, index: 0)
         constants.setConstantValue(&hasOcclusion, type: .bool, index: 1)
         constants.setConstantValue(&taps, type: .int, index: 2)
+        constants.setConstantValue(&hasWithered, type: .bool, index: 5)
         let made = SurfacePipelines(limbs: try Self.limbPipeline(device, library, library.makeFunction(name: "surfaceFragment", constantValues: constants), hasColor: true),
                                     sheets: try SheetPipelines.surface(device, library, constants))
         surfacePipelines[parts] = made
@@ -266,7 +272,7 @@ public final class Renderer {
     /// which would otherwise pass when a profile is chosen, in the middle of a picture.
     public func prepare(for profiles: [RenderProfile]) throws {
         for profile in profiles {
-            _ = try surfacePipeline(SurfaceParts(profile))
+            for hasWithered in [false, true] { _ = try surfacePipeline(SurfaceParts(profile, hasWithered: hasWithered)) }
             for hasLens in Set([false, profile.lensTaps > 0]) { try post.prepare(PostChain.Parts(hasLens: hasLens, hasBloom: profile.hasBloom)) }
         }
     }
@@ -294,6 +300,9 @@ public final class Renderer {
             store.staging.discard()
         }
         timeStep = delta.timeStep
+        if delta.base == nil { hasWithered = false }
+        // Once it has begun it goes on for as long as the life does.
+        hasWithered = hasWithered || delta.limbs.contains { $0.record.life.front > LimbLife().front || $0.record.lifeBefore.front > LimbLife().front }
         do {
             try store.apply(delta)
             try sheetStore.apply(delta, limbs: store)
@@ -344,7 +353,7 @@ public final class Renderer {
         let width = target.texture.width, height = target.texture.height, space = ViewSpace(pose, width: width, height: height)
         let tiles = Tile.covering(width: width, height: height, largest: largestTile)
         let targets = try self.targets(width: width, height: height, tiles: tiles)
-        let needs = SurfaceParts(profile), (hasShadows, hasOcclusion) = (needs.hasShadows, needs.hasOcclusion), surface = try surfacePipeline(needs)
+        let needs = SurfaceParts(profile, hasWithered: hasWithered), (hasShadows, hasOcclusion) = (needs.hasShadows, needs.hasOcclusion), surface = try surfacePipeline(needs)
         let parts = PostChain.Parts(hasLens: profile.lensTaps > 0 && pose.aperture > 0, hasBloom: profile.hasBloom)
         try post.prepare(width: width, height: height, parts: parts)
         if hasOcclusion { try occlusion.prepare(width: width, height: height) }

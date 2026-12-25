@@ -45,6 +45,8 @@ final class LimbForm {
     private var endLength: Float = 0
     /// Where the front of withering stands on it, see `Organism.witheringFront`.
     var front = -Float(Branch.witheringReach)
+    /// See `LimbLife.room`.
+    var room = Float(Branch.witheringReach)
     /// As last sent.
     var ending: Float { life.ending }
 
@@ -260,7 +262,7 @@ final class LimbForm {
     /// that nothing leaps, a limb goes over to its present state from the one in which it is shown.
     private func updateLife(from branch: Branch, start: Int, ending: Float) {
         let now = LimbLife(glow: Float(branch.glow), vigor: Float(branch.vigor), damage: Float(branch.damage), porosity: Float(branch.porosity),
-                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending, front: front)
+                           decay: Float(branch.decay), growing: [.embryonic, .growing, .exploratory].contains(branch.state) ? 1 : 0, ending: ending, front: front, room: room)
         if let lifeTick {
             let share = min(Double(start - lifeTick) / Double(Self.lifeEase), 1)
             lifeBefore = lifeBefore.mixed(with: life, Float(share))

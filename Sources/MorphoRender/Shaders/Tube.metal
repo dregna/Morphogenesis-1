@@ -145,6 +145,8 @@ fragment FineMask fineDepthFragment(DepthVertex in [[stage_in]], constant FrameU
 constant bool hasShadows [[function_constant(0)]];
 constant bool hasOcclusion [[function_constant(1)]];
 constant int shadowTaps [[function_constant(2)]];
+/// Without it the picture is to the last bit what it was before anything could wither from behind.
+constant bool hasWithered [[function_constant(5)]];
 
 /// The share of light from all around that other limbs leave, and in y and z which way normals bend
 /// where one touches, from the picture of half the size. Of its four nearest values only those count
@@ -182,11 +184,11 @@ float3 gradientOf(float byX, float byY, float3 dx, float3 dy, float3 normal, flo
 }
 
 /// How wide the pores of a limb stand open: the stouter and the older the wider.
-float poreAperture(const device LimbRecord &limb, float radius, float along, float age, constant FrameUniforms &frame, constant LookUniforms &look) {
+float poreAperture(const device LimbRecord &limb, float radius, float age, constant FrameUniforms &frame, constant LookUniforms &look) {
     LimbLife life = lifeOf(limb, frame);
     float stout = smoothstep(0.0f, 1.0f, 0.5f + 0.25f * log2(max(radius, 1e-6f) / look.poreGirth));
     float old = 1 - exp(-age / look.poreAge);
-    return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout + 0.9f * witheredAt(life.front, along) * smoothstep(0.0f, 0.5f, stout));
+    return saturate(stout * old * (0.55f + 0.6f * life.porosity) + 0.25f * life.damage * stout);
 }
 
 /// Pores open a little as a crest passes, by more than the limb swells.
@@ -210,8 +212,11 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     float3 rise = 0;
     Weave own, other;
     if (in.hostShare < 1) {
-        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, poreAperture(limb, skin.radius, skin.along, in.age, frame, look) * opened(in.swell.x), limb.seed, look);
+        float aperture = poreAperture(limb, skin.radius, in.age, frame, look) * opened(in.swell.x), withered = hasWithered ? witheredAt(lifeOf(limb, frame).front, skin.along) : 0;
+        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * withered * smoothstep(0.0f, 0.5f, skin.radius / look.poreGirth), 1.0f);
+        own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, aperture, limb.seed, look);
         tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, { in.flow.x, in.flow.y }, in.flow.z, frame, look);
+        if (hasWithered && withered > 0) tissue = whereWithered(tissue, withered, look);
         rise = own.slope * across;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -220,9 +225,12 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         float3 dx = dfdx(in.place), dy = dfdy(in.place);
         float ax = dfdx(hostSkin.along), ay = dfdy(hostSkin.along);
         float3 hostForth = gradientOf(ax, ay, dx, dy, smooth, forth), hostAcross = cross(hostForth, smooth);
+        float aperture = poreAperture(host, hostSkin.radius, in.hostAge, frame, look) * opened(in.swell.y), withered = hasWithered ? witheredAt(lifeOf(host, frame).front, hostSkin.along) : 0;
+        if (hasWithered && withered > 0) aperture = min(aperture + 0.9f * withered * smoothstep(0.0f, 0.5f, hostSkin.radius / look.poreGirth), 1.0f);
         other = weave(hostSkin, hostReach, float2(dot(view, hostAcross), dot(view, hostForth)) / outward,
-                      poreAperture(host, hostSkin.radius, hostSkin.along, in.hostAge, frame, look) * opened(in.swell.y), host.seed, look);
+                      aperture, host.seed, look);
         Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, { in.hostFlow.x, in.hostFlow.y }, in.hostFlow.z, frame, look);
+        if (hasWithered && withered > 0) below = whereWithered(below, withered, look);
         float3 hostRise = other.slope * hostAcross;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.

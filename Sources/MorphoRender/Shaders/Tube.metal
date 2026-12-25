@@ -243,6 +243,14 @@ float poreAperture(const device LimbRecord &limb, float radius, float age, const
 /// Pores open as a limb swells, by more than that does.
 float opened(float swell) { return 1 + 6 * (swell - 1); }
 
+/// The light goes from a limb as it dies, and none is left when it has decayed.
+Tissue whereDead(Tissue tissue, float decay) {
+    float left = 1 - smoothstep(0.0f, 0.6f, decay);
+    tissue.emission *= left;
+    tissue.stray *= left;
+    return tissue;
+}
+
 fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUniforms &frame [[buffer(0)]],
                                 const device LimbRecord *records [[buffer(1)]],
                                 constant LookUniforms &look [[buffer(2)]],
@@ -267,6 +275,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
         own = weave(skin, reach, float2(dot(view, across), dot(view, forth)) / outward, aperture, limb.seed, look);
         tissue = limbTissue(own, limb, tipOf(limb, frame), skin.along, skin.radius, in.age, wavesOn({ in.flow.x, in.flow.y, 0, 0 }, flows[in.limb], skin.along, frame, look), in.flow.z, frame, look);
         if (hasWithered && withered > 0) tissue = whereWithered(tissue, own, withered, look);
+        if (hasWithered) tissue = whereDead(tissue, lifeOf(limb, frame).decay);
         rise = own.slope * across + own.climb * forth;
     }
     if (in.hostShare > 0 && limb.host != noLimb) {
@@ -281,6 +290,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
                       aperture, host.seed, look);
         Tissue below = limbTissue(other, host, tipOf(host, frame), hostSkin.along, hostSkin.radius, in.hostAge, wavesOn({ in.hostFlow.x, in.hostFlow.y, 0, 0 }, flows[limb.host], hostSkin.along, frame, look), in.hostFlow.z, frame, look);
         if (hasWithered && withered > 0) below = whereWithered(below, other, withered, look);
+        if (hasWithered) below = whereDead(below, lifeOf(host, frame).decay);
         float3 hostRise = other.slope * hostAcross + other.climb * hostForth;
         if (in.hostShare < 1) {
             // Strand by strand: the higher one is seen.

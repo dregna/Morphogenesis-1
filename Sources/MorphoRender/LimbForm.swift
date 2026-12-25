@@ -154,7 +154,20 @@ final class LimbForm {
             for index in radii.indices {
                 let s = Double(index) * spacing
                 guard s < far else { break }
-                radii[index] = Float(branch.standingRadius(at: s))
+                // The wall goes over into the tissue, or the skin would have a step where it ends.
+                let x = min((far - s) / Self.wallEnd, 1)
+                radii[index] += (Float(branch.standingRadius(at: s)) - radii[index]) * Float(x * x * (3 - 2 * x))
+            }
+        }
+        if branch.isHeirOfItsMother, branch.parent != nil {
+            // Its base keeps within the collar, or it would come through that with a hard edge, being as stout as the limb that bears it. With the collar it is
+            // given up as the break comes near, see `mergedAt` in the shaders.
+            let girth = branch.standingRadius(at: 0), most = Double(room.mostRoom), x = min(max((-Double(front) - 0.45 * most) / max(0.5 * most, 1e-6), 0), 1)
+            let slim = most > 0 ? Self.slimness * x * x * (3 - 2 * x) : Self.slimness
+            for index in radii.indices {
+                let y = Double(index) * spacing / (Self.slimPart * girth)
+                guard y < 1 else { break }
+                radii[index] *= Float(1 - slim * (1 - y * y * (3 - 2 * y)))
             }
         }
         carryStoutChildren(&radii, branch: branch, child: child)
@@ -178,6 +191,11 @@ final class LimbForm {
             girthTicks = 0
         }
     }
+
+    /// Over this length at its end the hollow wall of a withered limb goes over into sound tissue.
+    private static let wallEnd = 12.0
+    /// By how much of its girth an heir is slimmer at its base, and for how many girths from there on.
+    private static let slimness = 0.3, slimPart = 3.0
 
     /// A limb that stopped where it bore a child ends in a fine tip, while the child may have
     /// become as stout as the limb is further back. The child is then the limb's continuation:

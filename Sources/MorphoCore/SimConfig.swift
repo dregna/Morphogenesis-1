@@ -221,6 +221,18 @@ public struct SimConfig: Codable, Equatable {
     /// Age of the organism at which nothing of that is left, in lengths grown at the standard velocity.
     public var youth: Double?
 
+    /// How the lead passes on and the oldest withers, so that nothing lasts for ever. Nil for lives with one trunk. In the making:
+    /// such lives cannot be saved yet.
+    public var succession: Succession?
+
+    /// A life without a centre, see `Succession`.
+    public static let endless: SimConfig = {
+        var config = SimConfig.standard
+        config.founderReach = nil
+        config.succession = Succession()
+        return config
+    }()
+
     /// What lives are born with now. `SimConfig()` is what they were born with at first.
     public static let standard: SimConfig = {
         var config = SimConfig()
@@ -347,6 +359,7 @@ public struct SimConfig: Codable, Equatable {
         founderReach = try values.decodeIfPresent(Double.self, forKey: .founderReach)
         youthfulSubstance = try values.decodeIfPresent(Double.self, forKey: .youthfulSubstance)
         youth = try values.decodeIfPresent(Double.self, forKey: .youth)
+        succession = try values.decodeIfPresent(Succession.self, forKey: .succession)
     }
 
     func digest(into digest: inout StateDigest) {

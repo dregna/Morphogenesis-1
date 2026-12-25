@@ -45,7 +45,9 @@ extension Branch {
     /// stouter for as long as it lives, but a bend stays as it was laid down. So it leaves room for three times the usual radius,
     /// within which its girth levels off, see `Taper.radius`; bent more tightly than its own radius it would run through itself. Near its base, at `s`,
     /// it is a horn that never becomes stouter, and may bend as its spiral does, as wide as twice that horn.
-    static func tightestBend(parent: BranchID?, at s: Double, _ config: SimConfig) -> Double {
+    static func tightestBend(parent: BranchID?, isLeading: Bool = false, at s: Double, _ config: SimConfig) -> Double {
+        // The first one stands on a horn that never becomes stout; the others are stout from the base on.
+        if isLeading { return 1 / (parent == nil ? min(config.leadingBend, 1 + 2 * Surface.hornSlope * s) : config.leadingBend) }
         guard parent == nil, config.founderReach != nil else { return .infinity }
         return 1 / min(3 * max(config.matureRadius, 1), 1 + 2 * Surface.hornSlope * s)
     }
@@ -77,7 +79,7 @@ extension Branch {
     /// The stretches between limbs that an enduring founder bears at `places`, where there is room for another. Its horn and its
     /// youngest tissue are left out. `unit` is `SimConfig.fibonacciUnit`.
     func bareStretches(between places: [Double], unit: Double) -> [ClosedRange<Double>] {
-        let inner = (0.05 * length)...(0.97 * length)
+        let inner = max(0.05 * length, min(rear, 0.9 * length))...(0.97 * length)
         let ends = [inner.lowerBound] + places.filter(inner.contains).sorted() + [inner.upperBound]
         return zip(ends, ends.dropFirst()).filter { $1 - $0 > 5 * unit }.map { $0...$1 }
     }
@@ -99,7 +101,7 @@ extension Branch {
     /// How much more readily than another limb an enduring founder opens growth centres: by its length, and by its longest bare
     /// stretch once that is more than F(7) = 13 lengths.
     func readiness(_ config: SimConfig) -> Double {
-        let ampleness = self.ampleness(config)
+        let ampleness = isLeading ? Golden.phi : self.ampleness(config)
         guard ampleness > 1 else { return 1 }
         let longest = bareStretches(between: limbPlaces, unit: config.fibonacciUnit).reduce(0) { max($0, $1.upperBound - $1.lowerBound) }
         return ampleness * max(longest / (13 * config.fibonacciUnit), 1)
@@ -107,6 +109,7 @@ extension Branch {
 
     /// Places for limbs that an enduring founder has gained since it began to slow down, one for every F(5) = 5 lengths.
     func furtherSites(_ config: SimConfig) -> Int {
+        if isLeading { return Int(standingLength / (8 * config.fibonacciUnit)) }
         guard endures(config), let reach = config.founderReach else { return 0 }
         return Int(max(length - reach, 0) / (5 * config.fibonacciUnit))
     }
@@ -120,6 +123,8 @@ extension Organism {
 
     /// How far a tip is from the origin, as its supply feels it.
     func supplyDistance(of branch: Branch) -> Double {
+        // Without a centre, each leading axis is a source for what stands on it.
+        if config.succession != nil { return branch.axisDistance + branch.standingLength }
         let ampleness = root.ampleness(config), whole = branch.pathDistanceAtBase + branch.length
         guard ampleness > 1 else { return whole }
         return whole - (branch.parent == nil ? branch.length : branch.founderDistance) * (1 - 1 / ampleness)

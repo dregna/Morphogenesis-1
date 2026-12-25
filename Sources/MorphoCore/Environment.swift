@@ -29,6 +29,9 @@ struct Environment {
     /// one place compete, and each gets less the more there are.
     private(set) var demand: [Float]
     private let yield: Double
+    /// Whether there is water everywhere. The cells then stand for places that lie 200 units apart as well, which is further than
+    /// the body reaches; and long before it comes to the next of them the last one has recovered.
+    private let isBoundless: Bool
 
     static let cellSize = 5.0
     private static let side = 40
@@ -52,18 +55,19 @@ struct Environment {
         deficits = Array(repeating: 0, count: Self.side * Self.side * Self.side)
         demand = deficits
         yield = config.environmentYield
+        isBoundless = config.succession != nil
     }
 
     /// What grows back everywhere, 0 to 1.
     func richness(at point: SIMD3<Double>, time: Double) -> Double {
         let distance = simd_length(point)
-        guard distance < Self.reach else { return 0 }
+        guard distance < Self.reach || isBoundless else { return 0 }
         var sum = 0.0
         for wave in waves {
             sum += wave.amplitude * sin(simd_dot(wave.direction, point) + wave.frequency * time + wave.phase)
         }
         let x = min(max(0.5 + 0.25 * sum, 0), 1)
-        let edge = min(1, (Self.reach - distance) / 25)
+        let edge = isBoundless ? 1 : min(1, (Self.reach - distance) / 25)
         // Lean regions still feed what is at rest there, but not its growth.
         return (0.3 + 0.7 * x * x * (3 - 2 * x)) * edge
     }
@@ -106,7 +110,8 @@ struct Environment {
     }
 
     private func cell(_ point: SIMD3<Double>) -> Int? {
-        let cell = (point / Self.cellSize).rounded(.down) + Double(Self.side / 2)
+        var cell = (point / Self.cellSize).rounded(.down) + Double(Self.side / 2)
+        if isBoundless { cell -= Double(Self.side) * (cell / Double(Self.side)).rounded(.down) }
         guard cell.min() >= 0, cell.max() < Double(Self.side) else { return nil }
         return (Int(cell.x) * Self.side + Int(cell.y)) * Self.side + Int(cell.z)
     }

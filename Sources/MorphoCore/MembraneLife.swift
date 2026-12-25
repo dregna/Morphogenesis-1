@@ -34,7 +34,7 @@ extension Organism {
 
     /// One turn in the life of a membrane: what it costs, how it fares, and how it grows.
     private func tend(_ membrane: inout Membrane, _ a: Branch, _ b: Branch, for duration: Double) {
-        let holders = SheetHolders(a: a, b: b, accounts: \.membranes), isHeld = holders.isHeld
+        let holders = SheetHolders(a: a, b: b, accounts: \.membranes, isWithering: isWithering(a, at: membrane.rangeA.start) || isWithering(b, at: membrane.rangeB.start)), isHeld = holders.isHeld
         membrane.age += duration
         membrane.size = max(membrane.size, membraneSize(a, membrane.rangeA.start, b, membrane.rangeB.start))
         let bulk = membrane.bulk, slowness = membrane.slowness, age = senescence(of: membrane)

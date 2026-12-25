@@ -40,7 +40,7 @@ extension Organism {
 
     /// One turn in the life of a fan. It lives as webs do, but grows along its ribs.
     private func tend(_ fan: inout Fan, _ branch: Branch, for duration: Double) {
-        let holders = SheetHolders(a: branch, b: nil, accounts: \.fans)
+        let holders = SheetHolders(a: branch, b: nil, accounts: \.fans, isWithering: isWithering(branch, at: fan.root.start))
         fan.age += duration
         // A limb may stouten at once when it bears a new load; the fan follows gradually.
         let size = fanSize(branch, radius: branch.surfaceRadius(at: fan.measuredAt))

@@ -29,9 +29,13 @@ public struct Node: Codable, Equatable {
 public final class Branch {
     // Ancestry.
     public let id: BranchID
-    public let parent: BranchID?
-    /// The parent itself, which is always retained at least as long as this branch.
-    let mother: Branch?
+    /// The limb on which it stands, for as long as there is something of that. Nil for the founder, and for an heir once the axis
+    /// that bore it has withered.
+    public private(set) var parent: BranchID?
+    /// The parent itself, which is always retained at least as long as this branch hangs on it.
+    private(set) var mother: Branch?
+    /// The limb that bore it, whether or not that is still there. Nil for the founder alone.
+    public let forebear: BranchID?
     /// The children still physically present, in order of birth.
     public internal(set) var children: [BranchID] = []
     /// Position among the parent's children, from 0 for its first milestone. Centres of
@@ -56,6 +60,22 @@ public final class Branch {
     public let pathDistanceAtBase: Double
     /// How much of that is along the founder. Follows from the mother.
     let founderDistance: Double
+    // Succession, see `Succession`. Lives without it have no use for any of this.
+    /// Whether it is one of the axes of full scale that lead the way: the founder or an heir.
+    public let isLeading: Bool
+    /// Generations since the nearest leading axis, and the distance from there along the limbs.
+    let rank: Int
+    let axisDistance: Double
+    let hasSuccession: Bool
+    /// How far the front of withering has come, in arc length from the base; negative while it has not yet got here.
+    public internal(set) var rear = 0.0
+    /// The child that has taken over the lead, and where it stands.
+    var successor: BranchID?
+    var stump: Double?
+    /// How much sooner than others it decays once it is dead, because it had to give way.
+    var haste = 1.0
+    /// Whether it is on the side of a fork that will give way, so that nothing new begins on it.
+    var hasResigned = false
     public let bornAt: Double
 
     // Inheritance.
@@ -207,6 +227,12 @@ public final class Branch {
         self.id = id
         parent = origin.parent
         mother = origin.mother
+        forebear = origin.parent
+        hasSuccession = config.succession != nil
+        isLeading = hasSuccession && (origin.parent == nil || origin.isHeir)
+        rank = !hasSuccession ? origin.generation : isLeading ? 0 : origin.mother!.rank + 1
+        axisDistance = !hasSuccession || isLeading ? 0 : origin.mother!.axisDistance + origin.attachS
+        rear = hasSuccession ? origin.mother.map { $0.rear - origin.attachS } ?? 0 : 0
         childOrdinal = origin.childOrdinal
         generation = origin.generation
         // Regeneration founds a new lineage.
@@ -233,7 +259,7 @@ public final class Branch {
         endurance = generation == 1 ? config.endurance(bornAt: origin.time) : 1
         membraneAffinity = Self.membraneAffinity(identity: origin.identity, mother: origin.mother)
         let youth = config.substance(atAge: origin.time * config.growthVelocity, isFounder: origin.parent == nil)
-        taper = Taper(scale: origin.scale, config: config, consolidation: youth, reach: origin.parent == nil ? config.founderReach : nil)
+        taper = Taper(scale: origin.scale, config: config, consolidation: youth, reach: origin.parent == nil ? config.founderReach : nil, isLeading: isLeading)
         let spacing = config.latticeSpacing * origin.scale
         random = origin.random
         trajectory = Trajectory(scale: origin.scale, sense: origin.sense, config: config, random: &random)
@@ -242,7 +268,7 @@ public final class Branch {
         line = Centreline(origin: .init(position: origin.position, frame: origin.frame),
                           birth: origin.time, spacing: spacing,
                           bend: trajectory.nextBend(at: 0, ds: spacing, steering: .zero,
-                                                    most: Self.tightestBend(parent: origin.parent, at: 0, config), config: config, random: &random))
+                                                    most: Self.tightestBend(parent: origin.parent, isLeading: isLeading, at: 0, config), config: config, random: &random))
         scheduleNextBirth()
     }
 
@@ -255,6 +281,8 @@ public final class Branch {
         mother = parent.flatMap(find)
         childOrdinal = try reader.int(in: 0...Plausible.count, "ordinal")
         generation = self.mother.map { $0.generation + 1 } ?? 0
+        // Lives with a succession cannot be saved yet, see `SimConfig.validate`.
+        (forebear, hasSuccession, isLeading, rank, axisDistance) = (parent, false, false, generation, 0)
         regenerationCount = try reader.int(in: 0...Plausible.count, "number of centres")
         lineage = try reader.int(in: Plausible.ids, "branch")
         attachS = try reader.double(in: 0...Plausible.extent, "attachment")
@@ -359,7 +387,7 @@ public final class Branch {
             // Guidance fades from a closing spiral.
             if closingLength != nil { steering *= Trajectory.steeringFade }
             line.append(birth: anchorTime + (s - anchorLength) / velocity,
-                        bend: trajectory.nextBend(at: s, ds: spacing, steering: steering, most: Self.tightestBend(parent: parent, at: s, config),
+                        bend: trajectory.nextBend(at: s, ds: spacing, steering: steering, most: Self.tightestBend(parent: forebear, isLeading: isLeading, at: s, config),
                                                   config: config, random: &random))
             if (line.count - 1) % Self.tissueStride == 0 { settle(in: &tissue) }
         }
@@ -391,7 +419,7 @@ public final class Branch {
 
     /// Reaches the next milestone, at `nextBirthTime`, and returns the origin of the child
     /// that emerges there.
-    func passMilestone(childID: BranchID, config: SimConfig, tissue: inout SpatialHash) -> Origin {
+    func passMilestone(childID: BranchID, isHeir: Bool = false, config: SimConfig, tissue: inout SpatialHash) -> Origin {
         let (time, exactTime) = (nextBirthTime, nextBirthExact)
         let crossing = clock.crossings(from: length, to: clock.nextThreshold)[0]
         if state == .embryonic || state == .regenerating { state = .growing }
@@ -403,7 +431,12 @@ public final class Branch {
         // Successive children wind in alternate senses.
         return bear(childID, ordinal: crossing.ordinal, at: crossing.length, azimuth: azimuth,
                     sense: crossing.ordinal % 2 == 0 ? -windingSense : windingSense,
-                    time: time, exactTime: exactTime, config: config)
+                    isHeir: isHeir, time: time, exactTime: exactTime, config: config)
+    }
+
+    /// What it stood on is gone.
+    func standAlone() {
+        (parent, mother) = (nil, nil)
     }
 
     /// Use `Organism.setVelocity`, which also tracks which branches are growing.
@@ -423,7 +456,7 @@ public final class Branch {
         guard closingLength == nil else { return }
         let clock = self.clock, config = config.expressed(by: genome)
         let tip = Trajectory.ClosingTip(length: length, radius: radius, bend: line.lastBend, nextNode: line.count,
-                                        spacing: spacing, steering: steering, most: Self.tightestBend(parent: parent, at: length, config))
+                                        spacing: spacing, steering: steering, most: Self.tightestBend(parent: forebear, isLeading: isLeading, at: length, config))
         func milestone(_ index: Int) -> Double {
             clock.unit * Fibonacci.value(clock.firstIndex + clock.eventCount + index)
         }

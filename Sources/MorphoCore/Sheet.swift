@@ -66,7 +66,10 @@ struct SheetHolders {
     var b: Branch?
     let accounts: WritableKeyPath<Economy, SheetAccounts>
 
-    var isHeld: Bool { a.bearsMembranes && b?.bearsMembranes ?? true }
+    /// Whether the tissue on which it hangs withers from behind.
+    var isWithering = false
+
+    var isHeld: Bool { a.bearsMembranes && b?.bearsMembranes ?? true && !isWithering }
 }
 
 extension Sheet {

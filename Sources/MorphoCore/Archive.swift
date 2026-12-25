@@ -23,7 +23,7 @@ public struct ArchivedBranch: Codable, Equatable {
 
     init(_ branch: Branch, at time: Double) {
         id = branch.id
-        parent = branch.parent
+        parent = branch.forebear
         childOrdinal = branch.childOrdinal
         generation = branch.generation
         lineage = branch.lineage

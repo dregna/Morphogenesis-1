@@ -52,7 +52,7 @@ extension Branch {
     static let scarLimit = 12
 
     /// Closing or closed vigour thresholds.
-    fileprivate static let closingVigor = 0.3
+    static let closingVigor = 0.3
     /// Below this outlook a tip gives up growing while it still has reserves. Tips differ,
     /// so that a shortage never stops all of them at once, and main limbs, which the
     /// whole body feeds, are not easily put off.
@@ -98,11 +98,13 @@ extension Organism {
             living += 1
             if branch.fusedTo != nil { fused += 1 }
         }
+        // The last axis that leads goes on through hunger and age, or there would soon be none.
+        var leaders = config.succession == nil ? 0 : self.leaders
         var changed: [Branch] = []
         for branch in branches where branch.isLiving {
             let before = (branch.state, branch.fusedTo, branch.isEngulfed)
             defer { if before != (branch.state, branch.fusedTo, branch.isEngulfed) { changed.append(branch) } }
-            if branch.mother?.isCollapsing == true { branch.isCollapsing = true }
+            if branch.feeder?.isCollapsing == true { branch.isCollapsing = true }
             // A falling limb tears loose from what its twigs had joined. Otherwise they
             // would live on by that, and the limb could never finish dying.
             if branch.isCollapsing { branch.fusedTo = nil }
@@ -115,6 +117,16 @@ extension Organism {
                 // It may take long to reach the next place where it would look around by itself.
                 lookAround(branch)
                 pace(branch)
+            } else if branch.isLeading {
+                lookAround(branch)
+                let led = branch.isInTheLead
+                pace(branch, isLast: led && leaders == 1)
+                if led, !branch.isInTheLead { leaders -= 1 }
+                // One that gives way does not first come to its end.
+                if branch.isCollapsing, branch.vigor < Branch.fatalVigor, branch.ledger.livingChildren == 0 {
+                    settle(branch)
+                    die(branch)
+                }
             } else {
                 if fuse(branch, fused: fused, living: living) { fused += 1; continue }
                 pace(branch)
@@ -142,13 +154,14 @@ extension Organism {
     }
 
     /// A growing branch keeps the pace its vigour allows, or closes.
-    private func pace(_ branch: Branch) {
-        let endures = branch.endures(config)
+    private func pace(_ branch: Branch, isLast: Bool = false) {
+        let endures = branch.endures(config) || isLast && !branch.isCollapsing
         if !endures, branch.closingLength == nil,
-           branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.senescence(at: time) > 1 {
+           branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.hasResigned
+               || branch.senescence(at: time) > 1 {
             branch.close(config: config, open: branch.inclinesToOpen(config))
         }
-        let full = branch.fullVelocity * (endures ? config.founderPace(atLength: branch.length) : 1)
+        let full = branch.fullVelocity * (branch.endures(config) ? config.founderPace(atLength: branch.length) : 1)
         let present = min((branch.velocity / full * Branch.gears).rounded(), Branch.gears)
         let wanted = branch.closingLength != nil ? 4
             : min(max((min((branch.vigor - 0.2) / 0.4, branch.outlook / 0.6 + branch.scale) * Branch.gears).rounded(), 1),
@@ -186,10 +199,11 @@ extension Organism {
             branch.state = .dormant
         }
 
-        // The founder never dies, so that there is always something to grow from.
-        guard branch.parent != nil else { return }
+        // The founder never dies, so that there is always something to grow from. Where the lead passes on, that is the one from which
+        // all others hang, until it gives way.
+        guard branch.hasSuccession ? branch.feeder != nil || branch.isCollapsing : branch.parent != nil else { return }
         if bearing {
-            if age > 1, branch.vigor < Branch.failingVigor, !branch.isCollapsing {
+            if age > 1, branch.vigor < Branch.failingVigor, !branch.isCollapsing, !carriesLead(branch) {
                 // Its base gives way, and all that it carries fails from the tips inward.
                 branch.isCollapsing = true
                 if branch.scale > 0.3 { events.record(.collapse, time: time, branch: branch) }
@@ -225,6 +239,8 @@ extension Organism {
         var retired: [Branch] = [], changed: [Branch] = []
         for branch in branches.reversed() {
             guard let diedAt = branch.diedAt else { continue }
+            if let mother = branch.feeder, mother.haste > branch.haste { branch.haste = mother.haste }
+            let hurry = hurry * branch.haste
             if branch.length == 0 {
                 // Of a bud there is nothing that could stand.
                 branch.decay = 1
@@ -238,11 +254,12 @@ extension Organism {
                 branch.porosity = max(branch.porosity, branch.decay)
                 branch.refresh(&tissue)
             }
-            if branch.decay >= 1, branch.children.isEmpty {
+            if branch.hasSuccession, branch.rear >= branch.length { branch.decay = 1 }
+            if branch.decay >= 1, branch.children.isEmpty, branch.hasWithered {
                 retired.append(branch)
-            } else if let mother = branch.mother {
+            } else if let mother = branch.mother, !branch.succeeds {
                 // The mother's tissue at the attachment outlasts the child's base.
-                let toTip = mother.length > 0 ? branch.attachS / mother.length : 0
+                let toTip = mother.length > 0 ? mother.surface.shareToTip(at: branch.attachS) : 0
                 mother.ledger.decayLimit = min(mother.ledger.decayLimit, max(0, branch.decay - toTip / 3))
             }
             branch.ledger.decayLimit = 1

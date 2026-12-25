@@ -146,6 +146,7 @@ extension Organism {
                       probe: Double, kinship: Double) -> MembraneSite? {
         guard a.bearsMembranes, b.bearsMembranes,
               startA + probe <= a.membraneLimit, startB + probe <= b.membraneLimit,
+              !isWithering(a, at: startA), !isWithering(b, at: startB),
               !a.membranes.contains(where: b.membranes.contains) else { return nil }
         let size = membraneSize(a, startA, b, startB)
         let probeA = a.sample(at: startA + probe), probeB = b.sample(at: startB + probe)
@@ -172,7 +173,7 @@ extension Organism {
         let paces = (a.velocity / a.fullVelocity, b.velocity / b.fullVelocity)
         let pace = (paces.0 + paces.1) / 2
         score.velocity = (1 - (1 - pace) / site.bulk) * (1 - abs(paces.0 - paces.1))
-        let age = max(a.parent == nil ? 0 : a.senescence(at: time), b.senescence(at: time))
+        let age = max(a.parent == nil && !a.hasSuccession ? 0 : a.senescence(at: time), b.senescence(at: time))
         score.age = min(1, 30 * age) * max(0, 1 - 1.5 * age / site.bulk)
         score.energy = min(a.vigor, b.vigor) * min(1, (a.outlook + b.outlook) / 1.2)
 

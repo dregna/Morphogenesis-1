@@ -119,7 +119,7 @@ extension Organism {
             }
             start = max(0, start)
             // It takes a stretch some way out, long enough to carry the sheet.
-            guard start > 0.3 * branch.length, end - start > 0.4 * config.fanRoot * size else { continue }
+            guard start > 0.3 * branch.length, !isWithering(branch, at: start), end - start > 0.4 * config.fanRoot * size else { continue }
             let root = Membrane.ArcRange(start: start, end: end)
             guard branch.fans.allSatisfy({ id in
                 let other = fan(id: id)!.root
@@ -178,14 +178,14 @@ extension Organism {
         // To the limb's own end, where it opens out, instead of to a partner.
         score.proximity = min(1, max(0, 2 * site.middle / branch.length - 1) + 0.2)
         // Descent from the founder: the fewer generations, the closer.
-        score.ancestry = pow(Golden.phi, -Double(branch.generation) / 3)
+        score.ancestry = pow(Golden.phi, -Double(branch.hasSuccession ? branch.rank : branch.generation) / 3)
         score.curvature = min(1, site.turning)
         // How little of its load the limb carries beyond this place.
         score.tension = 1 - min(1, pow(site.radius / max(branch.radius, site.radius), 2))
         // Growing at full pace, or at rest if it is stout or has run out for this.
         score.velocity = site.place == .end ? 1 : 1 - (1 - branch.velocity / branch.fullVelocity) / bulk
         let age = branch.senescence(at: time)
-        score.age = (branch.parent == nil ? 1 : min(1, 30 * age)) * max(0, 1 - 1.5 * age / bulk)
+        score.age = (branch.forebear == nil ? 1 : min(1, 30 * age)) * max(0, 1 - 1.5 * age / bulk)
         score.energy = branch.vigor * min(1, branch.outlook / 0.6)
         score.space = site.clear
         return score

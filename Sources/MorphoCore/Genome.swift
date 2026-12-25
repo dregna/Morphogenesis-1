@@ -138,6 +138,16 @@ public struct Genome: Codable, Equatable {
         return (child, mutations)
     }
 
+    /// The genome of an heir, whose line has no end. What sets the mother apart from the founder is handed down by the golden
+    /// ratio less, before anything new is added. So the lines go on changing, and none drifts to the edge of what can live.
+    func inheritedByHeir(using random: inout RandomStream, intensity: Double) -> (Genome, [Mutation]) {
+        guard intensity > 0 else { return (self, []) }
+        var settled = self
+        for trait in Trait.allCases { settled[trait] = 1 + (self[trait] - 1) / Golden.phi }
+        let child = settled.inherited(using: &random, intensity: intensity).0
+        return (child, Trait.allCases.filter { child[$0] != self[$0] }.map { Mutation(trait: $0, from: self[$0], to: child[$0]) })
+    }
+
     public init(from decoder: Decoder) throws {
         self.init()
         let stored = try decoder.singleValueContainer().decode([Double].self)

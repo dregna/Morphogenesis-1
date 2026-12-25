@@ -37,6 +37,9 @@ extension Branch {
         line.digest(into: &digest)
         trajectory.digest(into: &digest)
         random.digest(into: &digest)
+        guard hasSuccession else { return }
+        for value in [rear, haste, axisDistance, stump ?? -1] { digest.add(value) }
+        for value in [isLeading ? 1 : 0, hasResigned ? 1 : 0, rank, forebear ?? -1, successor ?? -1] { digest.add(value) }
     }
     /// Everything that neither follows from the genome, the mother and the configuration nor
     /// belongs to someone else. The centreline goes apart, and so do the radii of its balls.

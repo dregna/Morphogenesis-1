@@ -35,7 +35,8 @@ struct Taper: Equatable {
     /// what is further behind the tip than this widens ever less, and what carried limbs that are gone serves those that
     /// come after them: the radius follows from the greatest load that there ever was, not from the sum of all.
     private let reach: Double?
-    private let matureRadius: Double
+    /// From which radius on its girth levels off, and by how much more it can still gain; nil for limbs that do not.
+    private let level: SIMD2<Double>?
     /// The length of the branch. Growth keeps this up to date.
     var length = 0.0
     /// Thickening by age and energy flow; 1 at birth, or less in a young organism, see `SimConfig.substance`.
@@ -54,7 +55,7 @@ struct Taper: Equatable {
     private static let largestRise = 0.02
 
     /// `config` is the branch's own, as its genome expresses it.
-    init(scale: Double, config: SimConfig, consolidation: Double = 1, reach: Double? = nil) {
+    init(scale: Double, config: SimConfig, consolidation: Double = 1, reach: Double? = nil, isLeading: Bool = false) {
         self.scale = scale
         self.reach = reach
         self.consolidation = consolidation
@@ -62,16 +63,17 @@ struct Taper: Equatable {
         thickening = config.thickening
         taperExponent = config.taperExponent
         pipeExponent = config.pipeExponent
-        matureRadius = max(config.matureRadius, 1)
+        let mature = max(config.matureRadius, 1)
+        // One leading axis feeds the next, and so without end: each would have to carry all that come after it.
+        level = isLeading ? SIMD2(0.7, 0.7) * mature : reach != nil ? SIMD2(2, 0.9) * mature : nil
     }
 
     func radius(at s: Double) -> Double {
         let own = ownRadius(at: s), area = supportedArea(at: s)
         let radius = area > 0 ? pow(pow(own, pipeExponent) + area, 1 / pipeExponent) : own
-        // A founder without end levels off within its bends, see `Branch.tightestBend`: from two mature radii on, toward 2.9.
-        guard reach != nil, radius > 2 * matureRadius else { return radius }
-        let room = 0.9 * matureRadius
-        return 2 * matureRadius + room * (1 - exp((2 * matureRadius - radius) / room))
+        // A founder without end and leading axes level off within their bends, see `Branch.tightestBend`.
+        guard let level, radius > level.x else { return radius }
+        return level.x + level.y * (1 - exp((level.x - radius) / level.y))
     }
 
     private func ownRadius(at s: Double) -> Double {
@@ -204,6 +206,12 @@ struct Surface: Equatable {
     /// The founder has no limb behind it. Its free end narrows to a fine horn.
     let hasHorn: Bool
     let decay: Double
+    /// Where the horn begins: how far the tissue has withered from behind, see `Branch.rear`.
+    var rear = 0.0
+    /// Up to here a limb that has died keeps its tissue, for the heir that stands there, until it withers from behind.
+    var stump: Double?
+    /// Length of the rounded end beyond that.
+    var stubLength: Double { stump.map { max(2 * taper.radius(at: $0), 0.5) } ?? 0 }
 
     /// Widening of the horn per unit length.
     static let hornSlope = 0.3
@@ -213,12 +221,22 @@ struct Surface: Equatable {
         if hasHorn {
             // A smooth minimum of limb and cone. Neither ever shrinks in life, so this
             // does not either.
-            let cone = taper.tipRadius + Self.hornSlope * s
+            guard s >= rear else { return 0 }
+            let cone = taper.tipRadius + Self.hornSlope * (s - rear)
             let ratio = min(radius, cone) / max(radius, cone)
             radius = min(radius, cone) / pow(1 + ratio * ratio * ratio * ratio, 0.25)
         }
-        if decay > 0 { radius *= 1 - Self.localDecay(decay, at: s, length: taper.length) }
-        return radius
+        guard decay > 0 else { return radius }
+        guard let stump else { return radius * (1 - Self.localDecay(decay, at: s, length: taper.length)) }
+        guard s > stump else { return radius }
+        let x = min((s - stump) / stubLength, 1)
+        return radius * (1 - Self.localDecay(decay, at: s - stump, length: taper.length - stump) * x * x * (3 - 2 * x))
+    }
+
+    /// How far out a place lies on the part that decays from the tip, 0 to 1.
+    func shareToTip(at s: Double) -> Double {
+        guard let stump else { return s / taper.length }
+        return max(s - stump, 0) / max(taper.length - stump, 1e-9)
     }
 
     /// Decay withdraws the limb from its tip toward its base. It reaches the base when
@@ -232,7 +250,9 @@ struct Surface: Equatable {
 
 extension Branch {
     var surface: Surface {
-        Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay)
+        guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay) }
+        // Further ahead of the front than this the horn is wider than any limb.
+        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump)
     }
 
     /// Radius of the tissue at arc length `s`.
@@ -247,7 +267,7 @@ extension Branch {
 
         let age = (time - bornAt) * config.growthVelocity
         let consolidation = (1 + config.ageThickening * age / (age + config.ageOfConsolidation)) * energyFlow
-            * config.substance(atAge: time * config.growthVelocity, isFounder: parent == nil)
+            * config.substance(atAge: time * config.growthVelocity, isFounder: forebear == nil)
         // A child needs its own cross-section, apart from that of a bare tip, so that a
         // newborn asks for nothing at first. And it needs a limb fit to bear its weight:
         // the radius that carries a load grows as the cube root of the load.

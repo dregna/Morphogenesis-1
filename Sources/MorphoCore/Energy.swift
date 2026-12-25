@@ -135,11 +135,11 @@ extension Branch {
     func capacity(_ config: SimConfig) -> Double { config.energyCapacity * scale }
 
     /// How much more tissue than a short twig a long limb has to keep and to live by.
-    var girth: Double { 1 + 0.02 * length / scale }
+    var girth: Double { 1 + 0.02 * standingLength / scale }
 
     /// Age in lifespans. The founder does not age: it is what everything else grows from.
     func senescence(at time: Double) -> Double {
-        parent == nil ? 0 : (time - bornAt) / (metabolism.lifespan * endurance)
+        parent == nil && !hasSuccession ? 0 : (time - bornAt) / (metabolism.lifespan * endurance)
     }
 }
 
@@ -172,7 +172,10 @@ extension Organism {
             case .life:
                 if economy.yolk <= 0 { live() }
             case .decay:
-                if economy.yolk <= 0 { decay(for: duration) }
+                if economy.yolk <= 0 {
+                    wither(for: duration)
+                    decay(for: duration)
+                }
             case .regeneration:
                 if economy.yolk <= 0 { regenerate(for: duration) }
                 report()
@@ -223,7 +226,7 @@ extension Organism {
             branch.ledger.open()
             guard !branch.isCollapsing, !branch.isBud else { continue }
             // An enduring founder lives by all of its surface, since its tip gains little ground.
-            if branch.isGrowing, !branch.endures(config) {
+            if branch.isGrowing, !branch.endures(config), !branch.isLeading {
                 guard !branch.isEngulfed else { continue }
                 claims.append(.init(collector: index, place: branch.sample(at: branch.length).position,
                                     rate: branch.metabolism.collectionRate))
@@ -232,12 +235,12 @@ extension Organism {
                 guard !branch.isEngulfed || carriesLife else { continue }
                 // Resting tissue lives on what reaches its surface, here and there in
                 // turn; a long limb reaches into several places at once.
-                let places = min(1 + Int(branch.length / Environment.cellSize), 16)
+                let places = min(1 + Int(branch.standingLength / Environment.cellSize), 16)
                 let turn = (Double(branch.id) + Double(economy.turns)) * Golden.phi
                 let offset = turn.truncatingRemainder(dividingBy: 1)
                 branch.ledger.asked = Self.restingActivity * branch.metabolism.collectionRate * branch.girth
                 for k in 0..<places {
-                    let s = branch.length * (Double(k) + offset) / Double(places)
+                    let s = max(branch.rear, 0) + branch.standingLength * (Double(k) + offset) / Double(places)
                     claims.append(.init(collector: index, place: branch.line.landmark(near: s),
                                         rate: branch.ledger.asked / Double(places)))
                 }
@@ -280,7 +283,8 @@ extension Organism {
         let distance = branch.isGrowing ? supplyDistance(of: branch) / config.supportDistance : 0
         // The founder's asks for less the more slowly it goes, or the way would in the end cost more than there is.
         let supply = distance * distance * (branch.endures(config) ? branch.velocity / branch.fullVelocity : 1)
-        let age = branch.senescence(at: time)
+        // Only the last axis that leads ever does so beyond its age, see `live`. Dearer still it could bear no heir.
+        let age = branch.isInTheLead ? min(branch.senescence(at: time), 1) : branch.senescence(at: time)
         let maintenance = branch.metabolism.maintenanceCost * duration * (1 + supply)
             * (1 + age * age * age) * (1 + 10 * crowd)
             * branch.girth
@@ -329,7 +333,7 @@ extension Organism {
                 branch.ledger.ownNeed = (comfort - branch.energy) * priority / (1 + age * age * age * age)
                 branch.ledger.need += branch.ledger.ownNeed
             }
-            guard let mother = branch.mother else { continue }
+            guard let mother = branch.feeder else { continue }
             mother.ledger.livingChildren += 1
             // What it carries feeds its own part of the body first.
             let kept = min((1 - Self.tithe) * branch.ledger.pool, branch.ledger.need)
@@ -344,7 +348,7 @@ extension Organism {
     /// From the founder to the tips: what is there is shared according to need.
     private func distribute() {
         for branch in branches where branch.isLiving {
-            if let mother = branch.mother, mother.isLiving {
+            if let mother = branch.feeder, mother.isLiving {
                 // The mother has already reduced her pool to the share that can be met.
                 let unmet = branch.ledger.need - branch.ledger.pool
                 let inflow = unmet * mother.ledger.pool * exp(-branch.attachS / transportDistance(along: mother))

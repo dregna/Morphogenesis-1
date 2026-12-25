@@ -41,7 +41,11 @@ public final class Organism {
     /// The latest retirements by revision.
     private var retirements: [(revision: Int, ids: [BranchID])] = []
 
-    public var root: Branch { branches[0] }
+    /// The limb to which all that live are joined.
+    public var root: Branch {
+        guard config.succession != nil else { return branches[0] }
+        return branches.first { $0.isLiving && $0.feeder == nil && !$0.isCollapsing } ?? branches[0]
+    }
 
     /// `seed` takes precedence over `config.seed`.
     public init(seed: UInt64, config: SimConfig, founder: Genome = Genome()) {
@@ -228,7 +232,7 @@ public final class Organism {
         if !stopped.isEmpty { growing.removeAll { $0.velocity == 0 } }
 
         while let parent = births.popFirst() {
-            let origin = parent.passMilestone(childID: nextID, config: config, tissue: &tissue)
+            let origin = parent.passMilestone(childID: nextID, isHeir: expectsHeir(from: parent), config: config, tissue: &tissue)
             let child = emerge(origin)
             events.record(.branch, time: origin.time, branch: child)
             for branch in [parent, child] where branch.nextBirthTime <= end { births.insert(branch) }

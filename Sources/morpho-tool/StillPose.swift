@@ -33,6 +33,8 @@ enum StillPose {
     case tip(Int)
     /// The skin of the n-th largest limb half way along, straight from its clearest side, with so many units of the world across the picture.
     case skin(Int, Double)
+    /// The middle of the n-th largest fan at the side of a limb, from where most of it is to be seen, with so many units of the world across the picture.
+    case film(Int, Double)
     /// Eye, target, and field of view in degrees.
     case fixed(SIMD3<Double>, SIMD3<Double>, Double)
 
@@ -46,7 +48,7 @@ enum StillPose {
         return simd_normalize(usual + max(0.2 - simd_dot(usual, back), 0) * back)
     }
 
-    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | x,y,z,targetX,targetY,targetZ[,degrees]"
+    static let names = "whole | limb[:N] | branch[:N] | micro[:N] | reach[:N] | junction[:N] | base:ID | fan[:N] | end[:N] | web[:N] | margin[:N] | young[:N] | failing[:N] | tip[:N] | skin:N:WIDTH | film:N:WIDTH | x,y,z,targetX,targetY,targetZ[,degrees]"
 
     init?(_ text: String) {
         let numbers = text.split(separator: ",").compactMap { Double($0) }
@@ -58,8 +60,8 @@ enum StillPose {
             return
         }
         let parts = text.split(separator: ":")
-        if parts.count == 3, parts[0] == "skin", let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
-            self = .skin(n, width)
+        if parts.count == 3, ["skin", "film"].contains(parts[0]), let n = Int(parts[1]), n >= 0, let width = Double(parts[2]), width > 0, width.isFinite {
+            self = parts[0] == "skin" ? .skin(n, width) : .film(n, width)
             return
         }
         guard let name = parts.first, parts.count <= 2, let n = parts.count == 2 ? Int(parts[1]) : 0, n >= 0 else { return nil }
@@ -166,6 +168,11 @@ enum StillPose {
             let out = ways.max { value($0) < value($1) }!
             let target = here.position + radius * out, distance = 0.5 * width / aspect / tan(35 * .pi / 360)
             return Self.pose(from: target + distance * out, to: target)
+        case .film(let n, let width):
+            let whole = StillPose.fan(n).pose(in: organism, aspect: aspect)
+            guard let fan = Self.pickFan(n, organism, { $0.place == .side }), let limb = organism.branch(id: fan.branch) else { return whole }
+            let target = fan.point(along: 0.5, out: 0.5, on: limb), distance = 0.5 * width / aspect / tan(35 * .pi / 360)
+            return Self.pose(from: target - distance * whole.forward, to: target)
         case .fixed(let eye, let target, let degrees):
             return Self.pose(from: eye, to: target, degrees: degrees)
         }

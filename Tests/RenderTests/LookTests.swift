@@ -558,6 +558,32 @@ extension RenderTests {
         #expect(found.allSatisfy { $0 > 0.06 }, "\(found)")
     }
 
+    /// What is finer comes in gradually on the way: as a pixel grows smaller by a hundredth at a time, no place leaps, wherever a level begins.
+    @Test(.enabled(if: hasGPU, noGPU)) func detailComesInGradually() throws {
+        var random = SeededNumbers(8)
+        let places = (0..<4096).map { index in SIMD4(Float.random(in: 0..<2 * .pi, using: &random), Float.random(in: 5..<60, using: &random), [Float(0.4), 1.5, 5][index % 3], 0) }
+        let steps = 420, group = 60
+        // Pixels to the width of a strand: from 5 to more than 300.
+        var last: [Float] = [], greatest: Float = 0, at = 0
+        for first in stride(from: 0, to: steps, by: group) {
+            let all = try work(out: """
+                float width = 2 * M_PI_F * p.z / (2 * weaveLevel(p.z, look).strands), pixel = width / (5 * pow(1.01f, p.w));
+                Weave w = weave({ float2(cos(p.x), sin(p.x)), p.y, p.z }, { pixel / p.z, pixel }, float2(0), 0.3f, 12345, look);
+                float open = mix(look.gapOpenness, 1.0f, smoothstep(-0.25f, 0.5f, w.height + w.lift)) * mix(0.55f, 1.0f, w.round);
+                found.x = open * saturate(0.6f - 0.25f * w.slope - 0.15f * w.climb) + 0.3f * w.glint;
+                """, for: (0..<group).flatMap { step in places.map { SIMD4($0.x, $0.y, $0.z, Float(first + step)) } }).map(\.x)
+            for step in 0..<group {
+                let now = Array(all[step * places.count..<(step + 1) * places.count])
+                if !last.isEmpty {
+                    let change = Float(zip(last, now).filter { abs($0 - $1) > 0.05 }.count) / Float(places.count)
+                    if change > greatest { (greatest, at) = (change, first + step) }
+                }
+                last = now
+            }
+        }
+        #expect(greatest < 0.01, "\(greatest) of all places leap at step \(at)")
+    }
+
     /// However far crests have to go to be where another host has them, no light races along the limb or flashes, and none goes out either.
     @Test(.enabled(if: hasGPU, noGPU)) func crestsDoNotRaceToAnotherHost() throws {
         let steps = 600, beats = 40
@@ -652,6 +678,30 @@ extension RenderTests {
         let usual = SIMD3<Float>(Renderer.usualLight)
         for wrong in [SIMD3<Double>.zero, SIMD3(.nan, 1, 0), SIMD3(0, .infinity, 0)] { #expect(Renderer.direction(wrong) == usual) }
         for right in [SIMD3(0, 5, 0), SIMD3(0, 1e200, 0), SIMD3(0, 1e-200, 0)] { #expect(Renderer.direction(right) == SIMD3(0, 1, 0)) }
+    }
+
+    /// One looks through the leaves of a sheet at once, and as the eye moves aside they pass by each other, each by as much as it lies deep.
+    @Test(.enabled(if: hasGPU, noGPU)) func leavesPassByEachOther() throws {
+        // An eye 10 above the sheet, which moves aside: where on each leaf the place 0 of the sheet is seen.
+        let steps = (0..<40).map { Float($0) * 0.1 }, heights: [Float] = [1, -1.618]
+        let seen = try heights.map { height in
+            try work(out: "found.x = toLeaf(normalize(float3(-p.x, 0, -10)), float3(0, 0, 1), p.y).x;", for: steps.map { SIMD4($0, height, 0, 0) }).map(\.x)
+        }
+        for (height, places) in zip(heights, seen) {
+            #expect(zip(steps, places).allSatisfy { abs($1 - $0 / 10 * height) < 1e-4 })
+        }
+        // The sides of a sheet stay what they are when one goes around it, and along it nothing is endlessly far.
+        let turned = try work(out: "float3 to = toLeaf(normalize(float3(-p.x, 0, 10)), float3(0, 0, 1), 1); found = float2(to.z, length(to));", for: steps.map { SIMD4($0, 0, 0, 0) })
+        #expect(turned.allSatisfy { abs($0.x - 1) < 1e-4 })
+        let grazing = try work(out: "found.x = length(toLeaf(normalize(float3(1, 0, p.x)), float3(0, 0, 1), 1));", for: [-0.1, -1e-6, 0, 1e-6, 0.1].map { SIMD4($0, 0, 0, 0) })
+        #expect(grazing.allSatisfy { $0.x < 3.1 })
+    }
+
+    /// What is near hides what is far, and not the other way round; and together they let through what is left by the one of what the other leaves.
+    @Test(.enabled(if: hasGPU, noGPU)) func nearVeilsHideFarOnes() throws {
+        let code = "Veil a = { float3(p.x), float3(p.y) }, b = { float3(p.z), float3(p.w) }; Veil both = over(a, b); found = float2(both.light.x, both.kept.x);"
+        let found = try work(out: code, for: [SIMD4(0.7, 1, 5, 0.5), SIMD4(0, 0, 0.3, 0.4), SIMD4(0.2, 0.5, 0.4, 0.5)])
+        for (sum, should) in zip(found, [SIMD2<Float>(0.7, 1), SIMD2(0.3, 0.4), SIMD2(0.4, 0.75)]) { #expect(simd_distance(sum, should) < 1e-5) }
     }
 
     /// Pores come in groups: in some regions of an old limb stand many together, and in others few.

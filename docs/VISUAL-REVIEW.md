@@ -92,3 +92,36 @@ GPU times are means at 1920 × 1080 in the interactive profile, on a Radeon Pro 
 **GPU, all rounds so far:** stills +4.4 %, watched lives +2.6 %.
 
 **Still short:** at a distance where strands are just finer than a pixel, their bundles look brushed. Breathing is meant to be felt and not seen, and in a still picture it cannot be told at all.
+
+## After the last round
+
+| Criterion | Before | After | Why |
+| --- | --- | --- | --- |
+| Structural mass | 8 | 8 | Untouched, and still the strongest part |
+| Organic curvature | 7 | 8 | Margins swell and sink, tips and threads curl |
+| Surface continuity | 7 | 7.5 | Joints lost their orange teeth; necks of end fans are still pinched |
+| Material realism | 7 | 8.5 | Fibre from every distance, no hide pattern |
+| Membrane quality | 5 | 6.5 | Pleats and living margins, but still flat next to the references |
+| Recursive detail | 7 | 7.5 | Tips and buds hold up from near |
+| Golden illumination | 6 | 7 | Light gathers at the tip; new tissue is still amber all along |
+| Negative space | 8 | 8 | Untouched |
+| Spatial depth | 7 | 7.5 | Far limbs keep their shade and shape |
+| Monumental scale | 7 | 8 | Seen whole, great limbs now read as fibre |
+| Visual coherence | 8 | 8.5 | The same matter from afar as from near |
+
+**In all five palettes:** a joint, sheets and a growing tip were looked at in each. All changes hold in all of them; none needed a value of its own.
+
+![The five palettes](review/5-palettes.jpg)
+
+**In motion:** for sheets, tips, skin from near and from afar, and breathing at twice its strength, four or more frames in a row were laid beside each other. Nothing swam, leapt or flickered.
+
+**GPU, all rounds together:** stills 14.29 → 14.91 ms (+4.4 %), watched lives 19.22 → 19.72 ms (+2.6 %). The limit was 10 %.
+
+**Left as it is, and why**
+
+- Deeper folds of sheets, the pinched necks and the size of fans at the ends of limbs, and fuller fiddleheads are matters of growth.
+- The brown of old skin and the amber between the strands of new tissue are matters of colour.
+- When a limb changes to another host over a great distance, the crests on it and on all that it carries go dark for up to three seconds. To let the old and the new crests fade into each other, every place would have to be lit by two of them. That was not tried.
+- No motes in the air: nothing in the views asked for them.
+- Narrower streaks on limbs far off were tried and made no difference that could be seen.
+- A web that lies almost flat on a limb looks scribbled from afar. Webs were not to be changed.

@@ -44,6 +44,10 @@ final class ShadowPass {
         }
     }
 
+    /// How far off a lamp stands that does not go by the size of the body: farther than bodies are large today, by some three times. For one that outgrows
+    /// this it stands twice as far off, and so on; in the picture where that happens all shadows shift once, a little.
+    private static let steadyDistance = 512.0
+
     /// Places the lamp for a picture, and returns what the picture's shaders have to know about it.
     /// `bounds` is a sphere around the organism. In a life in which limbs wither away an axis goes from one tick to the next with all its length, and that
     /// sphere shrinks with it. If `isSteady` the lamp does not go by it, or all shadows in the picture would leap.
@@ -60,8 +64,7 @@ final class ShadowPass {
             let center = isWhole ? bounds.center : focus, radius = isWhole ? bounds.radius : reach
             // Beyond all that might stand in its light, and far enough for shadows to be nearly parallel.
             var distance = max(simd_distance(center, bounds.center) + bounds.radius + 0.1 * radius, 3 * radius)
-            // Farther off than such a body is large, and if need be twice as far, and so on.
-            if isSteady { distance = 512 * exp2(max(log2(distance / 512), 0).rounded(.up)) }
+            if isSteady { distance = Self.steadyDistance * exp2(max(log2(distance / Self.steadyDistance), 0).rounded(.up)) }
             let half = asin(min(radius / distance, 0.9)), size = maps[index].width
             let lampPose = CameraPose(position: center + distance * direction, forward: -direction, up: pose.up, fovY: 2 * half,
                                       focusDistance: distance, aperture: 0)

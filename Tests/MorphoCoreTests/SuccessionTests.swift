@@ -154,8 +154,8 @@ struct SuccessionTests {
             }
         }
         #expect(begun.count >= 3 && gone.count >= 3 && held > 0, "\(begun) \(gone) \(held)")
-        // Limbs at the very tip hold it for a while; before, it took 400 s and more.
-        #expect(late.max()! < 60 && late.count > bare.count, "\(begun) \(late)")
+        // Limbs at the very tip hold it for a while; before, it took 400 s and more. It is so for two axes at least on which something still lived.
+        #expect(late.max()! < 60 && late.count >= bare.count + 2, "\(begun) \(late)")
         #expect(gone.max()! < 800, "\(gone)")
     }
 

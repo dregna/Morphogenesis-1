@@ -189,31 +189,34 @@ With the scene on the GPU (seed 1, `bench/soak-seed-1-scene.json`: 60,000 s were
 
 ## Lives without a centre
 
-This is how new lives grow now, but for their webs and fans, see below. Two were lived for 60,000 s more, seed 1 from a save at 2,220 s and seed 3 from one at 3,000 s: growth and saves alone, **without picture and without camera** (`bench/soak-endless-seed-1.json`, `bench/soak-endless-seed-3.json`, build 33586f3, whose rules of growth are those of 5f9f617). **Their settings for webs and fans are older:** the saves were made before sheets were let spread faster and wider and at less cost, and a life keeps what it was born with (`settings` in the files, `membraneGrowth` 0.6 where new lives have 2.4). So what today's sheets take over such a time was not measured. Both ran beside each other and beside other work, with 6.7 threads wanting to run before they began. So their times are not those of a quiet machine.
+This is how new lives grow now. Two were lived with the settings of today: seed 3 for 60,000 s from its birth, seed 7 for 60,000 s from a save that the app made at 1,510 s. Growth and saves alone, **without picture and without camera** (`bench/soak-new-seed-3.json`, `bench/soak-new-seed-7.json`; build 33586f3, whose rules of growth are those of 5f9f617). The settings are in `bench/new-life.json`: `morpho-tool soak --config docs/bench/new-life.json --seed 3 --duration 60000 --every 1000 --store FOLDER --out FILE`. Other work ran on the machine at the same time.
 
 | Seed | Age, s | Living | Present | Generation | Births | Deaths | Step, ms | Process, MB | Save, MB | Files | Store, MB | Log, MB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 3,220 | 2,008 | 4,030 | 15 | 6,604 | 7,891 | 2.37 | 70 | 9.3 | 8 | 55 | 2 |
-| 1 | 12,220 | 3,280 | 5,611 | 26 | 9,401 | 9,790 | 4.43 | 69 | 12.6 | 17 | 186 | 21 |
-| 1 | 22,220 | 2,746 | 4,239 | 39 | 7,516 | 7,816 | 3.77 | 43 | 10.0 | 26 | 292 | 42 |
-| 1 | 32,220 | 2,596 | 4,238 | 51 | 8,150 | 8,795 | 3.45 | 43 | 10.1 | 33 | 397 | 63 |
-| 1 | 42,220 | 2,907 | 4,732 | 62 | 8,063 | 7,919 | 4.94 | 37 | 11.6 | 33 | 389 | 51 |
-| 1 | 52,220 | 3,213 | 5,003 | 76 | 8,496 | 8,606 | 3.68 | 35 | 11.6 | 33 | 380 | 40 |
-| 1 | 62,220 | 2,711 | 4,308 | 84 | 7,452 | 7,785 | 2.11 | 36 | 9.7 | 33 | 397 | 60 |
-| 3 | 4,000 | 3,436 | 4,997 | 16 | 8,546 | 8,148 | 2.65 | 81 | 11.5 | 8 | 57 | 2 |
-| 3 | 13,000 | 2,797 | 4,063 | 27 | 7,873 | 8,241 | 3.49 | 67 | 10.3 | 16 | 172 | 21 |
-| 3 | 23,000 | 2,836 | 5,019 | 40 | 8,275 | 9,108 | 4.18 | 60 | 11.3 | 26 | 301 | 41 |
-| 3 | 33,000 | 3,592 | 5,120 | 53 | 7,465 | 7,012 | 3.20 | 58 | 11.5 | 33 | 394 | 60 |
-| 3 | 43,000 | 3,566 | 5,304 | 63 | 9,075 | 8,912 | 5.35 | 46 | 11.9 | 33 | 377 | 49 |
-| 3 | 53,000 | 3,211 | 4,980 | 76 | 7,368 | 7,093 | 2.61 | 45 | 12.0 | 33 | 364 | 36 |
-| 3 | 63,000 | 3,227 | 4,951 | 86 | 9,177 | 9,099 | 2.74 | 45 | 11.6 | 33 | 383 | 57 |
+| 3 | 1,000 | 3,619 | 5,529 | 11 | 8,417 | 4,799 | 3.08 | 76 | 12.7 | 8 | 37 | 1 |
+| 3 | 10,000 | 3,217 | 4,665 | 20 | 7,827 | 8,058 | 2.73 | 69 | 10.4 | 16 | 160 | 18 |
+| 3 | 20,000 | 2,645 | 4,943 | 34 | 8,845 | 8,807 | 3.03 | 66 | 11.9 | 25 | 278 | 38 |
+| 3 | 30,000 | 3,646 | 6,281 | 45 | 10,421 | 7,550 | 1.99 | 61 | 14.5 | 33 | 381 | 58 |
+| 3 | 40,000 | 3,209 | 5,240 | 56 | 9,155 | 9,330 | 2.49 | 59 | 12.2 | 33 | 388 | 48 |
+| 3 | 50,000 | 3,182 | 5,297 | 65 | 9,335 | 9,066 | 2.64 | 60 | 12.3 | 33 | 374 | 36 |
+| 3 | 60,000 | 2,289 | 4,859 | 80 | 9,826 | 11,039 | 2.77 | 60 | 11.5 | 33 | 392 | 58 |
+| 7 | 2,511 | 3,022 | 4,842 | 13 | 9,433 | 9,593 | 5.79 | 65 | 11.6 | 8 | 63 | 2 |
+| 7 | 11,510 | 3,711 | 5,010 | 20 | 8,565 | 7,708 | 2.61 | 63 | 11.7 | 16 | 158 | 21 |
+| 7 | 21,510 | 2,861 | 4,864 | 32 | 8,698 | 7,958 | 2.86 | 63 | 11.1 | 25 | 271 | 40 |
+| 7 | 31,510 | 2,855 | 4,575 | 40 | 8,184 | 7,930 | 2.26 | 58 | 11.5 | 33 | 382 | 60 |
+| 7 | 41,510 | 2,953 | 4,571 | 49 | 8,512 | 8,356 | 2.61 | 56 | 11.7 | 33 | 372 | 47 |
+| 7 | 51,510 | 2,779 | 4,634 | 62 | 7,723 | 8,517 | 2.63 | 58 | 12.1 | 33 | 364 | 35 |
+| 7 | 61,510 | 3,309 | 4,776 | 75 | 8,714 | 8,697 | 2.14 | 57 | 11.1 | 33 | 382 | 55 |
 
 Births and deaths are of the 1,000 s before.
 
-- **Nothing rises and nothing runs dry.** The means over the first, second and last 20,000 s: 3,156, 3,172 and 3,192 living in seed 1, 3,136, 3,256 and 3,113 in seed 3. In every 1,000 s there were 6,604 to 12,229 births, and about as many deaths. At the ends of these there were 2,008 to 3,888 living and 3,992 to 6,731 present. At no look were there more than 4,486 living, of 6,000 allowed. There was never a bud.
-- **Steps** took 2.1 to 5.6 ms on average over 1,000 s, 31.6 ms at worst. The means of the three parts are 3.1, 3.9 and 3.4 ms in seed 1, 3.1, 3.6 and 3.5 in seed 3. A tenth of a second of life has room for that. That is about twice what lives with one trunk took, with half as many limbs again, but not on an equally quiet machine.
-- **Memory of the process** falls from 70 and 81 MB to 36 and 45. **Saves** take 33 files and at most 404 MB; a single save 3 s at worst, on a thread that nothing waits for. For a save the organism stands still for 10 to 75 ms, 16 in the middle.
+- **Nothing rises and nothing runs dry.** The means of the first, second and last third, from 2,000 s on: 3,005, 3,044 and 3,253 living in seed 3, 3,057, 2,916 and 3,083 in seed 7. About as many die as are born, some 8,600 in 1,000 s. There were 75 to 80 generations at the end.
+- **A body can die back, and comes again.** Seed 3 fell from 3,267 living limbs at 28,900 s to 775 at 29,000 s, with 6 webs and 4 fans left. Its income of energy had dropped from 14 to 3. At 29,400 s it had 3,018 again, at 29,600 s 4,009 (`bench/soak-new-seed-3-dieback.json`, looked at every 50 s). What set it off was not traced. It came once in about 240,000 s of six lives. In the five others there were never fewer than 1,801 at any look after 2,000 s: seeds 1, 2, 4 and 5 lived for 30,000 s each (`bench/soak-new-seed-*.json`). The rules keep the leading limb from dying before another leads, and `theLastAxisIsNotTheEnd` tests a life that once ended with one limb.
+- **Steps** took 1.7 to 5.8 ms on average over 1,000 s, 22 ms at worst. A tenth of a second of life has room for that.
+- **Memory of the process** stays below 90 MB and falls to about 60. **Saves** take 33 files and at most 398 MB.
 - 60,000 s are 16.7 hours of life. Months were not lived, see [LIMITATIONS.md](LIMITATIONS.md).
+
+Two lives more had been lived for 60,000 s before, seeds 1 and 3, begun from saves with older settings for webs and fans (`bench/soak-endless-seed-1.json`, `bench/soak-endless-seed-3.json`). There was no trend in them either, and never fewer than 2,008 living.
 
 **On the GPU**, at 1920 × 1080, along one journey in seed 1 at 4,500 s: 16.2 ms for a view of the whole body and 31.5 ms for one from near, the middle of about 180 frames each, lowest of three. A frame at 30 FPS has 33.3 ms. So the nearest views have little to spare, and the camera now spends more of its time near.
 

@@ -107,7 +107,7 @@ A life began with one trunk once, and everything hung on it. New lives have no s
 - When the axis itself gives way, its heir takes over the lead. What lives always hangs together.
 - So the body moves on. The seed and the first trunk go like everything else, and all that is left of them is the record of descent.
 
-In two lives of 60,000 s, with the settings that webs and fans had before the last change, nothing had a trend, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+In two lives of 60,000 s nothing had a trend. One of them died back to a quarter once and grew full again, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 
 Lives of earlier versions keep the rules they were born with: `SimConfig.standard` with one trunk that grows for ever more slowly, and `SimConfig()` for the very first.
 

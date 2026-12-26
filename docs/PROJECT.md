@@ -8,7 +8,7 @@ What it is, how far it is, why it is as it is, and how to go on. It is the first
 
 - All parts of the [plan](plans/morphogenesis-v1.md) are built.
 - **Tests:** 588 in 48 suites passed at 5f9f617, in 1,371 s.
-- **Long lives:** two of 60,000 s without picture and camera, with nothing that rises or runs dry. They have the settings for webs and fans from before the last change of these, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+- **Long lives:** two of 60,000 s without picture and camera, with the settings of new lives, and nothing that rises or runs dry. One died back to a quarter once and grew full again, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 - **`scripts/validate.sh`** was written after that. Its parts `docs`, `build` and `tests` were run on 25 December 2026 and all is well: 301, 119, 79 and 89 tests, in about 33 minutes with other work beside them. Its part `app` was not run through the script; the trial that it starts was run by hand, as said above.
 - **The app** was tried with three lives, one of them 17 h 41 min old: 30 frames a second with none dropped of 149 each. **One check of its trial fails in all three:** "of what is seen, without the panel", which compares pictures of the window (likeness 0.969 to 0.988). The cause was not found. **Two more failed in one of them,** which was the very first start of the new build: "it comes out of the dark", and the first picture, which was black. The same life was started twice more and came out of the dark both times. Full screen was not tried with this build.
 - What is not good is in [LIMITATIONS.md](LIMITATIONS.md).

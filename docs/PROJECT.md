@@ -10,7 +10,7 @@ What it is, how far it is, why it is as it is, and how to go on. It is the first
 - **Tests:** 588 in 48 suites passed at 5f9f617, in 1,371 s.
 - **Long lives:** two of 60,000 s without picture and camera, with nothing that rises or runs dry, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 - **`scripts/validate.sh`** was written after that. Only its part `docs` has been run so far.
-- **The app** with lives of today: see the end of that part.
+- **The app** was tried with three lives, one of them 17 h 41 min old: 30 frames a second with none dropped of 149 each. **One check of its trial fails in all three:** "of what is seen, without the panel", which compares pictures of the window (likeness 0.969 to 0.988). The cause was not found. Full screen was not tried with this build.
 - What is not good is in [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Laws that hold
@@ -58,6 +58,7 @@ The history of the repository has each step.
 
 - An hour-long, better a day-long run of the whole app with a life of today, and the figures of tests 01 to 05 for such lives.
 - Halls that close overhead, films that hang one behind another, and coils wide enough to travel in. All three are matters of growth and not of drawing.
+- The check of the app's trial that fails, and full screen on a real display.
 - What happens at the hollow end when an heir comes free: slivers, speck, orange patch.
 - Empty water and cramped places on some journeys.
 - Apple silicon.

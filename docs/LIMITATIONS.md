@@ -56,7 +56,7 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 - Interactive quality is made for 30 frames a second. Near views take about 31.5 ms of the 33.3 that a frame has, so there may be drops. The slowest frames of very large bodies fall below 30.
 - Tests 01 to 05 were not repeated since the picture became richer and since lives have no centre.
 - When a recording starts the picture may stand still for about 0.3 s. It was seen once, and its cause was not found.
-- The first start takes longer, as the shaders are compiled then.
+- **The very first start of a newly built app stays dark for more than 15 s**, while the driver of the GPU prepares the shaders. Later starts take less than a second to the life, which then comes up slowly out of the dark.
 - The search for a first look in a hall may cost more in a single frame than other planning. It was not measured.
 
 ## In use
@@ -79,6 +79,7 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 ## Never tried
 
 - **Apple silicon**, and any GPU but the one above, see [ARCHITECTURE.md](ARCHITECTURE.md#apple-silicon).
+- Full screen on a real display, with the present build.
 - macOS older than 26, though 13 is what the package asks for.
 - A display that goes to sleep and wakes while the app runs; several displays; a display with another scale.
 - VoiceOver. A real full disk (it is imitated in tests). Films longer than 10 s from the app.
@@ -86,6 +87,7 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 
 ## In the tests
 
+- The app's own trial (`--autotest`) reports one fault at present: "of what is seen, without the panel", a comparison of pictures of the window (likeness 0.969 to 0.988). The cause was not found. So `scripts/validate.sh` will report it too.
 - `anHeirComesFreeWithoutALeap` does not see everything it is named for: flicker early in the opening, and bright lines one pixel wide. One of its lives passes with little room (3.72 of 4).
 - That dead limbs lose their light is tested for the formula only, not for its use.
 - With the Command Line Tools the linker warns that their `Testing.framework` is made for macOS 14. It concerns only the tests.

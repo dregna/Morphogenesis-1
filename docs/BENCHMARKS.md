@@ -217,7 +217,15 @@ Births and deaths are of the 1,000 s before.
 
 **On the GPU**, at 1920 × 1080, along one journey in seed 1 at 4,500 s: 16.2 ms for a view of the whole body and 31.5 ms for one from near, the middle of about 180 frames each, lowest of three. A frame at 30 FPS has 33.3 ms. So the nearest views have little to spare, and the camera now spends more of its time near.
 
-**In the application:** `TO FILL: frame times of the app with lives without a centre, from the trial of the app.`
+**In the application**, built from 5f9f617, in a window of 960 × 540 points, during its own trial (`--autotest 60`, 25 December 2026). Each figure is of 149 frames, about 5 s:
+
+| Life | Frame, ms | Dropped | GPU, mean ms |
+|---|---|---|---|
+| One trunk, 25 min old (seed 4711) | 33.34 | 0 | 6.4 |
+| Without a centre, 25 min old (seed 7) | 33.34 | 0 | 18.1 |
+| Without a centre, 17 h 41 min old (seed 3) | 33.34 | 0 | 10.9 (worst 15.9) |
+
+So it keeps 30 frames a second there. The three are different views of different bodies, so their GPU times do not compare the lives. The reports of these trials are not kept here. Full screen was not tried in them.
 
 ## Budgets
 

@@ -4,15 +4,15 @@ A living form that grows by itself, in real time, and is never finished.
 
 It begins as one seed. Its limbs bear others at the lengths of the Fibonacci numbers, bend along golden spirals and turn by the golden angle from one to the next. They compete for energy, close, die, decay and are followed by others. A camera of its own travels through the body and decides where to look. Nothing of the form is drawn beforehand: each seed gives another life.
 
-It is an application for macOS, in Swift and Metal, with nothing from anybody else in it.
+It is an application for macOS, in Swift and Metal, without any outside package.
 
-![A body of many limbs, seen from outside](docs/pictures/body.jpg)
+![A body without a centre, its limbs reaching out into dark water](docs/pictures/body.jpg)
 
-![Fans on curling limbs](docs/pictures/fans.jpg)
+![Fans of film on curling limbs](docs/pictures/fans.jpg)
 
-![Inside the body, looking up](docs/pictures/within.jpg)
+![Light behind the fibres of a limb, from near](docs/pictures/wall.jpg)
 
-*The pictures were made by the renderer of this project. They show lives of earlier rules, with one trunk.* 
+*Three moments of films that the camera of its own made.*
 
 ## What it needs
 
@@ -22,7 +22,7 @@ It is an application for macOS, in Swift and Metal, with nothing from anybody el
 
 ## Start it
 
-Double-click `Morphogenesis.command`. The first time it builds `Morphogenesis.app`, which takes a minute or two, and then opens it. After that the app can be opened by itself.
+Double-click `Morphogenesis.command`. The first time it builds `Morphogenesis.app`, which takes a minute or two, and then opens it. After that the app can be opened by itself. A newly built app stays dark for a quarter of a minute or more at its very first start.
 
 Or in a terminal:
 

@@ -213,3 +213,32 @@ The cathedral was tried again, this time for what drawing can do about it: to st
 **GPU:** interactive, 1920 × 1080, 21 stills in turn with the version before, the lowest of three rounds for each view: 16.92 → 16.91 ms (no change). One view is over 30 ms, a web in seed 1 at 900 s: 31.9 ms, before as after. At an earlier state of this round it took about 31 without any film (31.3 and 30.8 in two rounds), which points to the skin of its limbs. That was not measured again at the end.
 
 ![The cathedral, a lit fold and a bud, before and after](review/9-cathedral.jpg)
+
+## The six views
+
+New lives grow without a centre now, and the camera was taught to look for the six views. All that follows is from its own journeys: nobody led it, nothing was cut within a view. The good stretches were chosen out of about 16 journeys, so they are examples and not the average.
+
+| View | Life | Judged |
+|---|---|---|
+| The endless approach | seed 1 at 1,500 s | **Reached.** One approach, from the body to the net between the fibres. It ends there |
+| Veils through veils | seed 2 at 1,500 s | **In part.** Films stand behind one another, but mostly side by side in the picture |
+| Inside the spiral | seed 396631521 at 6,000 s | **In part.** To the ring, and through it with the gaze. Not along the inside |
+| The breathing wall | seed 1 at 4,500 s | **Reached.** Light wells up behind the strands and goes again |
+| The cathedral | seed 1 at 4,500 s | **In part.** The eye stands below and its gaze rises, but it sees a crowded crown and not a clear hall |
+| The turn | seed 1 at 1,500 s | **Reached.** From fibres that fill the picture out into the dark in one move. It ends at the upper body, not at the whole |
+
+![The endless approach, the breathing wall and the turn: the way of each from left to right](review/10-views-reached.jpg)
+
+*Reached. From above: the endless approach, the breathing wall, the turn.*
+
+![Veils, the spiral and the cathedral: the way of each from left to right](review/11-views-in-part.jpg)
+
+*In part. From above: veils through veils, inside the spiral, the cathedral.*
+
+**How often:** 8 journeys of 5 minutes, the same lives before and after the camera was changed. Approaches 3 → 9, spirals 6 → 9, walls 2 → 3, turns 0 → 1, veils 1 → 0. Places that are a hall by their form 10 → 8, but now the camera goes to such places on purpose, 7 times, where before it never did. It spends 21 % of its time far off, where it was 36 %. These are few journeys, and any change of the camera shuffles them. Only the larger differences mean something.
+
+**The films are not quite of the last camera.** After they were made the camera was mended twice: it no longer shows the passing of the lead from too far off, and halls are now found in the same way wherever the body is. Veils and spiral came out the same after the first of these. The others run differently now, so the same stretch will not be found at the same time.
+
+**Seen on them besides:** in the cathedral the background hazes over and clears again as the focus goes to and fro, since haze counts by the distance in focus. It ends on pale strands with short loose pieces across a joint.
+
+**What is missing for the other three** is growth and not drawing: limbs that arch and close overhead, more and larger films behind one another, coils wide enough to go along inside.

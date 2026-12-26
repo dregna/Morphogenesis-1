@@ -56,7 +56,7 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 - Interactive quality is made for 30 frames a second. Near views take about 31.5 ms of the 33.3 that a frame has, so there may be drops. The slowest frames of very large bodies fall below 30.
 - Tests 01 to 05 were not repeated since the picture became richer and since lives have no centre.
 - When a recording starts the picture may stand still for about 0.3 s. It was seen once, and its cause was not found.
-- **The very first start of a newly built app stays dark for more than 15 s**, while the driver of the GPU prepares the shaders. Later starts take less than a second to the life, which then comes up slowly out of the dark.
+- **The very first start of a newly built app stays dark for more than 15 s**, while the driver of the GPU prepares the shaders. Later starts took 0.4 to 1.2 s to the life in the trials, which then comes up slowly out of the dark.
 - The search for a first look in a hall may cost more in a single frame than other planning. It was not measured.
 
 ## In use
@@ -71,7 +71,7 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 
 ## Over long times
 
-- **That it runs for months was not proven.** The longest lives went on for 60,000 s, 16.7 hours of their time, without picture and camera. Nothing in them had a trend.
+- **That it runs for months was not proven.** The longest lives went on for 60,000 s, 16.7 hours of their time, without picture and camera. Nothing in them had a trend. The two without a centre were begun before the last change of webs and fans and kept their earlier settings for these. With the settings of today no life was lived for so long.
 - A body that is a year old was only made up: a life of 1,800 s was given the age and the distance of 1.6 years. Picture, saving, loading and going on were sound. Its camera took another way after half a minute, and why was not traced.
 - About every twelve hours of life the scene is sent to the GPU anew. Changes that are under way then finish at once.
 - Lives with one trunk, from earlier versions, become more and more dominated by it in old age.
@@ -87,7 +87,8 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 
 ## In the tests
 
-- The app's own trial (`--autotest`) reports one fault at present: "of what is seen, without the panel", a comparison of pictures of the window (likeness 0.969 to 0.988). The cause was not found. So `scripts/validate.sh` will report it too.
+- The app's own trial (`--autotest`) reports one fault every time at present: "of what is seen, without the panel", a comparison of pictures of the window (likeness 0.969 to 0.988). The cause was not found. So `scripts/validate.sh` will report it too.
+- At the very first start of a new build the trial also failed in "it comes out of the dark" and in its first picture, `observer.png`, which was black (0 % lit). Probably the shaders were not ready yet. Two more starts with the same life came out of the dark.
 - `anHeirComesFreeWithoutALeap` does not see everything it is named for: flicker early in the opening, and bright lines one pixel wide. One of its lives passes with little room (3.72 of 4).
 - That dead limbs lose their light is tested for the formula only, not for its use.
 - With the Command Line Tools the linker warns that their `Testing.framework` is made for macOS 14. It concerns only the tests.

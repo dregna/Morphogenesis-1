@@ -33,6 +33,8 @@ open Morphogenesis.app
 
 The first start shows a life that has already grown for a while, after some seconds of darkness. It goes on from where it was at every later start. There is nothing to do but to watch.
 
+**If you have a life from an earlier version**, it goes on in its old kind, with one trunk that all else hangs on. To see growth without a centre, begin a new life: *Life > New Life…* in the menu bar. It asks first and saves the present life, which you can go back to with *Load…*.
+
 ## The most important keys
 
 | Key | |

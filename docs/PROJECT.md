@@ -8,9 +8,9 @@ What it is, how far it is, why it is as it is, and how to go on. It is the first
 
 - All parts of the [plan](plans/morphogenesis-v1.md) are built.
 - **Tests:** 588 in 48 suites passed at 5f9f617, in 1,371 s.
-- **Long lives:** two of 60,000 s without picture and camera, with nothing that rises or runs dry, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+- **Long lives:** two of 60,000 s without picture and camera, with nothing that rises or runs dry. They have the settings for webs and fans from before the last change of these, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 - **`scripts/validate.sh`** was written after that. Only its part `docs` has been run so far.
-- **The app** was tried with three lives, one of them 17 h 41 min old: 30 frames a second with none dropped of 149 each. **One check of its trial fails in all three:** "of what is seen, without the panel", which compares pictures of the window (likeness 0.969 to 0.988). The cause was not found. Full screen was not tried with this build.
+- **The app** was tried with three lives, one of them 17 h 41 min old: 30 frames a second with none dropped of 149 each. **One check of its trial fails in all three:** "of what is seen, without the panel", which compares pictures of the window (likeness 0.969 to 0.988). The cause was not found. **Two more failed in one of them,** which was the very first start of the new build: "it comes out of the dark", and the first picture, which was black. The same life was started twice more and came out of the dark both times. Full screen was not tried with this build.
 - What is not good is in [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Laws that hold
@@ -69,7 +69,7 @@ The history of the repository has each step.
 1. Read this, [LIMITATIONS.md](LIMITATIONS.md) and [ARCHITECTURE.md](ARCHITECTURE.md), above all its rules for changes.
 2. `scripts/validate.sh`. It says what is sound on your machine before you change anything.
 3. For a change: a test that fails first, then the change. `scripts/test.sh --filter NameOfASuite` runs a part.
-4. Changes of growth: compare several seeds over at least 20,000 s (`morpho-tool soak`), as one life says little. Give them a setting, so that old lives stay as they are.
+4. Changes of growth: compare several seeds over at least 20,000 s (`morpho-tool soak`), as one life says little. Give them a setting, so that old lives stay as they are. **By itself `soak` lives a life with one trunk**, and it has no `--life endless`. For lives as they are born now, begin one in the app (*Life > New Life…*), export it, and give the file to `soak --load`. Or write all that `SimConfig.endless` sets, `succession` among it, into a file for `--config`. A saved life keeps the settings it was born with, so after a change of these begin new ones.
 5. Changes of the picture: look at it, before and after, from the same place (`morpho-tool still`, `clip`), and measure the GPU in turns.
 6. Changes of the camera: many journeys (`morpho-tool journey`), as each change shuffles them.
 

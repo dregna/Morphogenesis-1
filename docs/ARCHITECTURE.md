@@ -67,8 +67,8 @@ Who does what, and on which thread:
 ## Rules for whoever changes something
 
 - A saved life must go on as it was. A new rule of growth needs a setting whose value for old lives leaves them as they are. `earlierLivesAreTheSameToTheBit` watches over it.
-- The numbers of enumerations that are in saves never change. A new field raises `SaveFile.formatVersion`.
-- A new look dial is one line in `Dials.swift`, a new command one case in `Shortcuts.swift`. Panel, menu and settings follow.
+- The numbers of enumerations that are in saves never change. A new field in the binary parts of a save raises `SaveFile.formatVersion`. A new setting in `SimConfig` or `Succession` does not: it needs its line in `init(from:)`, and a life without it takes the value given there.
+- A new look dial is one line in `Dials.swift`, and panel and settings follow. A new command needs a case with its title and key in `Shortcuts.swift`, a place in the list of `MainMenu.make` there, and what it does and when it can be chosen in `SessionCommands.swift`. For a button it also needs a line in `ControlPanel.swift`.
 - Colours belong in `Palette.swift` and `LookConfig.swift`.
 
 ## Apple silicon

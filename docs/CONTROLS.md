@@ -21,7 +21,7 @@ Everything here acts on how the life is watched, unless it says otherwise. No ke
 | Tab | From one control to the next, while the panel is open |
 | Cmd-Q, Cmd-H | Quit (the life is saved first), hide |
 
-They are all in the menu bar too.
+All but Esc and Tab are in the menu bar too.
 
 ## The camera by hand
 
@@ -49,61 +49,62 @@ It is made of sections that open and close.
 - **Life:** how fast it goes, 0.25 to 8 times.
 - **Camera:** how fast it goes, 0.25 to 3 times.
 - **Rendering:** the three qualities. Exhibition is for pictures and films. On the GPU this was made for it does not run in real time.
-- **Pictures and Films:** pictures with a longest side of 3,840, 5,120 (as usual) or 7,680 points. Films of 10 s, 30 s, 1, 3 or 10 minutes, with 1,080, 1,440 or 2,160 lines, at 30 or 60 frames per second. The panel says before how large a film will be. *Record* takes what is on the screen as it goes by. *Film What Comes Next* draws every frame with full care, however long that takes. It uses a copy of the life, which rests in the meantime.
+- **Pictures and Films:** pictures with a longest side of 3,840, 5,120 (as usual) or 7,680 pixels. Films of 10 s, 30 s, 1, 3 or 10 minutes, with 1,080, 1,440 or 2,160 lines, at 30 or 60 frames per second. The panel says before how large a film will be. *Record* takes what is on the screen as it goes by. *Film What Comes Next* draws every frame with full care, however long that takes. It uses a copy of the life, which rests in the meantime.
 - **Palette:** five to choose from. A saved life keeps its own.
 - **The look:** the dials below. *All of the Picture as Usual* puts them back.
 - **The Next Life:** seed and biology of a life to come.
 
 ### Dials for the look
 
-They act at once.
+They act at once. The panel shows each in percent of what is usual, so 100% is as usual. That is the palette's own value. Where a palette stands higher than usual, the steps above 100% are smaller.
 
 | Section | Dial | From | To |
 |---|---|---|---|
-| Surface | Relief of Strands | 0 | 1.5 |
-| | Difference of Strands | 0 | 0.42 |
-| | Loose Hairs | 0 | 1 |
-| Material | Sheen | 0 | 0.2 |
-| | Velvet | 0 | 3 |
-| | Color of Age | 0 | 1 |
-| Inner Light | Inner Light | 0 | 2.5 |
-| | Crests of Energy | 0 | 7 |
-| | Embers | 0 | 22 |
-| Air | Density of the Air | 0 | 2.75 |
-| | Light from Above | 0 | 4 |
-| Webs and Fans | Density of Film | 0.05 | 0.7 |
-| | Iridescence | 0 | 1 |
-| | Width of Lace | 0 | 0.75 |
-| | Light in the Margin | 0 | 11 |
-| | Breath | 0 | 2.5 |
-| Picture | Exposure | 0.4 | 2.5 |
-| | Bloom | 0 | 1.8 |
+| Surface | Relief of Strands | 0% | 200% |
+| | Difference of Strands | 0% | 300% |
+| | Loose Hairs | 0% | 125% |
+| Material | Sheen | 0% | 400% |
+| | Velvet | 0% | 250% |
+| | Color of Age | 0% | 167% |
+| Inner Light | Inner Light | 0% | 250% |
+| | Crests of Energy | 0% | 250% |
+| | Embers | 0% | 244% |
+| Air | Density of the Air | 0% | 250% |
+| | Light from Above | 0% | 286% |
+| Webs and Fans | Density of Film | 19% | 269% |
+| | Iridescence | 0% | 250% |
+| | Width of Lace | 0% | 250% |
+| | Light in the Margin | 0% | 250% |
+| | Breath | 0% | 250% |
+| Picture | Exposure | 40% | 250% |
+| | Bloom | 0% | 300% |
 
 ### The next life
 
-A life keeps what it was born with. These dials say with what the next one will be born.
+A life keeps what it was born with. These dials say with what the next one will be born. But for the first and the third the panel shows them in percent of what is usual.
 
 | Dial | From | To | What it does |
 |---|---|---|---|
 | Branching Thresholds | 5, 8, 13 … | 13, 21, 34 … | At which Fibonacci number the first child comes |
-| Fibonacci Scale | 1 | 1.6 | Length of one unit of the Fibonacci numbers |
-| Golden Angle Variation | 0 | ± 20.1° | How far a child may stand beside the golden angle (± 3.4° as usual) |
-| Spiral Curvature | 0.6 | 1.5 | How tightly limbs wind |
-| Torsion | 0 | 0.36 | How far they leave the plane, radians a unit of length |
-| Thickness | 0.6 | 1.6 | How stout they are |
-| Mutation | 0 | 1.5 | How far children differ from their parents |
-| Growth Velocity | 0.1 | 0.24 | Units of length a second (0.2 as usual) |
-| Density of Webs | 0 | 2 | How readily films form between limbs |
+| Fibonacci Scale | 100% | 160% | Length of one unit of the Fibonacci numbers |
+| Golden Angle Variation | ± 0.0° | ± 20.1° | How far a child may stand beside the golden angle (± 3.4° as usual) |
+| Spiral Curvature | 60% | 150% | How tightly limbs wind |
+| Torsion | 0% | 300% | How far they leave the plane |
+| Thickness | 60% | 160% | How stout they are |
+| Mutation | 0% | 150% | How far children differ from their parents |
+| Growth Velocity | 50% | 120% | How fast tips grow (100% is 0.2 units of length a second) |
+| Density of Webs | 0% | 200% | How readily films form between limbs |
 
 - **Seed:** the same seed and the same settings give the same life. An empty field leaves it to chance.
 - **From the Seed** shows it from its first moment. **Already Grown** lets it grow in the dark to 900 s first. That is the usual way.
-- *New Life* asks first, and saves the life that is there.
+- *New Life…* asks first, and saves the life that is there. It is in the menu *Life* too.
+- **A life saved by an earlier version** goes on by its old rules, with one trunk. Growth without a centre comes only with a new life.
 
 The limits are where they are because beyond them lives became crowded or ran out of hand, see [LIMITATIONS.md](LIMITATIONS.md).
 
 ## Research (R)
 
-Numbers of the life in ten or so groups: its seed, age and pace; how many limbs there ever were, live, grow, rest, age, are dead or gone; what has happened since the beginning; where its energy is; what the camera looks at and why; what the picture costs; the simulation and the memory.
+Numbers of the life in eight groups: its seed, age and pace; how many limbs there ever were, live, grow, rest, age, are dead or gone; what has happened since the beginning; where its energy is; what the camera looks at and why; what the picture costs; the simulation and the memory.
 
 Below is the log of events, each with a number of its own such as `BRANCH-000184`. Choose one, and *Trace Back* shows the way from its limb back to the seed.
 
@@ -156,6 +157,6 @@ If the app was broken off, the next start goes on from the newest save that is s
 | `bench` | Tests 01 to 05 of the specification, see [BENCHMARKS.md](BENCHMARKS.md) |
 | `soak` | A very long life with its saves |
 
-Without a command it prints all options. Mind that the tool and the app begin with different lives: `still`, `journey`, `grow`, `bench`, `soak` and `clip` take the earlier rules with one trunk, unless `still` and `journey` are given `--life endless` or `grow` and `soak` a file with `--config`. A saved life can be loaded with `--load` in all but `grow`. In `bench` that is for test 05.
+Without a command it prints all options. Mind that the tool and the app begin with different lives: `still`, `journey`, `grow`, `bench`, `soak` and `clip` take the earlier rules with one trunk, unless `still` and `journey` are given `--life endless` or `grow` and `soak` a file with `--config`. A saved life can be loaded with `--load` in all but `grow`. In `bench` any test then measures that life, and test 05 needs one.
 
-A file for `--config` is JSON with the settings that differ, for example `{"firstThresholdIndex": 4}`. All settings and what they mean are in `Sources/MorphoCore/SimConfig.swift`. Settings that make no sense are refused.
+A file for `--config` is JSON with the settings that differ from `SimConfig()`, the rules of the very first lives, for example `{"firstThresholdIndex": 4}`. It does not build on those that the tool takes without a file (`SimConfig.standard`): for these the file also needs `{"founderReach": 55, "youthfulSubstance": 0.2, "youth": 55}`. For a life without a centre it needs all that `SimConfig.endless` sets, but `founderReach`. All settings and what they mean are in `Sources/MorphoCore/SimConfig.swift`. Settings that make no sense are refused.

@@ -43,7 +43,7 @@ A child starts on the centreline of its parent, exactly at the length of the mil
 
 A limb is laid down in cells of 0.1 · scale, once and for all: what has grown does not move. In each cell the frame turns by an exact arc, without twist (parallel transport by Rodrigues' formula).
 
-- A limb is a chain of sections of golden spirals. In each the radius of curvature opens from 2 to 2φ⁴ times the scale, which is one whole turn: R grows by b for each unit of length. Then the next section begins, with its plane turned by the golden angle about the limb. Sections go over into each other within 4 · scale.
+- A limb is a chain of sections of golden spirals. In each the radius of curvature opens to φ⁴ times what it began with, which is one whole turn: R grows by b for each unit of length. It begins with 2 times the scale, or with 9 · scale² if that is more, as it is for limbs above a scale of 0.22, so that a stout limb has room in its own bend. How far it opens varies by up to a fifth from section to section. Then the next section begins, with its plane turned by the golden angle about the limb. Sections go over into each other within 4 · scale.
 - A torsion of 0.12 per unit takes the spiral out of its plane.
 - Curvature is never more than 0.625 / scale.
 - **Ends:** when a limb comes to its close it winds up in a spiral like a young fern, by 1.02 to 1.95 turns, or, about one in three by its genome, stays open with 0.12 to 0.35 of a turn and may carry a fan.
@@ -84,7 +84,7 @@ Pipe model: a limb has to carry the cross-sections of all that stands on it.
 - Lifespan: 2,400 · scale^0.8, times 0.6 to 1.5 by its genome.
 - A dead limb stands for 150 · (0.5 + scale) s, then decays from the tip inward in 700 · scale s. What its tissue held goes back into the water. A scar stays on its parent.
 - What is gone becomes a short record, so that descent can be traced back to the seed.
-- Growth centres open on vigorous living tissue that has room around it, up to 12 at a time.
+- Growth centres open on vigorous living tissue that has room around it. There is no fixed number of them at a time: that is left to energy, room and budgets. But one limb has at most 12 places that bear or have borne another (long axes that lead or endure have more). Beyond that, new ones open only from the scars of old ones.
 
 ## Heredity
 `Genome.swift`
@@ -107,7 +107,7 @@ A life began with one trunk once, and everything hung on it. New lives have no s
 - When the axis itself gives way, its heir takes over the lead. What lives always hangs together.
 - So the body moves on. The seed and the first trunk go like everything else, and all that is left of them is the record of descent.
 
-In two lives of 60,000 s nothing had a trend, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+In two lives of 60,000 s, with the settings that webs and fans had before the last change, nothing had a trend, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 
 Lives of earlier versions keep the rules they were born with: `SimConfig.standard` with one trunk that grows for ever more slowly, and `SimConfig()` for the very first.
 

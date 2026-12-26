@@ -13,6 +13,8 @@ final class LimbForm {
     var touchedIn = -1
     let spacing: Double
     private let timeStep: Double
+    /// From where `bounds`, `origins` and the collar are seen, and the way through the body is measured. `positions` are in the world.
+    let origin: SceneOrigin
     /// Node of the mother at or before the attachment.
     let attachNode: Int
 
@@ -60,7 +62,8 @@ final class LimbForm {
     /// Over this many ticks at least a limb takes on new radii, and a new collar, which change in steps.
     private static let ease = 16
 
-    init(_ branch: Branch, timeStep: Double) {
+    init(_ branch: Branch, timeStep: Double, origin: SceneOrigin = SceneOrigin()) {
+        self.origin = origin
         id = branch.id
         self.timeStep = timeStep
         mother = branch.parent
@@ -82,7 +85,7 @@ final class LimbForm {
         updateGirths(from: branch, tick: tick, previousTick: previousTick, child: child)
         changedLeaves = []
         guard hasNewGirths || count != known else { return }
-        bounds = LimbBounds(positions: positions, girths: girths.map { max($0.before, $0.now) }, spacing: spacing)
+        bounds = LimbBounds(positions: positions, girths: girths.map { max($0.before, $0.now) }, spacing: spacing, origin: origin.place)
 
         // By the radii that hold in the end, or this would depend on when updates were made.
         for node in 0...count {
@@ -129,10 +132,10 @@ final class LimbForm {
         let page = NodeStore.nodesPerPage
         origins.removeSubrange(min((start + page - 1) / page, origins.count)...)
         for (index, frame) in zip(start..., frames) {
-            if index % page == 0 { origins.append(NodeStore.origin(near: positions[index])) }
+            if index % page == 0 { origins.append(NodeStore.origin(near: positions[index] - self.origin.place)) }
             let origin = SIMD3<Double>(origins[index / page].x.asDouble, origins[index / page].y.asDouble,
                                        origins[index / page].z.asDouble)
-            let local = SIMD3<Float>(positions[index] - origin)
+            let local = SIMD3<Float>(positions[index] - self.origin.place - origin)
             shapes.append(NodeShape(x: local.x, y: local.y, z: local.z, normal: Octahedral.pack(frame.normal),
                                     birthTick: SceneClock.tick(ofBirth: births[index - start], timeStep: timeStep, now: tick)))
         }
@@ -151,7 +154,20 @@ final class LimbForm {
             for index in radii.indices {
                 let s = Double(index) * spacing
                 guard s < far else { break }
-                radii[index] = Float(branch.standingRadius(at: s))
+                // The wall goes over into the tissue, or the skin would have a step where it ends.
+                let x = min((far - s) / Self.wallEnd, 1)
+                radii[index] += (Float(branch.standingRadius(at: s)) - radii[index]) * Float(x * x * (3 - 2 * x))
+            }
+        }
+        if branch.isHeirOfItsMother, branch.parent != nil {
+            // Its base keeps within the collar, or it would come through that with a hard edge, being as stout as the limb that bears it. With the collar it is
+            // given up as the break comes near, see `mergedAt` in the shaders.
+            let girth = branch.standingRadius(at: 0), most = Double(room.mostRoom), x = min(max((-Double(front) - 0.45 * most) / max(0.5 * most, 1e-6), 0), 1)
+            let slim = most > 0 ? Self.slimness * x * x * (3 - 2 * x) : Self.slimness
+            for index in radii.indices {
+                let y = Double(index) * spacing / (Self.slimPart * girth)
+                guard y < 1 else { break }
+                radii[index] *= Float(1 - slim * (1 - y * y * (3 - 2 * y)))
             }
         }
         carryStoutChildren(&radii, branch: branch, child: child)
@@ -175,6 +191,11 @@ final class LimbForm {
             girthTicks = 0
         }
     }
+
+    /// Over this length at its end the hollow wall of a withered limb goes over into sound tissue.
+    private static let wallEnd = 12.0
+    /// By how much of its girth an heir is slimmer at its base, and for how many girths from there on.
+    private static let slimness = 0.3, slimPart = 3.0
 
     /// A limb that stopped where it bore a child ends in a fine tip, while the child may have
     /// become as stout as the limb is further back. The child is then the limb's continuation:
@@ -238,7 +259,7 @@ final class LimbForm {
     /// The nearest place of the limb to `point`, by its rounded girths, and the distance from its
     /// surface there; nil if that is more than `limit`. `u` is a node.
     func nearest(to point: SIMD3<Double>, within limit: Double) -> (u: Int, distance: Double)? {
-        let target = SIMD3<Float>(point)
+        let target = SIMD3<Float>(point - origin.place)
         var best: (u: Int, distance: Double)?
         func least(_ stretch: Stretch) -> Double {
             Double(simd_distance(stretch.center, target) - stretch.reach - stretch.girth * Self.excess) - 1e-4
@@ -302,10 +323,10 @@ final class LimbForm {
         if ending.length > 0 { endLength = ending.length }
         record.endLength = endLength
         record.bornTick = SceneClock.tick(ofBirth: branch.bornAt, timeStep: timeStep, now: tick)
-        record.pathDistance = Float(branch.pathDistanceAtBase)
+        record.pathDistance = Float(branch.pathDistanceAtBase - origin.path)
         record.scale = Float(branch.scale)
         record.state = UInt32(branch.state.rawValue)
-        record.generation = UInt32(branch.generation)
+        record.generation = UInt32(clamping: branch.generation)
         (record.lifeTick, record.lifeTicks) = (SceneClock.tick(tick - lengthTicks), Float(Self.lifeEase))
         (record.lifeBefore, record.life) = (lifeBefore, life)
         record.seed = UInt32(truncatingIfNeeded: (UInt64(truncatingIfNeeded: id) &+ 1) &* 0x9E37_79B9_7F4A_7C15 >> 32)

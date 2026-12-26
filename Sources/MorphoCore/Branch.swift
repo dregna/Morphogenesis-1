@@ -57,7 +57,7 @@ public final class Branch {
     /// The last parent node at or before `attachS`.
     public let attachNode: Int
     /// Distance from the organism's origin to this branch's base, along the branches.
-    public let pathDistanceAtBase: Double
+    public private(set) var pathDistanceAtBase: Double
     /// How much of that is along the founder. Follows from the mother.
     let founderDistance: Double
     // Succession, see `Succession`. Lives without it have no use for any of this.
@@ -288,7 +288,7 @@ public final class Branch {
         regenerationCount = try reader.int(in: 0...Plausible.count, "number of centres")
         lineage = try reader.int(in: Plausible.ids, "branch")
         attachS = try reader.double(in: 0...Plausible.extent, "attachment")
-        attachNode = try reader.int(in: 0...Int(Int32.max), "attachment")
+        attachNode = try reader.int(in: 0...Plausible.nodes, "attachment")
         pathDistanceAtBase = try reader.double()
         founderDistance = record?.founderDistance ?? Self.founderDistance(attachS: attachS, mother: self.mother)
         bornAt = try reader.double()
@@ -399,6 +399,12 @@ public final class Branch {
             if (line.count - 1) % Self.tissueStride == 0 { settle(in: &tissue) }
         }
         return tissueHandles.count > known
+    }
+
+    /// The same limb elsewhere, and further by `path` from the founder, apart from its balls in the tissue. For tests.
+    func move(by shift: SIMD3<Double>, path: Double) {
+        line.move(by: shift)
+        pathDistanceAtBase += path
     }
 
     /// Puts a ball at the last node.

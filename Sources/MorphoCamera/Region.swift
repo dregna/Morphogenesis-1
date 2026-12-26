@@ -63,6 +63,10 @@ public struct Region: Sendable {
     var event: BioEvent?
     /// Where to stand to see it, if there is one place for that.
     var stand: SIMD3<Double>?
+    /// Where one looks first from there, before the gaze rises to `center`.
+    var foot: SIMD3<Double>?
+    /// For a sheet: from it to others that stand behind or before it, if there are any, and how many.
+    var beyond: SIMD3<Double>?, layers = 0
 }
 
 /// Finds what there is to look at. Everything here depends on the sample alone, in a definite order.
@@ -113,7 +117,7 @@ struct RegionFinder {
     func outline(_ limb: WorldSample.Limb) -> ArraySlice<SIMD4<Float>> { sample.points[limb.points] }
 
     /// The place at a share of the length, by the outline.
-    private func place(_ limb: WorldSample.Limb, at share: Double) -> SIMD4<Double> {
+    func place(_ limb: WorldSample.Limb, at share: Double) -> SIMD4<Double> {
         let points = outline(limb), at = min(max(share, 0), 1) * Double(points.count - 1), low = min(Int(at), points.count - 1), high = min(low + 1, points.count - 1)
         let a = SIMD4<Double>(points[points.startIndex + low]), b = SIMD4<Double>(points[points.startIndex + high])
         return a + (b - a) * (at - Double(low))
@@ -139,12 +143,20 @@ struct RegionFinder {
         return sorted.enumerated().map { ($1.size, $1.index, 1 - Double($0) / Double(max(sorted.count, 1))) }
     }
 
+    /// Up to where along a limb there is more than a thread of it.
+    private func soundShare(_ limb: WorldSample.Limb) -> Double {
+        let points = outline(limb), last = points.lastIndex { Double($0.w) > 0.3 * limb.radius } ?? points.startIndex
+        return Double(last - points.startIndex) / Double(max(points.count - 1, 1))
+    }
+
     private func limbs() -> [Region] {
         let candidates = sample.limbs.enumerated().filter { $1.isLiving && $1.length > 4 * $1.radius && $1.length > 0.06 * bodyRadius }
-        return largest(56, of: candidates.map { ($1.radius.squareRoot() * $1.length, $0) }).map { size, index, rank in
+        return largest(56, of: candidates.map { ($1.radius.squareRoot() * $1.length, $0) }).compactMap { size, index, rank in
             let limb = sample.limbs[index]
-            // What of the great ones is hidden in others is passed over.
-            var region = region(.limb, limb.id, of: index, (0...10).map { place(limb, at: 0.12 + 0.88 * Double($0) / 10) }, size: limb.length)
+            // What of the great ones is hidden in others is passed over, and so is an end that has withered to a thread.
+            let there = limb.isWasting ? soundShare(limb) : 1
+            guard there > 0.3 else { return nil }
+            var region = region(.limb, limb.id, of: index, (0...10).map { place(limb, at: (0.12 + 0.88 * Double($0) / 10) * there) }, size: limb.length)
             region.rank = rank
             region.rarity = limb.isRegeneration ? 0.7 : max(0, 0.6 - 0.2 * Double(orders[index]))
             return region
@@ -187,7 +199,7 @@ struct RegionFinder {
     }
 
     private func curls() -> [Region] {
-        let candidates = sample.limbs.enumerated().filter { $1.isDormant && $1.isLiving && !$1.isEngulfed && $1.scale < 0.5 && $1.length > 4 * $1.scale }
+        let candidates = sample.limbs.enumerated().filter { $1.isDormant && $1.isLiving && !$1.isWasting && !$1.isEngulfed && $1.scale < 0.5 && $1.length > 4 * $1.scale }
         return largest(40, of: candidates.map { ($1.radius * $1.length.squareRoot(), $0) }).map { size, index, rank in
             let limb = sample.limbs[index], share = min(8 * limb.scale / limb.length, 0.6)
             var region = region(.curl, limb.id, of: index, (0...8).map { place(limb, at: 1 - share * Double($0) / 8) }, size: limb.length)
@@ -270,7 +282,10 @@ struct RegionFinder {
             guard sheet.isFan, sheet.vitality > 0.3 else { return nil }
             return (area(sheet).area, index)
         }
-        let greatest = largest(50, of: known)
+        let greatest = largest(50, of: known), faces = greatest.map { _, index, _ -> (middle: SIMD3<Double>, normal: SIMD3<Double>) in
+            let grid = sample.sheets[index].grid
+            return (SIMD3<Double>(grid.reduce(.zero, +) / Float(grid.count)), area(sample.sheets[index]).normal)
+        }
         return greatest.flatMap { size, index, rank -> [Region] in
             let sheet = sample.sheets[index], clear = clearShare(sheet), normal = area(sheet).normal
             guard clear > 0.35 else { return [] }
@@ -279,6 +294,17 @@ struct RegionFinder {
             if var fan = region(.fan, of: sheet, row(3) + row(1), normal: normal, size: size.squareRoot()) {
                 fan.rank = rank * clear
                 fan.rarity = 0.5 * rank * rank
+                // Others that stand behind it, face to face: one looks through all of them.
+                let behind = greatest.indices.filter { other in
+                    guard greatest[other].index != index else { return false }
+                    let way = faces[other].middle - fan.center, distance = simd_length(way)
+                    return distance > 0.3 * fan.radius && distance < 4.5 * fan.radius && abs(simd_dot(way, normal)) > 0.6 * distance && abs(simd_dot(faces[other].normal, normal)) > 0.5
+                }.sorted { simd_distance_squared(faces[$0].middle, fan.center) < simd_distance_squared(faces[$1].middle, fan.center) }
+                if let next = behind.first {
+                    fan.beyond = simd_normalize(faces[next].middle - fan.center)
+                    fan.layers = behind.count
+                    fan.rarity = min(fan.rarity + 0.3 * Double(min(behind.count, 3)), 1)
+                }
                 result.append(fan)
             }
             if sheet.age > 60, rank > 0.3 {

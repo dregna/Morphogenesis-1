@@ -25,6 +25,17 @@ import simd
         #expect(compared > 300)
     }
 
+    /// Beside the thin end of a limb that tapers much there is open water, whatever its girth is on average.
+    @Test func whatTapersEndsWhereItIsThin() throws {
+        let tree = SolidTree([.init(a: SIMD4(0, 0, 0, 2), b: SIMD4(6, 0, 0, 0.1), c: .zero, owner: 7, kind: .limb)])
+        let beside = SIMD3(5.6, 0.9, 0)
+        #expect(try #require(tree.nearest(to: beside, within: 2, padded: false)).distance > 0.6)
+        #expect(tree.cast(from: beside, along: SIMD3(0, 1, 0), within: 1).limb == nil && tree.cast(from: beside, along: SIMD3(0, -1, 0), within: 0.3).limb == nil)
+        let ahead = try #require(tree.cast(from: beside, along: SIMD3(0, -1, 0), within: 3).limb)
+        #expect(abs(ahead.distance - 0.673) < 0.02, "\(ahead.distance)")
+        #expect(tree.cast(from: SIMD3(1, 0.5, 0), along: SIMD3(0, 1, 0), within: 1).limb?.distance == 0)
+    }
+
     /// Against trying every solid in turn.
     @Test func theTreeFindsWhatIsNearestAndFirst() {
         var random = RandomStream(seed: 2, label: "test")
@@ -32,8 +43,8 @@ import simd
         for count in [0, 1, 3, 4, 5, 70, 400] {
             let solids = (0..<count).map { index -> SolidTree.Solid in
                 let a = point(10), b = a + point(2), c = a + point(2)
-                return index % 3 == 0 ? .init(a: SIMD4(SIMD3<Float>(a), 0), b: SIMD4(SIMD3<Float>(b), 0), c: SIMD4(SIMD3<Float>(c), 0), owner: Int32(index), kind: .sheet)
-                    : .init(a: SIMD4(SIMD3<Float>(a), 0.3), b: SIMD4(SIMD3<Float>(b), 0.3), c: .zero, owner: Int32(index), kind: .limb)
+                return index % 3 == 0 ? .init(a: SIMD4(SIMD3<Float>(a), 0), b: SIMD4(SIMD3<Float>(b), 0), c: SIMD4(SIMD3<Float>(c), 0), owner: index, kind: .sheet)
+                    : .init(a: SIMD4(SIMD3<Float>(a), 0.3), b: SIMD4(SIMD3<Float>(b), 0.3), c: .zero, owner: index, kind: .limb)
             }
             let tree = SolidTree(solids), alone = solids.map { SolidTree([$0]) }
             for _ in 0..<60 {
@@ -88,6 +99,23 @@ import simd
         let motion = Motion(frames)
         #expect(motion.speed < CameraBody.Limits.speed)
         #expect(motion.acceleration < CameraBody.Limits.acceleration)
+    }
+
+    /// It hurries off from one limb toward another that lies ahead. While the first is the nearer one it already heeds the
+    /// second, so that it need not brake hard when that has become the nearest.
+    @Test(arguments: [2.0, 2.4, 2.8, 3.4]) func itSeesWhatLiesAhead(gap: Double) {
+        let world = limbs([(SIMD3(0, -9, 0), SIMD3(0, 9, 0)), (SIMD3(gap, -9, 0), SIMD3(gap, 9, 0))]), goal = SIMD3(gap - 0.55, 0, 0)
+        var body = CameraBody(position: SIMD3(0.65, 0, 0), forward: SIMD3(1, 0, 0), focusDistance: 3.45), frames: [(pose: CameraPose, dt: Double)] = []
+        body.velocity = SIMD3(0.45, 0, 0)
+        for _ in 0..<600 {
+            body.follow(.init(position: goal, velocity: simd_length(goal - body.position) > 0.3 ? SIMD3(0.6, 0, 0) : .zero, forward: SIMD3(1, 0, 0), fovY: 0.6, focus: 3.45, berth: 0.27), in: world, for: 1.0 / 30)
+            frames.append((body.pose, 1.0 / 30))
+        }
+        let motion = Motion(frames)
+        #expect(motion.speed <= CameraBody.Limits.speed && motion.acceleration <= CameraBody.Limits.acceleration)
+        // And it arrives all the same.
+        #expect(abs(body.position.x - goal.x) < 0.15)
+        #expect(frames.allSatisfy { world.distance(to: $0.pose.position, within: 9) ?? 9 > 0.1 })
     }
 
     /// From looking steeply down on one side to steeply down on the other: around, not over the top.

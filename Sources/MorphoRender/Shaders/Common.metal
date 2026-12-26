@@ -148,6 +148,7 @@ struct LookUniforms {
     float beadSize, beadLight, budSize, budShare;
     float iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth, shelter;
     float variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer;
+    float hueFade, hueSettled;
 };
 
 /// All that describes the organism's limbs, in reach of every shader that wants to look.

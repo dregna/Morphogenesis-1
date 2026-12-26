@@ -141,8 +141,8 @@ struct JourneyStatistics {
         if director.isStaying, let target = director.target, target.kind != .body, let region = journey.world.region(target) {
             stays += 1
             // The end of a limb, or the middle of anything else.
-            let end = target.kind == .tip ? journey.organism.branches.first { $0.id == target.id }.flatMap { journey.organism.outline(of: $0).last } : nil
-            let way = (end.map { SIMD3(Double($0.x), Double($0.y), Double($0.z)) } ?? region.center) - pose.position, ahead = simd_dot(way, pose.forward), half = tan(pose.fovY / 2) * ahead
+            let end = target.kind == .tip ? journey.organism.branches.first { $0.id == target.id }.map { $0.sample(at: $0.length).position } : nil
+            let way = (end ?? region.center) - pose.position, ahead = simd_dot(way, pose.forward), half = tan(pose.fovY / 2) * ahead
             if ahead <= 0 || abs(simd_dot(way, pose.up)) > half || abs(simd_dot(way, simd_cross(pose.forward, pose.up))) > half * aspect { missed += 1 }
         }
         greatWebs.formUnion(journey.world.greatWebs)
@@ -177,7 +177,7 @@ struct JourneyStatistics {
         }
         func top(_ shares: [BranchID: Double]) -> String {
             let sum = max(shares.values.reduce(0, +), 1e-9), sorted = shares.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
-            return "\(shares.count), most time: " + sorted.prefix(5).map { String(format: "%d %.0f%%", $0.key, 100 * $0.value / sum) }.joined(separator: ", ")
+            return "\(shares.count), most time: " + sorted.prefix(5).map { "\($0.key) " + String(format: "%.0f%%", 100 * $0.value / sum) }.joined(separator: ", ")
         }
         let whole = max(seconds.values.reduce(0, +), 1e-9)
         return """

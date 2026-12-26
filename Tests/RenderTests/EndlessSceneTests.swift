@@ -15,9 +15,9 @@ extension RenderTests {
         builder.renewal = .max
         try renderer.apply(builder.delta(from: organism))
         var alone: Set<BranchID> = [0], releases = 0, lastCheck = 0.0, steps = [16, 7, 40, 3, 90]
-        var girths: [BranchID: [Float]] = [:]
+        var girths: [BranchID: [Float]] = [:], steepest = SIMD2<Float>.zero
         while organism.time < 2700 {
-            let before = organism.time
+            let before = organism.time, lastTick = organism.tick, shine = shine(of: renderer.store, at: organism.tick)
             // Closely where an heir is about to be left alone.
             let isNear = organism.branches.contains { $0.isStandingAloneSoon }
             organism.advance(ticks: isNear ? 4 : steps[0])
@@ -34,14 +34,19 @@ extension RenderTests {
                 #expect(limb.record.host == LimbRecord.noLimb && builder.forms[id]!.mother == nil)
                 // Its joint was a thread by then, so nothing is seen of its going.
                 #expect(limb.record.rootBefore.width < 0.15, "a collar of \(limb.record.rootBefore.width) leaps away")
-                // Nor does the light in the body go out while crests find their new way.
-                for ticks in stride(from: 0.0, through: 30, by: 5) {
-                    let frame = renderer.view(nearPose, simTime: organism.time + ticks * organism.config.timeStep, x: 0, y: 0, width: 64, height: 64).0
-                    let flows = renderer.store.flows(at: frame)
-                    // Single limbs may find another host at the same time, and those do.
-                    let dark = renderer.store.limbs.filter { flows[$0.index].fade < 0.9 }.count
-                    #expect(flows[renderer.store.limb(id)!.index].fade > 0.999 && dark * 20 < renderer.store.limbs.count, "\(dark) dark after \(ticks) ticks")
+            }
+            if !fresh.isEmpty {
+                // Nor does the light in the body leap while crests find their new way: neither how strong it is nor its hue, on any limb.
+                var last = shine
+                for tick in lastTick...lastTick + 34 {
+                    let now = self.shine(of: renderer.store, at: tick)
+                    for (id, places) in now {
+                        guard let old = last[id] else { continue }
+                        for (here, before) in zip(places, old) { steepest = simd_max(steepest, abs(here - before)) }
+                    }
+                    last = now
                 }
+                #expect(steepest.max() < 0.08, "power and hue leap by \(steepest) in a tick, by \(organism.time) s")
             }
             // No tissue leaps: from one update to the next, none that is there loses more than a little of its girth.
             for form in builder.forms.values {
@@ -55,17 +60,8 @@ extension RenderTests {
             guard !fresh.isEmpty || organism.time > lastCheck + 250 else { continue }
             lastCheck = organism.time
             // The organism looks only from time to time what it has to report. In such haste much has gone on since: it looks once more.
+            // Beyond that nothing is told anew, or this would not show what the steps have left out.
             organism.report()
-            // Decay that is held up by what lives on a limb goes on by less than is worth telling. It stays that near to what was told, and is told now.
-            let decaying = organism.branches.filter { $0.decay > 0 }
-            #expect(decaying.allSatisfy { abs($0.decay - $0.reportedDecay) < 0.0101 })
-            // So it is with the room at an end, which goes by the girth of a mother that still thickens: by less than `agrees` allows for the foot.
-            let ending = organism.branches.filter { organism.witheringFront(on: $0) > -Branch.witheringReach }
-            for limb in ending {
-                let told = try #require(renderer.store.limb(limb.id)).record.life.foot, now = EndRoom(of: limb, front: organism.witheringFront(on: limb), in: organism).foot
-                #expect(abs(told - now) <= 0.04, "the foot of limb \(limb.id) is \(told), not \(now)")
-            }
-            organism.markChanged(decaying + ending.filter { $0.decay == 0 })
             try renderer.apply(builder.delta(from: organism))
             let other = try Renderer(device: renderer.device)
             try other.apply(SceneBuilder().delta(from: organism))
@@ -74,11 +70,35 @@ extension RenderTests {
             for (id, limb) in a where limb.record.life.ending == 0 { a[id]!.record.endLength = 0 }
             for (id, limb) in b where limb.record.life.ending == 0 { b[id]!.record.endLength = 0 }
             #expect(a.count == organism.branches.count && b.count == a.count)
+            // The room at an end goes by the girth of a mother that still thickens, and what stands there by its own. Both creep by less than is worth telling.
+            for (id, limb) in b {
+                guard var here = a[id], here.girths.count == limb.girths.count else { continue }
+                let (one, two) = (here.record.life, limb.record.life)
+                if max(abs(one.roomA - two.roomA).max(), abs(one.roomB - two.roomB).max()) <= 0.03 { (here.record.life.roomA, here.record.life.roomB) = (two.roomA, two.roomB) }
+                for index in here.girths.indices where abs(here.girths[index] - limb.girths[index]) <= 0.02 { here.girths[index] = limb.girths[index] }
+                // Where the collar of what has all but gone is a thread, thinner than a twentieth, its end creeps by as little.
+                let (ours, theirs) = (here.record.root, limb.record.root)
+                if max(ours.width, theirs.width) < 0.05, abs(ours.exit - theirs.exit) <= 0.08, abs(ours.width - theirs.width) <= 0.002 {
+                    (here.record.root.exit, here.record.root.width, here.collar) = (theirs.exit, theirs.width, limb.collar)
+                }
+                a[id] = here
+            }
             let different = b.keys.sorted().filter { id in a[id]?.agrees(with: b[id]!) != true }
             #expect(different.isEmpty, "\(different.count) limbs differ at \(organism.time) s, first \(different.prefix(5))")
         }
         #expect(releases >= 2)
         #expect(organism.branch(id: 0) == nil)
+    }
+
+    /// How strong the light in each limb is at two places, near its foot and half way along it, and of what hue.
+    private func shine(of store: NodeStore, at tick: Int) -> [BranchID: [SIMD2<Float>]] {
+        var frame = FrameUniforms()
+        frame.tick = Int32(tick)
+        let flows = store.flows(at: frame)
+        return Dictionary(uniqueKeysWithValues: store.limbs.map { limb in
+            let flow = flows[limb.index]
+            return (limb.id, [flow.exit + 0.5 * limb.record.scale, max(0.5 * limb.record.length, flow.exit)].map { SIMD2(flow.at($0).power * flow.fade, flow.family($0).kin) })
+        })
     }
 
     /// What is drawn of an end that withers: a stout wall, unevenly broken off, and hollow; not a horn, and not a clean cut.
@@ -145,6 +165,36 @@ extension RenderTests {
         }
     }
 
+    /// Where an heir takes over from its mother no ring is to be seen: the skin has no step where the hollow wall ends, and the base of the heir does not come
+    /// through the collar, but keeps well within the limb that bears it, until the break comes near.
+    @Test func anHeirRunsOnFromItsMotherWithoutASeam() throws {
+        var joints = 0, walls = 0, step = 0.0, proud = 0.0
+        for seed in [UInt64](1...3) {
+            let organism = grown(seed: seed, to: 2000, config: .endless)
+            for _ in 0..<12 {
+                organism.advance(ticks: 1000)
+                let builder = SceneBuilder()
+                _ = builder.delta(from: organism)
+                for heir in organism.branches where heir.isHeirOfItsMother && heir.length > 40 {
+                    guard let mother = heir.parent.flatMap({ builder.forms[$0] }), let form = builder.forms[heir.id] else { continue }
+                    let front = organism.witheringFront(on: heir), girths = form.girths.map { Double($0.now) }, last = Int(60 / form.spacing)
+                    // The torn end itself is as uneven as it likes.
+                    let first = 2 + Int(max(front + Double(EndRoom.deepest), 0) / form.spacing)
+                    joints += 1
+                    if front > -Branch.witheringReach { walls += 1 }
+                    // Node 0 is the second of them.
+                    for i in stride(from: first, to: min(last, girths.count - 2), by: 1) { step = max(step, abs(girths[i + 1] - 2 * girths[i] + girths[i - 1]) / girths[i]) }
+                    guard front < -Double(EndRoom.deepest) else { continue }
+                    proud = max(proud, girths[1] / Double(mother.girths[Int(heir.attachS / mother.spacing) + 1].now))
+                }
+            }
+        }
+        print("joints of heirs: \(joints), \(walls) with a wall, step \(step), base \(proud) of the mother's girth")
+        #expect(joints >= 10 && walls >= 3)
+        #expect(step < 0.005)
+        #expect(proud < 0.85)
+    }
+
     /// Tissue breathes where it lives, and holds still where it is dull and dead, as far as an end may be broken off. Up to there the girths at rest are those
     /// that are drawn, so that the pattern of the skin lies as the hollow wall does.
     @Test(.enabled(if: hasGPU, noGPU)) func whatHasWitheredDoesNotBreathe() throws {
@@ -187,6 +237,15 @@ extension RenderTests {
             // As it lives, half dull, and dead.
             if index % 3 == 0 { #expect(light == SIMD2(1, 1)) } else { #expect(light.x < 0.05 && light.y < 0.05, "\(light)") }
         }
+
+        // Nor in a limb that dies, though no front has come there: it goes with its decay.
+        let dying = try work(out: """
+            Tissue tissue = {};
+            (tissue.emission = 1, tissue.stray = 1);
+            tissue = whereDead(tissue, p.x);
+            found = float2(tissue.emission.r, tissue.stray.r);
+            """, for: [Float(0), 0.3, 0.6, 1].map { SIMD4($0, 0, 0, 0) })
+        #expect(dying[0] == SIMD2(1, 1) && dying[1].max() < 0.6 && dying[1].min() > 0.4 && dying[2] == .zero && dying[3] == .zero, "\(dying)")
 
         // In the picture, with no light but what the body makes itself: into the hollow from behind.
         var look = LookConfig()

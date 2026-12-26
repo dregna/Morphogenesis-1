@@ -26,24 +26,27 @@ public struct BodyReport: Sendable {
 
     init(of organism: Organism) {
         (seed, tick, stats, events) = (organism.config.seed, organism.tick, organism.stats, organism.events.recent)
-        var limbs: [Int] = [], tips: [Int] = [], energy: [Double] = [], deepest = 0
-        for branch in organism.branches {
-            deepest = max(deepest, branch.generation)
-            while limbs.count <= deepest { (limbs, tips, energy) = (limbs + [0], tips + [0], energy + [0]) }
-            guard branch.isLiving else { continue }
-            limbs[branch.generation] += 1
-            energy[branch.generation] += branch.energy
-            if branch.isGrowing { tips[branch.generation] += 1 }
-        }
-        self.deepest = deepest
-        shares = limbs.indices.filter { limbs[$0] > 0 }.map { Share(generation: $0, limbs: limbs[$0], energy: energy[$0]) }
-        let counted = tips.contains { $0 > 0 } ? tips : limbs
-        generation = counted.indices.max { (counted[$0], $1) < (counted[$1], $0) } ?? 0
+        (deepest, generation, shares) = Self.census(organism.branches.map { ($0.generation, $0.isLiving, $0.isLiving && $0.isGrowing, $0.energy) })
         stoutest = organism.branches.map { (id: $0.id, bulk: $0.radius * $0.radius * $0.length) }.sorted { ($0.bulk, $1.id) > ($1.bulk, $0.id) }.prefix(8).map(\.id)
         traits = LifeDial.all.compactMap { dial in
             let value = dial.value(in: organism.config)
             return value == dial.usual ? nil : "\(dial.title) \(dial.text(value))"
         }
+    }
+}
+
+extension BodyReport {
+    /// By the generations that there are, however many have been before them. The first of two that count as much is that to which most belong.
+    static func census(_ limbs: [(generation: Int, isLiving: Bool, isGrowing: Bool, energy: Double)]) -> (deepest: Int, generation: Int, shares: [Share]) {
+        var counts: [Int: (limbs: Int, tips: Int, energy: Double)] = [:]
+        for limb in limbs where limb.isLiving {
+            counts[limb.generation, default: (0, 0, 0)].limbs += 1
+            counts[limb.generation]!.tips += limb.isGrowing ? 1 : 0
+            counts[limb.generation]!.energy += limb.energy
+        }
+        let present = counts.sorted { $0.key < $1.key }, grows = present.contains { $0.value.tips > 0 }
+        let most = present.max { (grows ? $0.value.tips : $0.value.limbs, $1.key) < (grows ? $1.value.tips : $1.value.limbs, $0.key) }
+        return (limbs.map(\.generation).max() ?? 0, most?.key ?? 0, present.map { Share(generation: $0.key, limbs: $0.value.limbs, energy: $0.value.energy) })
     }
 }
 

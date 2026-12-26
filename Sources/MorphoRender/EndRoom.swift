@@ -13,6 +13,7 @@ struct EndRoom: Equatable {
     /// Where its heir stands. There the wall goes on in the heir, and so does the break when it comes there.
     private(set) var fork = LimbLife.noFork
 
+    var mostRoom: Float { values.max() }
     var first: SIMD4<Float> { values.lowHalf }
     var second: SIMD4<Float> { values.highHalf }
 

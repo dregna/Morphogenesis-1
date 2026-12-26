@@ -427,10 +427,12 @@ struct LookUniforms {
     var beadSize, beadLight, budSize, budShare: Float
     var iridescence, breath, wave, drape, tipShare, knotSize, curlLength, poreGroups, budPoint, swell, glimmer, undertow, leafDepth, shelter: Float
     var variety, hueWay, hueLineage, hueVigor, hueDepth, wet, wetLayer: Float
+    /// Where the scene's origin stands in the course of colours, see `measureHues`.
+    var hueFade, hueSettled: Float
 
     /// Nothing that a look says can spoil the picture altogether: what is no number has its default, and
-    /// where there has to be some of a thing there is.
-    init(_ look: LookConfig) {
+    /// where there has to be some of a thing there is. `path` is that of the scene's origin.
+    init(_ look: LookConfig, path: Double = 0) {
         self.init(raw: look)
         let usual = LookUniforms(raw: LookConfig())
         withUnsafeMutableBytes(of: &self) { mine in
@@ -465,6 +467,16 @@ struct LookUniforms {
         breath = min(max(breath, 0), 3)
         // Beyond that scallops would reach the limb.
         scallop = min(max(scallop, 0), 1)
+        measureHues(from: path)
+    }
+
+    /// Along the first stretch of a body its living light goes from the first colour to the last, and what stays behind in that is `hueFade`. A body that lives on
+    /// gets longer than that by any measure. From `hueSettled` on the colours go back and forth between the ends in a slow wave, and never come to rest.
+    private mutating func measureHues(from path: Double) {
+        let way = Double(hueWay), settled = 2 * way, turn = 2 * Double.pi * way
+        hueFade = Float(exp(-path / way))
+        // Of what is long past only the part of a turn counts. One more leaves room for what lies a little behind the origin.
+        hueSettled = Float(path < settled ? settled - path : -(path - settled).truncatingRemainder(dividingBy: turn) - turn)
     }
 
     /// Just what it says.
@@ -504,6 +516,8 @@ struct LookUniforms {
         (first, second, third, fourth) = (color(spectrum.first), color(spectrum.second), color(spectrum.third), color(spectrum.fourth))
         (variety, hueWay, hueLineage, hueVigor, hueDepth) = (spectrum.variety, spectrum.way, spectrum.lineage, spectrum.vigor, spectrum.depth)
         (wet, wetLayer) = (spectrum.wet, spectrum.layer)
+        (hueFade, hueSettled) = (1, 0)
         (hairLength, hairDensity, hairLight) = (look.hairs.length, look.hairs.density, look.hairs.brightness)
+        measureHues(from: 0)
     }
 }

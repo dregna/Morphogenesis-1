@@ -368,7 +368,7 @@ import simd
         let worlds = await grown.value, count = 600 * 30
         var unseen = 0, wrong = 0
         // Six journeys at least, and on until there has been a stay without a look, which is rare.
-        for seed in 1...24 as ClosedRange<UInt64> where seed <= 6 || unseen == 0 {
+        for seed in 1...96 as ClosedRange<UInt64> where seed <= 6 || unseen == 0 {
             let director = Director(seed: seed)
             var arrival: (key: RegionKey, visits: Int, hasLooked: Bool)?, last: Director.State?
             for index in 0..<count {

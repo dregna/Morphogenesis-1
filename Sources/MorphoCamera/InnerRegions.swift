@@ -45,39 +45,73 @@ extension RegionFinder {
         }
     }
 
-    /// Places deep inside from where great limbs are seen to cross overhead.
+    /// Places from where great limbs are seen to arch overhead, with open water between them. One goes in beneath them, looks along the
+    /// hall at first (`foot`), and then up into its roof (`center`).
     func vaults() -> [Region] {
-        // Neither at the edge nor in a cleft. A slender body closes in few places by half; what stands overhead the rays tell.
-        let deep = roadmap.places.filter { $0.enclosure > 0.28 && $0.clearance > 0.03 * bodyRadius && simd_distance($0.position, center) < 0.7 * bodyRadius }
-            .sorted { ($0.enclosure * $0.clearance.squareRoot(), $1.position.x) > ($1.enclosure * $1.clearance.squareRoot(), $0.position.x) }.prefix(8)
+        let isGreat = { (limb: WorldSample.Limb) in limb.radius > 0.012 * bodyRadius }
+        let courses = sample.limbs.filter { isGreat($0) && $0.length > 0.1 * bodyRadius }.map { limb in (0...8).map { place(limb, at: Double($0) / 8) } }
+        // First by where the limbs run: how many stand high above a place, how stout they look from there, and to how many sides of it.
+        let under = roadmap.places.compactMap { place -> (worth: Double, place: Roadmap.Place)? in
+            guard place.clearance > 0.02 * bodyRadius, simd_distance(place.position, center) < 0.85 * bodyRadius else { return nil }
+            var stout = 0.0, count = 0, sides: UInt8 = 0
+            for course in courses {
+                var most = 0.0
+                for point in course {
+                    let way = SIMD3(point.x, point.y, point.z) - place.position, distance = max(simd_length(way), 1e-6)
+                    guard distance < 0.7 * bodyRadius, way.y > 0.45 * distance else { continue }
+                    sides |= 1 << ((way.x > 0 ? 1 : 0) + (way.z > 0 ? 2 : 0) + (abs(way.x) > abs(way.z) ? 4 : 0))
+                    if way.y > 0.65 * distance { most = max(most, min(point.w / distance / 0.05, 1)) }
+                }
+                (stout, count) = (stout + most, count + (most > 0 ? 1 : 0))
+            }
+            guard count >= 3 else { return nil }
+            return (min(stout, 5) / 5 + Double(sides.nonzeroBitCount) / 8 + place.enclosure, place)
+        }.sorted { ($0.worth, $1.place.position.x) > ($1.worth, $0.place.position.x) }
+
         var regions: [Region] = []
-        for place in deep {
+        for (_, place) in under.prefix(10) {
             var best: (worth: Double, region: Region)?
-            for step in 0..<8 {
-                let turn = Double(step) * .pi / 4, forward = SIMD3(0.77 * cos(turn), 0.64, 0.77 * sin(turn)), right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward)
-                var limbs: [BranchID: (count: Int, girth: Double)] = [:], points: [SIMD3<Double>] = [], sum = 0.0, films = 0
+            for step in 0..<6 {
+                // Not straight up, where a picture has no horizon. First across the middle of the body, and from there all around: by where it is in the body
+                // and not in the world, or the halls would hang on how far that has gone.
+                let turn = Double(step) * .pi / 3 + atan2(center.z - place.position.z, center.x - place.position.x), level = SIMD3(cos(turn), 0, sin(turn)), forward = 0.6 * level + SIMD3(0, 0.8, 0)
+                let right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward)
+                var limbs: [BranchID: (count: Int, look: Double)] = [:], over: Set<BranchID> = [], points: [SIMD3<Double>] = [], sum = 0.0, films = 0, glow = 0.0
                 for ray in 0..<28 {
-                    let x = (Double(ray % 7) - 3) / 3 * 0.62, y = (Double(ray / 7) - 1.5) / 1.5 * 0.36, way = simd_normalize(forward + x * right + y * up)
+                    let x = (Double(ray % 7) - 3) / 3 * 0.7, y = (Double(ray / 7) - 1.5) / 1.5 * 0.4, way = simd_normalize(forward + x * right + y * up)
                     let hits = tree.cast(from: place.position, along: way, within: 1.2 * bodyRadius)
                     if hits.sheet != nil { films += 1 }
-                    guard let hit = hits.limb, let owner = index(hit.owner), sample.limbs[owner].radius > 0.012 * bodyRadius else { continue }
-                    limbs[hit.owner, default: (0, sample.limbs[owner].radius)].count += 1
+                    guard let hit = hits.limb, let owner = index(hit.owner), isGreat(sample.limbs[owner]) else { continue }
+                    limbs[hit.owner, default: (0, 0)].count += 1
+                    // In the upper half, where the roof should be.
+                    if ray >= 14 { over.insert(hit.owner) }
+                    limbs[hit.owner]!.look = max(limbs[hit.owner]!.look, min(sample.limbs[owner].radius / max(hit.distance, 1e-6) / 0.08, 1))
+                    glow += sample.limbs[owner].glow / 28
                     points.append(place.position + hit.distance * way)
                     sum += hit.distance
                 }
                 // Several, and open water between them.
-                guard limbs.count >= 3, (9...23).contains(points.count),
-                      let stoutest = limbs.max(by: { ($0.value.girth * Double($0.value.count), $1.key) < ($1.value.girth * Double($1.value.count), $0.key) }), let owner = index(stoutest.key) else { continue }
-                let distance = sum / Double(points.count), worth = Double(min(limbs.count, 7)) / 7 + limbs.values.reduce(0) { $0 + min($1.girth, 3) } / 9 + Double(min(films, 8)) / 12 + min(distance / bodyRadius, 0.5)
+                guard limbs.count >= 3, (7...21).contains(points.count),
+                      let stoutest = limbs.max(by: { ($0.value.look * Double($0.value.count), $1.key) < ($1.value.look * Double($1.value.count), $0.key) }), let owner = index(stoutest.key) else { continue }
+                // Along the hall there must be something, and no wall. Over empty water the gaze begins higher.
+                var low = level, rise = 0.0, ahead: [Double] = []
+                for height in [0.15, 0.4, 0.7] where ahead.count < 2 {
+                    (low, rise) = (simd_normalize(level + SIMD3(0, height, 0)), height - 0.15)
+                    ahead = (0..<6).compactMap { ray in
+                        let way = simd_normalize(low + (Double(ray % 3) - 1) * 0.5 * right + SIMD3(0, ray < 3 ? -0.15 : 0.25, 0))
+                        return tree.cast(from: place.position, along: way, within: bodyRadius).limb?.distance
+                    }
+                }
+                let distance = min(sum / Double(points.count), 0.6 * bodyRadius), isBarred = (ahead.min() ?? 0) < 0.15 * distance || ahead.count < 2
+                let worth = Double(min(limbs.count, 6)) / 6 + limbs.values.reduce(0) { $0 + $1.look } / 4 + Double(min(films, 8)) / 12 + glow + Double(min(over.count, 4)) / 4 - (isBarred ? 0.6 : 0) - 0.6 * rise
                 guard worth > best?.worth ?? 0 else { continue }
-                let target = place.position + distance * simd_normalize(forward)
                 var region = region(.vault, stoutest.key, of: owner, stride(from: 0, to: points.count, by: 2).map { SIMD4(points[$0], 0) }, size: distance)
-                (region.center, region.radius, region.stand) = (target, 0.5 * distance, place.position)
-                (region.rank, region.rarity, region.activity) = (min(worth / 2, 1), 0.7, 0)
+                (region.center, region.radius, region.stand, region.foot) = (place.position + distance * forward, 0.5 * distance, place.position, place.position + distance * low)
+                (region.rank, region.rarity, region.activity) = (min(worth / 3, 1), 0.7, 0)
                 best = (worth, region)
             }
             // Under each great limb the best place.
-            guard let best = best else { continue }
+            guard let best else { continue }
             if let known = regions.firstIndex(where: { $0.key == best.region.key }) {
                 if best.region.rank > regions[known].rank { regions[known] = best.region }
             } else {

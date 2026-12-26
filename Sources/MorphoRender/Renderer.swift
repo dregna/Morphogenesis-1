@@ -348,6 +348,7 @@ public final class Renderer {
     public func encode(pose: CameraPose, light: SIMD3<Double>, simTime: Double, into target: FrameTarget, largestTile: Int = .max) throws {
         settleLatestFrame()
         if isLost { throw RenderError.lostScene }
+        let pose = local(pose)
         let width = target.texture.width, height = target.texture.height, space = ViewSpace(pose, width: width, height: height)
         let tiles = Tile.covering(width: width, height: height, largest: largestTile)
         let targets = try self.targets(width: width, height: height, tiles: tiles)
@@ -366,7 +367,7 @@ public final class Renderer {
                 return uniforms
             }
         }
-        let start = DispatchTime.now().uptimeNanoseconds, lookUniforms = LookUniforms(look)
+        let start = DispatchTime.now().uptimeNanoseconds, lookUniforms = LookUniforms(look, path: store.origin.path)
         let limbs = store.limbs, detail = Culling.Detail(largestTurn: profile.largestTurn), frustum = space.frustum(space.whole)
         DispatchQueue.concurrentPerform(iterations: hasShadows ? 2 + shadows.choices : 2) { index in
             if index == 0 {
@@ -479,6 +480,13 @@ public final class Renderer {
         [store.records.buffer, store.shapes.buffer, store.girths.buffer, store.origins.buffer]
     }
 
+    /// As seen from the scene's origin, like all else that is drawn.
+    private func local(_ pose: CameraPose) -> CameraPose {
+        var pose = pose
+        pose.position -= store.origin.place
+        return pose
+    }
+
     /// A sphere around all limbs.
     private func bounds() -> (center: SIMD3<Double>, radius: Double) {
         var low = SIMD3<Float>(repeating: .infinity), high = -low
@@ -581,7 +589,7 @@ public final class Renderer {
 
     /// What the shaders and the culling know about a view of the scene in the size of the profile, or a part of it.
     func view(_ pose: CameraPose, light: SIMD3<Float> = SIMD3(0, 1, 0), simTime: Double, x: Int, y: Int, width: Int, height: Int) -> (FrameUniforms, Frustum) {
-        let space = ViewSpace(pose, width: profile.width, height: profile.height), tile = Tile(x: x, y: y, width: width, height: height)
+        let space = ViewSpace(local(pose), width: profile.width, height: profile.height), tile = Tile(x: x, y: y, width: width, height: height)
         return (uniforms(space, light: light, tile: tile, simTime: simTime), space.frustum(tile))
     }
 
@@ -606,15 +614,15 @@ public final class Renderer {
         uniforms.tick = SceneClock.tick(Int(tick))
         uniforms.tickFraction = Float(max(ticks - tick, 0))
         uniforms.timeStep = Float(timeStep)
-        (uniforms.beat, uniforms.beatPart) = Self.beat(at: simTime, look)
+        (uniforms.beat, uniforms.beatPart) = Self.beat(at: simTime, look, path: store.origin.path)
         return uniforms
     }
 
-    /// See `FrameUniforms.beat`.
-    static func beat(at simTime: Double, _ look: LookConfig) -> (Int32, Float) {
+    /// See `FrameUniforms.beat`. `path` is how far crests have come when they pass the scene's origin.
+    static func beat(at simTime: Double, _ look: LookConfig, path: Double = 0) -> (Int32, Float) {
         // Fast enough to be a flicker, and not backward.
         let speed = min(max(look.sound(\.glow.crestSpeed), 0), 1000)
-        let beats = simTime * Double(speed / LookUniforms(look).crestSpacing), beat = beats.rounded(.down)
+        let spacing = LookUniforms(look).crestSpacing, beats = simTime * Double(speed / spacing) - path / Double(spacing), beat = beats.rounded(.down)
         return (Int32(truncatingIfNeeded: Int(beat)), Float(beats - beat))
     }
 

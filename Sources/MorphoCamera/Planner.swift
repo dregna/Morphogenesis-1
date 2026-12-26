@@ -112,7 +112,8 @@ struct Planner {
         case .body: return behaviour == .establish ? random.range(1.0, 1.3) : random.range(1.0, 1.4)
         case .limb: return random.range(0.6, 0.95)
         case .joint: return random.range(1.1, 1.7)
-        case .fan: return random.range(0.95, 1.4)
+        // Through a row of sheets one looks from near, so that the first is a window.
+        case .fan: return region.layers > 1 ? random.range(0.55, 0.9) : random.range(0.95, 1.4)
         case .web:
             // A great web first in its place in the body, see docs/MEMBRANES.md. The stay then goes nearer.
             return region.isGreatWeb ? min(max(random.range(0.36, 0.5) * world.radius / region.radius, 1), 2) : random.range(1, 1.5)
@@ -121,7 +122,7 @@ struct Planner {
         case .margin: return random.range(0.9, 1.6)
         case .skin: return random.range(1.1, 1.8)
         case .event: return random.range(1.7, 2.7)
-        case .coil: return random.range(1.0, 1.7)
+        case .coil: return random.range(0.8, 1.3)
         case .vault: return 1
         }
     }
@@ -153,6 +154,11 @@ struct Planner {
             let side = perpendicular(to: normal), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.35 + 0.75 * Double(step / 2) / Double(count / 4)
             direction = (step % 2 == 0 ? 1 : -1) * cos(aslant) * normal + sin(aslant) * (cos(around) * side + sin(around) * simd_cross(normal, side))
         }
+        if let beyond = region.beyond, region.layers > 1, step < 2 * count / 3 {
+            // Along the row in which the sheets stand, from before and behind it.
+            let side = perpendicular(to: beyond), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.5 * Double(step / 2) / Double(count / 3)
+            direction = (step % 2 == 0 ? 1 : -1) * cos(aslant) * beyond + sin(aslant) * (cos(around) * side + sin(around) * simd_cross(beyond, side))
+        }
         if region.key.kind == .coil, let axis = region.normal {
             // From before either end of it, about along its axis.
             let side = perpendicular(to: axis), around = Double(step / 2) * 2.399963 + candidate.turn, aslant = 0.4 * Double(step / 2) / Double(count / 2)
@@ -171,8 +177,11 @@ struct Planner {
             view.eye = stand + 0.15 * Double(step) / Double(count) * simd_distance(stand, region.center) * direction
         } else {
             var distance = candidate.size * region.radius / tan(plan.fovY / 2) * (step % 3 == 2 ? 0.72 : 1)
-            // From inside things are seen from as near as there is room.
-            if isInside { distance = min(distance, 0.45 * world.radius) }
+            // From inside things are seen from as near as there is room. But a great web first in its place in the body: the stay goes nearer.
+            if isInside, !region.isGreatWeb { distance = min(distance, 0.45 * world.radius) }
+            // Nor is a part of a great body looked at from so far that it is all but the whole: it goes in, and what is large runs past the frame.
+            // Where the lead passes on it may have to stand back, to see it at all, but no further than where the whole body is seen from.
+            if !region.isGreatWeb, !world.isYoung { distance = min(distance, (!region.isPassing ? 0.6 : step % 3 == 0 ? 1.6 : 0.8) * world.radius) }
             view.eye = region.center + max(distance, 0.5) * direction
         }
         let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin, last: memory.visit(region.key)?.direction)
@@ -343,11 +352,19 @@ struct Planner {
             }
             let whole = plan.isOrdered ? Self.wholeView(of: world, aspect: scout.aspect, fovY: plan.fovY) : nil
             // Down the middle of a coil it goes straight on, as far as there is a way, and looks through it.
-            let isThrough = region.key.kind == .coil, reach = (Double(plan.index % 2) * 0.6 + 0.9) * modest
+            let isThrough = region.key.kind == .coil, reach = (Double(plan.index % 2) * 0.6 + 0.9) * (1 - 0.6 * Double(plan.index) / Double(Self.stays - 1))
             if isThrough { goal = view.subject - 1.6 * distance * direction }
+            // Beneath a vault it glides on along the hall while the gaze rises, so that the arches pass overhead.
+            var glide: SIMD3<Double>?
+            if region.foot != nil {
+                let level = simd_normalize(SIMD3(-direction.x, 0, -direction.z) + SIMD3(1e-9, 0, 0)), across = SIMD3(-level.z, 0, level.x)
+                glide = random.range(0.2, 0.5) * modest * distance * simd_normalize(level + random.range(-0.8, 0.8) * across + SIMD3(0, random.range(-0.2, 0.15), 0))
+                goal += glide!
+            }
             let points = (0...10).map { step -> SIMD3<Double> in
                 let t = Double(step) / 10
                 if isThrough { return view.eye - t * reach * distance * direction }
+                if let glide { return view.eye + t * glide }
                 if let whole {
                     let way = simd_quatd(angle: turn * t, axis: side).act(direction)
                     return view.subject + whole.distance(from: view.subject, to: way) * way
@@ -355,33 +372,39 @@ struct Planner {
                 return view.subject + t * (goal - view.subject) + simd_quatd(angle: turn * t, axis: side).act(direction) * distance * pow(nearer, t)
             }
             plan.index += 1
-            let berth = min(0.6 * ViewScout.berth(at: distance), 0.7 * plan.ends.y)
+            // Through a curl it goes as far in as there is room for the eye at all.
+            // How much it moves counts: around its subject, or as far into a curl or along a hall as may be.
+            let movement = isThrough ? 0.5 * reach : glide.map { 1.2 * simd_length($0) / distance } ?? 0.25 * turn
+            let berth = isThrough ? min(0.5 * ViewScout.berth(at: distance), 0.6 * world.roadmap.least, 0.7 * plan.ends.y) : min(0.6 * ViewScout.berth(at: distance), 0.7 * plan.ends.y)
             let route = Route(points)
             guard route.clearance(in: world.tree, enough: berth) >= berth else { return }
             let wish = ViewScout.Wish(fovY: plan.fovY, inside: isInside || region.isWithin)
-            guard let value = value(of: region, from: points[10], toward: goal, wish: wish, in: plan), value + 0.55 + 0.25 * turn > plan.stayValue else { return }
-            plan.trial = .init(points: points, goal: goal, value: value + 0.25 * turn)
+            guard let value = value(of: region, from: points[10], toward: goal, wish: wish, in: plan), value + 0.55 + movement > plan.stayValue else { return }
+            plan.trial = .init(points: points, goal: goal, value: value + movement)
             return
         }
         guard !plan.stay.isEmpty else { return nextOption(&plan) }
 
         var stayTime: Double
         switch plan.behaviour {
-        case .establish: stayTime = random.range(30, 52)
+        case .establish: stayTime = random.range(18, 32)
         case .approach: stayTime = random.range(24, 48)
         case .follow: stayTime = random.range(34, 62)
         case .traverse: stayTime = random.range(14, 30)
         case .observe: stayTime = random.range(28, 48)
-        case .microscopic: stayTime = random.range(22, 42)
-        case .reveal: stayTime = random.range(18, 38)
+        case .microscopic: stayTime = random.range(36, 64)
+        case .reveal: stayTime = random.range(14, 26)
         case .circumnavigate, .discover: stayTime = random.range(16, 34)
         }
         let isGreatWeb = region.isGreatWeb
-        if isGreatWeb { stayTime *= 1.6 }
+        // Time to go nearer to it.
+        if isGreatWeb { stayTime = max(1.6 * stayTime, 42) }
         if region.isWithin { stayTime *= 1.9 }
+        let isVault = region.foot != nil
+        if isVault { stayTime = random.range(44, 72) }
         // Where there is little room to move, it does not stay so long that all seems to stand still.
         // At a great web it moves all the same: nearer.
-        if !isGreatWeb { stayTime = min(stayTime, Shot.longestStay(on: Route(plan.stay), at: distance)) }
+        if !isGreatWeb { stayTime = min(stayTime, (isVault ? 1.25 : 1) * Shot.longestStay(on: Route(plan.stay), at: distance)) }
         let pace: Double
         switch plan.behaviour {
         case .establish, .circumnavigate: pace = 0.06
@@ -391,13 +414,14 @@ struct Planner {
         let isSheet = [.fan, .web, .margin].contains(region.key.kind)
         var place = SIMD2(random.range(0.08, 0.3) * (random.unit() < 0.5 ? 1 : -1), random.range(-0.12, 0.12))
         // So that not all of the picture hangs on one side of it, beside empty water.
-        let mass = scout.picture(from: view.eye, toward: view.subject, fovY: plan.fovY).mass
+        let first = region.foot.map { scout.firstGaze(from: view.eye, along: $0 - region.stand!, risingTo: view.subject, fovY: 0.9) } ?? view.subject, mass = scout.picture(from: view.eye, toward: first, fovY: plan.fovY).mass
         place = plan.isOrdered ? .zero : 0.5 * place - Self.balance(of: mass)
         plan.shot = Shot(behaviour: plan.behaviour, key: region.key, limb: region.limb, what: Self.words(for: region), why: candidate.reason,
                          travel: plan.route, stay: Route(plan.stay), pace: pace * random.range(0.85, 1.15), stayTime: stayTime,
-                         gazeFrom: gaze, gaze: view.subject, gazeEnd: plan.stayGaze, fovY: plan.fovY,
-                         bank: region.key.kind == .body ? 0 : random.range(-0.10, 0.10), place: place,
-                         lightFloor: isSheet ? random.range(-0.25, 0.1) : 0.15, anchor: region.center, bodyRadius: world.radius,
+                         gazeFrom: gaze, gaze: first, gazeEnd: plan.stayGaze, fovY: isVault ? 0.9 : plan.fovY,
+                         bank: region.key.kind == .body ? 0 : random.range(-0.10, 0.10), place: isVault ? SIMD2(0.5 * place.x, 0) : place,
+                         // Beneath a vault it looks up against the light: the arches stand dark, and what shines in them is seen.
+                         lightFloor: isVault || region.layers > 1 ? -0.25 : isSheet ? random.range(-0.25, 0.1) : 0.15, anchor: region.center, bodyRadius: world.radius,
                          berth: 0.8 * plan.berth, stayBerth: 0.5 * min(ViewScout.berth(at: distance), plan.ends.y),
                          isRare: isGreatWeb || (region.event.map { RegionFinder.weight(of: $0) } ?? 0) > 0.85)
         if plan.isOrdered { plan.shot?.isOrdered = true }

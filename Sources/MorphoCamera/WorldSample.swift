@@ -20,6 +20,8 @@ public struct WorldSample: Sendable {
         var isRoot = false
         /// How much has withered away at its base. `length` and `points` are of what is left, `attachS` of its children counts from where the base was.
         var gone = 0.0
+        /// Whether tissue has begun to wither from its tip, though it may live.
+        var isWasting = false
     }
 
     struct Sheet: Sendable {
@@ -38,9 +40,12 @@ public struct WorldSample: Sendable {
     let time: Double
     let revision: Int
     var limbs: [Limb]
+    /// These, and the grids of sheets, are places as seen from `origin`.
     var points: [SIMD4<Float>]
     var sheets: [Sheet]
     var events: [BioEvent]
+    /// Near the body, so that single precision is as good wherever it is, see `Organism.neighbourhood`.
+    var origin = SIMD3<Double>.zero
 }
 
 /// Looks at the organism for the camera, on whatever thread owns that, and changes nothing in it. It
@@ -59,7 +64,9 @@ public final class WorldObserver {
 
     private struct Known { var revision: Int, grid: [SIMD3<Float>] }
     private weak var organism: Organism?
+    /// As seen from `origin`.
     private var fans: [Int: Known] = [:], webs: [Int: Known] = [:]
+    private var origin = SIMD3<Double>.zero
     /// The organism itself remembers only so many events.
     private var passings: [BioEvent] = []
 
@@ -68,13 +75,14 @@ public final class WorldObserver {
     public func look(at organism: Organism) -> WorldSample {
         if organism !== self.organism { (fans, webs, passings) = ([:], [:], []) }
         self.organism = organism
+        if organism.neighbourhood != origin { (origin, fans, webs) = (organism.neighbourhood, [:], [:]) }
         let time = organism.time, root = organism.root.id
         var points: [SIMD4<Float>] = [], limbs: [WorldSample.Limb] = []
         limbs.reserveCapacity(organism.branches.count)
         points.reserveCapacity(organism.branches.count * 16)
         for branch in organism.branches {
             let first = points.count
-            var outline = organism.outline(of: branch), length = branch.length
+            var outline = organism.outline(of: branch, from: origin), length = branch.length
             let step = Double(Organism.outlineStride) * branch.nodeSpacing
             // In a life without a centre a great limb loses its tissue long before it is gone, behind a front and from its tip to where its heir stands.
             // What is left is a course without tissue, and no part of the body.
@@ -103,7 +111,7 @@ public final class WorldObserver {
                                isLiving: branch.isLiving, isDormant: branch.state == .dormant,
                                isRegeneration: branch.isRegeneration, isEngulfed: branch.isEngulfed, childCount: branch.children.count,
                                tipDirection: isGrowing ? branch.sample(at: branch.length).frame.tangent : .zero,
-                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step))
+                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step, isWasting: branch.decay > 0))
         }
         let sheets = fans(of: organism) + webs(of: organism)
         let news = organism.events.recent, known = Set(passings.map(\.id))
@@ -111,7 +119,7 @@ public final class WorldObserver {
         let recent = news.filter { $0.time > time - Self.memory && $0.kind != .passing }
         let events = passings.isEmpty ? recent : (passings + recent).sorted { ($0.time, $0.id) < ($1.time, $1.id) }
         return WorldSample(tick: organism.tick, time: time, revision: organism.revision, limbs: limbs, points: points,
-                           sheets: sheets, events: events)
+                           sheets: sheets, events: events, origin: origin)
     }
 
     private func fans(of organism: Organism) -> [WorldSample.Sheet] {
@@ -125,7 +133,7 @@ public final class WorldObserver {
             } else {
                 let columns = WorldSample.Sheet.columns, rows = WorldSample.Sheet.rows
                 shape = Known(revision: fan.revision, grid: (0...rows).flatMap { row in
-                    (0...columns).map { SIMD3<Float>(fan.point(along: Double($0) / Double(columns), out: Double(row) / Double(rows), on: limb)) }
+                    (0...columns).map { SIMD3<Float>(fan.point(along: Double($0) / Double(columns), out: Double(row) / Double(rows), on: limb) - origin) }
                 })
             }
             known[fan.id] = shape
@@ -154,7 +162,7 @@ public final class WorldObserver {
                     let start = open > 0 ? from.radius / width : from.radius / max(from.radius + to.radius, 1e-9)
                     for row in 0...rows {
                         let share = start + open / width * Double(row) / Double(rows)
-                        grid[row * (columns + 1) + column] = SIMD3<Float>(from.position + share * (to.position - from.position))
+                        grid[row * (columns + 1) + column] = SIMD3<Float>(from.position - origin + share * (to.position - from.position))
                     }
                 }
                 shape = Known(revision: web.revision, grid: grid)

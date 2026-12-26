@@ -26,10 +26,14 @@ struct InterestModel {
         case (.observe, .web), (.observe, .fan): return 0.35
         case (.observe, .joint): return 0.25
         case (.microscopic, .margin): return 1
-        case (.microscopic, .curl), (.microscopic, .skin): return 0.75
+        case (.microscopic, .skin): return 1.1
+        case (.microscopic, .curl): return 0.75
         case (.microscopic, .tip): return 0.7
-        case (.traverse, .coil), (.traverse, .vault): return 1.3
+        // Halls and curls are what it goes in for.
+        case (.traverse, .vault): return 5
+        case (.traverse, .coil): return 2.6
         case (.approach, .coil): return 1
+        case (.approach, .vault): return 2.5
         case (.microscopic, .coil): return 0.9
         case (.reveal, .body): return 1
         case (.circumnavigate, .body): return 0.7
@@ -57,6 +61,8 @@ struct InterestModel {
         if visit == nil { parts.append(("not seen before", 0.4)) }
         if let event = region.event { parts.append((Self.name(of: event), 1.2)) }
         var value = parts.reduce(0) { $0 + $1.1 } * suits
+        // Sheets behind sheets, to look through them all.
+        if region.layers > 1 { value *= 2.2 }
         if let visit {
             // What was seen lately has to wait, unless it has become something else.
             let wait = region.event == nil ? 1000.0 : 1e5

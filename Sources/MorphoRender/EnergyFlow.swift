@@ -7,7 +7,7 @@ import simd
 
 /// What the shaders need to know about the energy in a limb.
 struct LimbFlow: Equatable {
-    /// The way from the root to where the limb begins, along the axes.
+    /// The way from the root to where the limb begins, along the axes; less that of the scene's origin, see `SceneOrigin`.
     var start: Float = 0
     /// Where the limb comes out of its host, as an arc length.
     var exit: Float = 0

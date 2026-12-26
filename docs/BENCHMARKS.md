@@ -4,7 +4,7 @@ What MORPHOGENESIS costs on the machine it is made for: Intel Core i5-10600 (6 c
 
 **What has no raw file here, or cannot be repeated from here:** the figure of 40,000 living limbs before buds were there, and the second runs of the long lives as far as they went beyond 20,000 s, are taken from notes and have no file. `bench/limit-small-budgets.txt` was made with a small program that is not in this repository.
 
-**What the figures are of.** All of them are of lives with one trunk (`SimConfig.standard`), and of the drawing of 23 December 2026. Since then new lives grow without a centre (`SimConfig.endless`), and the drawing has become dearer: by 4.4 % and then by 12.5 % on the GPU, measured on stills, see [VISUAL-REVIEW.md](VISUAL-REVIEW.md). Neither has been measured here again.
+**What the figures are of.** All of them are of lives with one trunk (`SimConfig.standard`), and of the drawing of 23 December 2026. Since then new lives grow without a centre (`SimConfig.endless`), and the drawing has become dearer: by 4.4 % and then by 12.5 % on the GPU, measured on stills, see [VISUAL-REVIEW.md](VISUAL-REVIEW.md). Tests 01 to 05 were not repeated since. What is known of lives without a centre is in [a part of its own](#lives-without-a-centre).
 
 **The machine was not quiet.** An average of 2.6 to 3.8 threads wanted to run in the minute before the tests (`loadBefore` in the files), on 12 threads of the processor. So these are figures of a machine in use. They may be a little worse than those of a quiet one, single slow frames above all. How much was not measured.
 
@@ -187,9 +187,41 @@ With the scene on the GPU (seed 1, `bench/soak-seed-1-scene.json`: 60,000 s were
 
 **Watched at 60,000 s** (seed 2, `bench/test-05.json`): 57.6 FPS on average in the interactive profile, 34.7 in the slowest single frame, 86.0 in the development profile. That is about what lives of 900 and 6,000 s take, with a similar number of structures: 18.0 ms on the GPU against 16.3 and 15.2. This is one seed, in `bench`. In the application such a life was not measured.
 
+## Lives without a centre
+
+This is how new lives grow now. Two of them were lived for 60,000 s more, seed 1 from a save at 2,220 s and seed 3 from one at 3,000 s: growth and saves alone, **without picture and without camera** (`bench/soak-endless-seed-1.json`, `bench/soak-endless-seed-3.json`, build 33586f3, whose rules of growth are those of 5f9f617). Both ran beside each other and beside other work, with 6.7 threads wanting to run before they began. So their times are not those of a quiet machine.
+
+| Seed | Age, s | Living | Present | Generation | Births | Deaths | Step, ms | Process, MB | Save, MB | Files | Store, MB | Log, MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 3,220 | 2,008 | 4,030 | 15 | 6,604 | 7,891 | 2.37 | 70 | 9.3 | 8 | 55 | 2 |
+| 1 | 12,220 | 3,280 | 5,611 | 26 | 9,401 | 9,790 | 4.43 | 69 | 12.6 | 17 | 186 | 21 |
+| 1 | 22,220 | 2,746 | 4,239 | 39 | 7,516 | 7,816 | 3.77 | 43 | 10.0 | 26 | 292 | 42 |
+| 1 | 32,220 | 2,596 | 4,238 | 51 | 8,150 | 8,795 | 3.45 | 43 | 10.1 | 33 | 397 | 63 |
+| 1 | 42,220 | 2,907 | 4,732 | 62 | 8,063 | 7,919 | 4.94 | 37 | 11.6 | 33 | 389 | 51 |
+| 1 | 52,220 | 3,213 | 5,003 | 76 | 8,496 | 8,606 | 3.68 | 35 | 11.6 | 33 | 380 | 40 |
+| 1 | 62,220 | 2,711 | 4,308 | 84 | 7,452 | 7,785 | 2.11 | 36 | 9.7 | 33 | 397 | 60 |
+| 3 | 4,000 | 3,436 | 4,997 | 16 | 8,546 | 8,148 | 2.65 | 81 | 11.5 | 8 | 57 | 2 |
+| 3 | 13,000 | 2,797 | 4,063 | 27 | 7,873 | 8,241 | 3.49 | 67 | 10.3 | 16 | 172 | 21 |
+| 3 | 23,000 | 2,836 | 5,019 | 40 | 8,275 | 9,108 | 4.18 | 60 | 11.3 | 26 | 301 | 41 |
+| 3 | 33,000 | 3,592 | 5,120 | 53 | 7,465 | 7,012 | 3.20 | 58 | 11.5 | 33 | 394 | 60 |
+| 3 | 43,000 | 3,566 | 5,304 | 63 | 9,075 | 8,912 | 5.35 | 46 | 11.9 | 33 | 377 | 49 |
+| 3 | 53,000 | 3,211 | 4,980 | 76 | 7,368 | 7,093 | 2.61 | 45 | 12.0 | 33 | 364 | 36 |
+| 3 | 63,000 | 3,227 | 4,951 | 86 | 9,177 | 9,099 | 2.74 | 45 | 11.6 | 33 | 383 | 57 |
+
+Births and deaths are of the 1,000 s before.
+
+- **Nothing rises and nothing runs dry.** The means over the first, second and last 20,000 s: 3,156, 3,172 and 3,192 living in seed 1, 3,136, 3,256 and 3,113 in seed 3. In every 1,000 s there were 6,604 to 12,229 births, and about as many deaths. At the ends of these there were 2,008 to 3,888 living and 3,992 to 6,731 present. At no look were there more than 4,486 living, of 6,000 allowed. There was never a bud.
+- **Steps** took 2.1 to 5.6 ms on average over 1,000 s, 31.6 ms at worst. The means of the three parts are 3.1, 3.9 and 3.4 ms in seed 1, 3.1, 3.6 and 3.5 in seed 3. A tenth of a second of life has room for that. That is about twice what lives with one trunk took, with half as many limbs again, but not on an equally quiet machine.
+- **Memory of the process** falls from 70 and 81 MB to 36 and 45. **Saves** take 33 files and at most 404 MB; a single save 3 s at worst, on a thread that nothing waits for. For a save the organism stands still for 10 to 75 ms, 16 in the middle.
+- 60,000 s are 16.7 hours of life. Months were not lived, see [LIMITATIONS.md](LIMITATIONS.md).
+
+**On the GPU**, at 1920 × 1080, along one journey in seed 1 at 4,500 s: 16.2 ms for a view of the whole body and 31.5 ms for one from near, the middle of about 180 frames each, lowest of three. A frame at 30 FPS has 33.3 ms. So the nearest views have little to spare, and the camera now spends more of its time near.
+
+**In the application:** `TO FILL: frame times of the app with lives without a centre, from the trial of the app.`
+
 ## Budgets
 
-The usual budgets stay as they are: 6,000 living limbs, 1,500 growing tips, 12,000 retained, 400 webs, 200 fans. They are what the organism's economy leans on, not walls. Usual lives stay between about 540 and 2,950 living and below 4,700 present, which test 03 shows at above 40 FPS. A body that did fill them would be about that of test 04, which still has 30 FPS on average.
+The usual budgets stay as they are: 6,000 living limbs, 1,500 growing tips, 12,000 retained, 400 webs, 200 fans. They are what the organism's economy leans on, not walls. Usual lives with one trunk stay between about 540 and 2,950 living and below 4,700 present, which test 03 shows at above 40 FPS. A body that did fill them would be about that of test 04, which still has 30 FPS on average.
 
 What stops growth without end is the organism's own: where limbs in want have borne limbs in want for eight generations, or the body is full, a milestone bears a bud that rests until it is fed (`Sources/MorphoCore/Bud.swift`). With settings that led to 40,000 living limbs and more within 310 s it now stays below the budget. Six lives of 20,000 s with the usual budgets, each looked at once for every second of its life (`bench/limit-*.json`, `morpho-tool soak --config FILE --seed N --duration 20000 --every 500 --store FOLDER --out FILE`, where FILE holds `{"firstThresholdIndex": 4}` or `{"fibonacciUnit": 0.6}`):
 

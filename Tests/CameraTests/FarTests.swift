@@ -49,7 +49,8 @@ import simd
 
     /// A minute's journey over the same growth goes the same way. Where little is in view, whether a single ray grazes a limb or misses it decides if the
     /// camera looks about for something else, and from then on its pace differs. That hangs on the last digit wherever the body is. So up to there it must
-    /// be the same way, and after that no further off than twice what a third body tells, which was moved by as little as can be.
+    /// be the same way, and after that no further off than twice what a third body tells. That was moved by 200 units only, the least that leaves it in the
+    /// same cells of the water.
     @Test func theCameraGoesTheSameWayFarAway() async {
         let lives = await Self.lives.value, aside = SIMD3<Double>(200, 0, 0), shifts = [.zero, Self.shift, aside], dt = 1.0 / 30
         let copies = [lives.here, lives.there, lives.here].map { organism in
@@ -80,7 +81,7 @@ import simd
             last = poses[0].position
         }
         #expect(way > 20)
-        #expect(early[0] < 0.01 && parted[0] ?? 60 > 20, "\(early) until \(parted) s")
+        #expect(early[0] < 0.003 && parted[0] ?? 60 > 20, "\(early) until \(parted) s")
         #expect(apart[0] < 0.01 + 2 * apart[1], "\(apart[0]), and \(apart[1]) by rounding alone")
         print("the journey far away and aside: until \(parted) s apart by \(early), in all by \(apart)")
         // What it has to remember is saved, and taken up again out there.

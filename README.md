@@ -12,7 +12,7 @@ It is an application for macOS, in Swift and Metal, with nothing from anybody el
 
 ![Inside the body, looking up](docs/pictures/within.jpg)
 
-*The pictures were made by the renderer of this project. They show lives of earlier rules, with one trunk.* `TO FILL: a picture or two of a life of today, without a centre.`
+*The pictures were made by the renderer of this project. They show lives of earlier rules, with one trunk.* 
 
 ## What it needs
 

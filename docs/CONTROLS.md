@@ -75,8 +75,8 @@ They act at once.
 | | Iridescence | 0 | 1 |
 | | Width of Lace | 0 | 0.75 |
 | | Light in the Margin | 0 | 11 |
-| Picture | Breath | 0 | 2.5 |
-| | Exposure | 0.4 | 2.5 |
+| | Breath | 0 | 2.5 |
+| Picture | Exposure | 0.4 | 2.5 |
 | | Bloom | 0 | 1.8 |
 
 ### The next life
@@ -87,7 +87,7 @@ A life keeps what it was born with. These dials say with what the next one will 
 |---|---|---|---|
 | Branching Thresholds | 5, 8, 13 … | 13, 21, 34 … | At which Fibonacci number the first child comes |
 | Fibonacci Scale | 1 | 1.6 | Length of one unit of the Fibonacci numbers |
-| Golden Angle Variation | 0 | 0.35 | How far, in radians, a child may stand beside the golden angle (0.06 as usual) |
+| Golden Angle Variation | 0 | ± 20.1° | How far a child may stand beside the golden angle (± 3.4° as usual) |
 | Spiral Curvature | 0.6 | 1.5 | How tightly limbs wind |
 | Torsion | 0 | 0.36 | How far they leave the plane, radians a unit of length |
 | Thickness | 0.6 | 1.6 | How stout they are |
@@ -105,7 +105,7 @@ The limits are where they are because beyond them lives became crowded or ran ou
 
 Numbers of the life in ten or so groups: its seed, age and pace; how many limbs there ever were, live, grow, rest, age, are dead or gone; what has happened since the beginning; where its energy is; what the camera looks at and why; what the picture costs; the simulation and the memory.
 
-Below is the log of events, each with a number of its own such as `BRANCH-000184`. A click on one shows the way from that limb back to the seed.
+Below is the log of events, each with a number of its own such as `BRANCH-000184`. Choose one, and *Trace Back* shows the way from its limb back to the seed.
 
 ## Where things are kept
 
@@ -156,6 +156,6 @@ If the app was broken off, the next start goes on from the newest save that is s
 | `bench` | Tests 01 to 05 of the specification, see [BENCHMARKS.md](BENCHMARKS.md) |
 | `soak` | A very long life with its saves |
 
-Without a command it prints all options. Mind that the tool and the app begin with different lives: `still`, `journey`, `grow`, `bench`, `soak` and `clip` take the earlier rules with one trunk, unless `still` and `journey` are given `--life endless` or `grow` and `soak` a file with `--config`. All but `grow` can load a saved life with `--load`.
+Without a command it prints all options. Mind that the tool and the app begin with different lives: `still`, `journey`, `grow`, `bench`, `soak` and `clip` take the earlier rules with one trunk, unless `still` and `journey` are given `--life endless` or `grow` and `soak` a file with `--config`. A saved life can be loaded with `--load` in all but `grow`. In `bench` that is for test 05.
 
 A file for `--config` is JSON with the settings that differ, for example `{"firstThresholdIndex": 4}`. All settings and what they mean are in `Sources/MorphoCore/SimConfig.swift`. Settings that make no sense are refused.

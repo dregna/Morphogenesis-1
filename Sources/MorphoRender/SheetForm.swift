@@ -30,7 +30,7 @@ struct SheetBounds: Equatable {
 final class SheetForm {
     let key: SheetKey
     private(set) var record = SheetRecord()
-    private var limbs: (BranchID, BranchID) = (0, 0)
+    private(set) var limbs: (BranchID, BranchID) = (0, 0)
     /// Around all that belongs to it, and where its pattern is anchored: in the world.
     private var center = SIMD3<Double>.zero, reach: Float = 0, anchor = SIMD3<Double>.zero
     private var growthStart = 0, stateStart = 0
@@ -67,7 +67,7 @@ final class SheetForm {
             // Between points the margin may lie a little further out than the ribs reach.
             enclose(points, margin: 2 * fan.gauge + fan.size + 0.12 * fan.reach)
         }
-        takeState(of: SheetState(tension: Float(fan.tension), perforation: Float(fan.perforation), ruffle: Float(fan.ruffle), vitality: Float(fan.vitality),
+        takeState(of: SheetState(tension: Float(fan.tension), perforation: Float(fan.perforation), ruffle: Float(fan.ruffle), vitality: Float(fan.vitality) * Self.presence(limbs, in: organism),
                                  tear: Float(fan.tear), thickness: Float(fan.thickness), size: Float(fan.size),
                                  growing: Self.room(fan.ribs.reduce(0) { $0 + $1.reach }, of: organism.config.fanReach * fan.gauge * fan.ribs.reduce(0) { $0 + $1.share })),
                   at: tick, previousTick: previousTick)
@@ -96,12 +96,19 @@ final class SheetForm {
             }
             enclose(points, margin: 2 * web.size)
         }
-        takeState(of: SheetState(tension: Float(web.tension), perforation: Float(web.perforation), ruffle: Float(web.ruffle), vitality: Float(web.vitality),
+        takeState(of: SheetState(tension: Float(web.tension), perforation: Float(web.perforation), ruffle: Float(web.ruffle), vitality: Float(web.vitality) * Self.presence(limbs, in: organism),
                                  tear: Float(web.tear), thickness: Float(web.thickness), size: Float(web.size),
                                  growing: Self.room(web.rangeA.length, of: organism.config.membraneLength * web.scale)),
                   at: tick, previousTick: previousTick)
         return finish(at: tick, origin: origin)
     }
+
+    /// A sheet that has been in the picture until its limb is forgotten goes with that at the very last, as `darkAt` in the shaders has it.
+    private static func presence(_ limbs: (BranchID, BranchID), in organism: Organism) -> Float {
+        let dusk = max(organism.branch(id: limbs.0)?.dusk ?? 0, organism.branch(id: limbs.1)?.dusk ?? 0), share = Float(min(max((1 - dusk) / 0.08, 0), 1))
+        return share * share * (3 - 2 * share)
+    }
+    static func isFading(_ limbs: (BranchID, BranchID), in organism: Organism) -> Bool { presence(limbs, in: organism) < 1 }
 
     private func begin(seed: UInt32, scale: Double, age: Double, at place: SIMD3<Double>, in organism: Organism) {
         record.seed = seed

@@ -88,8 +88,8 @@ final class ShadowPass {
 
     /// `choose` may run on several threads, each with an index of its own.
     var choices: Int { views.count }
-    func choose(_ index: Int, from limbs: ContiguousArray<NodeStore.Limb>) {
-        views[index].choose(from: limbs, frustum: spaces[index].frustum(spaces[index].whole), frame: frames[index], detail: .shadows)
+    func choose(_ index: Int, from limbs: ContiguousArray<NodeStore.Limb>, departed: Departed) {
+        views[index].choose(from: limbs, frustum: spaces[index].frustum(spaces[index].whole), frame: frames[index], detail: .shadows, departed: departed)
     }
 
     func prepare(slot: Int) throws { for view in views { try view.prepare(slot: slot) } }

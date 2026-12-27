@@ -45,19 +45,39 @@ extension RenderTests {
         // The other way: all behind the eye is let go.
         _ = try look(-way, from: -60)
         #expect(!renderer.shows(limb.id))
-        for branch in organism.branches where renderer.departed.limbs.contains(branch.id) {
+        for branch in organism.branches where !renderer.shows(branch.id) {
             #expect(branch.dusk > 0)
             for id in branch.children where !organism.branch(id: id)!.isHeirOfItsMother && organism.branch(id: id)!.length > 0.1 { #expect(!renderer.shows(id)) }
         }
         let without = try look(way, from: 30)
         #expect(!renderer.shows(limb.id) && differ(without, last) > 500)
 
-        // A new start of the scene knows it still, and another life does not.
+        // Its shadow goes little by little, and no other's.
+        #expect(renderer.departed.shade(limb: try #require(renderer.store.limb(limb.id)).index) == 1)
+        organism.advance(ticks: 450)
+        _ = try look(way, from: 30)
+        #expect(abs(renderer.departed.shade(limb: try #require(renderer.store.limb(limb.id)).index) - 0.5) < 0.01)
+
+        // A new start of the scene knows it still, and another life does not, though its limbs have the same numbers.
         builder.startOver()
         _ = try look(way, from: 30)
         #expect(!renderer.shows(limb.id))
-        try renderer.apply(SceneBuilder().delta(from: Organism(seed: 7, config: .standard)))
+        try renderer.apply(SceneBuilder().delta(from: organism))
         #expect(renderer.shows(limb.id))
+    }
+
+    /// Lives in which limbs die are drawn as ever, their sheets too, also after one in which something was left out.
+    @Test(.enabled(if: hasGPU, noGPU)) func livesOfBeforeAreShownWhole() throws {
+        let renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        for config in [SimConfig.standard, .brokenEndless] {
+            let organism = grown(seed: 1, to: 700, config: config)
+            #expect(organism.fans.count + organism.membranes.count > 3)
+            try renderer.apply(SceneBuilder().delta(from: organism))
+            let place = organism.root.sample(at: 0.5 * organism.root.length).position
+            let pose = CameraPose(position: place - SIMD3(0, 0, 40), forward: SIMD3(0, 0, 1), up: SIMD3(0, 1, 0), fovY: 0.7, focusDistance: 40, aperture: 0)
+            _ = try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time)
+            #expect(organism.branches.allSatisfy { renderer.shows($0.id) } && renderer.stats.pieces > 100)
+        }
     }
 
     /// Twigs may be seated on a limb further up than their mother. When that is forgotten they find another seat.

@@ -41,9 +41,10 @@ struct Culling {
         var hasCollars = true
         /// Limbs of a smaller radius in pixels are left out.
         var finest: Float = 0
+        var castsShadows = false
 
         /// Shadows of threads are not worth their vertices.
-        static let shadows = Detail(largestTurn: 0.5, hasCollars: false, finest: 0.35)
+        static let shadows = Detail(largestTurn: 0.5, hasCollars: false, finest: 0.35, castsShadows: true)
     }
 
     static let tubeRows = 8
@@ -74,9 +75,9 @@ struct Culling {
             if place >= girths.count { girths.append(contentsOf: repeatElement(0, count: place + 1 - girths.count)) }
             girths[place] = limbs[index].bounds.whole.girth
         }
-        for index in limbs.indices where !departed.hides(limbs[index].index) {
+        for index in limbs.indices where detail.castsShadows ? departed.shade(limb: limbs[index].index) > 0 : !departed.hides(limb: limbs[index].index) {
             let before = pieceCount
-            choose(limbs[index], frustum: frustum, frame: frame, detail: detail)
+            choose(limbs[index], frustum: frustum, frame: frame, detail: detail, share: detail.castsShadows ? departed.shade(limb: limbs[index].index) : 1)
             if pieceCount > before { visibleLimbs += 1 }
         }
     }
@@ -153,7 +154,7 @@ struct Culling {
         return edges
     }
 
-    private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, detail: Detail) {
+    private mutating func choose(_ limb: NodeStore.Limb, frustum: Frustum, frame: FrameUniforms, detail: Detail, share: Float) {
         let whole = limb.bounds.whole, record = limb.record
         guard whole.girth > 0 else { return }
         let tip = limb.tip(at: frame), index = UInt32(limb.index)
@@ -176,6 +177,8 @@ struct Culling {
         // The tube, from the coarsest stretches down. It goes on inside the collar, since younger limbs
         // may rise from there too.
         func add(_ level: Int, _ kind: UInt32, _ from: Float, _ to: Float) {
+            // Shadows go piece by piece, each at a time of its own.
+            if share < 1, share <= (0.618034 * from + Float(record.seed & 1023) / 1024).truncatingRemainder(dividingBy: 1) { return }
             pieces[level - Self.levels.lowerBound].append(
                 SurfacePiece(limb: index, kind: kind, from: from, to: to))
         }

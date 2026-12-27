@@ -121,12 +121,15 @@ public final class Renderer {
     /// Whether limbs of any size may cover a part of their samples only, as they do where they are all but dark.
     private var hasDusk = false
     private var heirs: Set<BranchID> = []
+    private var life: UUID?
     /// What has given way and is left out of the picture, since it was once out of it.
     private(set) var departed = Departed()
     /// Limbs that have given way and are still shown.
     public var waitingLimbs: Int { departed.waiting }
+    /// Shows again all that was left out, for a picture that has nothing to do with the last.
+    public func recall() { departed = Departed() }
     /// Whether a limb of the scene is not left out.
-    public func shows(_ id: BranchID) -> Bool { !departed.limbs.contains(id) }
+    public func shows(_ id: BranchID) -> Bool { departed.limbs[id] == nil }
     private var surfacePipelines: [SurfaceParts: SurfacePipelines] = [:]
     /// `LimbFlow`s of all limbs, for each frame in flight.
     private var flowBuffers: [MTLBuffer]
@@ -307,7 +310,7 @@ public final class Renderer {
             store.staging.discard()
         }
         timeStep = delta.timeStep
-        if !delta.hasDusk { departed = Departed() }
+        if delta.life != life { (life, departed) = (delta.life, Departed()) }
         if delta.base == nil { (hasWithered, hasDusk) = (false, delta.hasDusk) }
         // Once it has begun it goes on for as long as the life does.
         hasWithered = hasWithered || delta.hasDusk || delta.limbs.contains { $0.record.life.front > LimbLife().front || $0.record.lifeBefore.front > LimbLife().front }
@@ -369,17 +372,22 @@ public final class Renderer {
         if hasOcclusion { try occlusion.prepare(width: width, height: height) }
         if hasShadows { try shadows.prepareMaps(size: profile.shadowSize) }
 
-        if hasDusk { departed.update(store, sheets: sheetStore.sheets, heirs: heirs, frustum: space.frustum(space.whole), frame: self.uniforms(space, light: Self.direction(light), tile: space.whole, simTime: simTime)) }
-        let toLight = Self.direction(light), uniforms = self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime)
+        let toLight = Self.direction(light)
         var lamp = ShadowUniforms()
         if hasShadows {
             lamp = shadows.aim(for: space, light: toLight, lamp: max(look.sound(\.light.lampSize), 1e-3), bounds: bounds(), isSteady: hasWithered) {
                 var uniforms = self.uniforms($0, light: toLight, tile: $0.whole, simTime: simTime)
                 (uniforms.tolerance, uniforms.minimumRadius) = (0.75, 0.5)
+                uniforms.start = departed.shadowStart
                 return uniforms
             }
         }
-        let start = DispatchTime.now().uptimeNanoseconds, lookUniforms = LookUniforms(look, path: store.origin.path)
+        let start = DispatchTime.now().uptimeNanoseconds
+        if hasDusk {
+            departed.update(store, sheets: sheetStore.sheets, heirs: heirs, frustum: space.frustum(space.whole), lamp: hasShadows ? shadows.nearby : nil,
+                            frame: self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime), time: simTime, thread: profile.hasFilaments ? 1.6 * look.filaments.threadLength : 0)
+        }
+        let uniforms = self.uniforms(space, light: toLight, tile: space.whole, simTime: simTime), lookUniforms = LookUniforms(look, path: store.origin.path)
         let limbs = store.limbs, detail = Culling.Detail(largestTurn: profile.largestTurn), frustum = space.frustum(space.whole)
         DispatchQueue.concurrentPerform(iterations: hasShadows ? 2 + shadows.choices : 2) { index in
             if index == 0 {
@@ -388,7 +396,7 @@ public final class Renderer {
                 filaments.choose(from: sheetStore, limbs: limbs, frustum: frustum, frame: uniforms, departed: departed, lamp: hasShadows ? shadows.nearby : nil,
                                  look: lookUniforms, profile: profile)
             } else {
-                shadows.choose(index - 2, from: limbs)
+                shadows.choose(index - 2, from: limbs, departed: departed)
             }
         }
         let flows = store.flows(at: uniforms, look: lookUniforms)

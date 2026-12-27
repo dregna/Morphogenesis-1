@@ -1,3 +1,4 @@
+import Foundation
 import MorphoCore
 import simd
 
@@ -17,6 +18,8 @@ public struct SceneDelta: @unchecked Sendable {
     let hasDusk: Bool
     /// The limbs that have taken over the lead from another, see `Branch.isHeirOfItsMother`, also where that is gone by now.
     let heirs: Set<BranchID>
+    /// Which life it is: IDs of limbs come again in others.
+    let life: UUID
     /// In ascending order of ID.
     let limbs: [LimbUpdate]
     let removed: [BranchID]

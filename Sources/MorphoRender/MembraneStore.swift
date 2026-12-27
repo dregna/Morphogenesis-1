@@ -9,6 +9,8 @@ final class MembraneStore {
         let key: SheetKey
         /// Its index in the buffer of records.
         let index: Int
+        /// The first of those that bear it.
+        let limb: BranchID
         var record: SheetRecord
         var bounds: SheetBounds
     }
@@ -43,7 +45,7 @@ final class MembraneStore {
             } else {
                 let index = vacantIndices.popLast() ?? usedIndices
                 usedIndices = max(usedIndices, index + 1)
-                sheets.insert(Sheet(key: update.key, index: index, record: record, bounds: update.bounds), at: place)
+                sheets.insert(Sheet(key: update.key, index: index, limb: update.limbs.0, record: record, bounds: update.bounds), at: place)
             }
             try records.reserve(usedIndices, staging: staging)
             try records.write([record], at: sheets[place].index, staging: staging)

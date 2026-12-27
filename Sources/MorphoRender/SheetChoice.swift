@@ -40,7 +40,7 @@ struct SheetChoice {
         // Two at the same distance keep the order of their birth.
         order.sort { ($1.distance, sheets[$0.level][$0.place].sheet) < ($0.distance, sheets[$1.level][$1.place].sheet) }
         guard hasFilaments else { return }
-        for limb in limbs where !departed.hides(limb.index) { chooseTip(of: limb, frustum: frustum, frame: frame, look: look) }
+        for limb in limbs where !departed.hides(limb: limb.index) { chooseTip(of: limb, frustum: frustum, frame: frame, look: look) }
     }
 
     private func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {

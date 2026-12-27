@@ -209,8 +209,7 @@ vertex DepthVertex shadowVertex(uint vertexIndex [[vertex_id]], uint instance [[
                                 const device CollarPlace *places [[buffer(8)]]) {
     DepthVertex out = depthOnly(vertexIndex, instance, frame, records, shapes, girths, origins, pieces, grid, columns, places);
     SurfacePiece piece = pieces[instance];
-    // Slowly, all the while, and also for what is left out of the picture: it may have cast its shadow into that.
-    float left = 1 - max(smoothstep(0.7f, 1.0f, darkAt(records[piece.limb], frame, piece.from)), smoothstep(0.1f, 1.0f, lifeOf(records[piece.limb], frame).dusk));
+    float left = 1 - smoothstep(0.7f, 1.0f, darkAt(records[piece.limb], frame, piece.from));
     if (left < 1 && left <= fract(0.618034f * piece.from + float(records[piece.limb].seed & 1023) / 1024)) out.position = float4(0, 0, -1, 1);
     return out;
 }

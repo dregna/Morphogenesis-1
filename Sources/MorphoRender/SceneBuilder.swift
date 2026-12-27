@@ -1,4 +1,5 @@
 import Dispatch
+import Foundation
 import MorphoCore
 import simd
 
@@ -10,6 +11,7 @@ import simd
 /// where a limb or what it rises from has another shape. Webs and fans come along as they change.
 public final class SceneBuilder {
     private weak var organism: Organism?
+    private var life = UUID()
     private var revision = 0
     private var tick = 0
     /// When everything was sent last, and after how many ticks that is done again, see `SceneClock`.
@@ -35,7 +37,7 @@ public final class SceneBuilder {
         let isWhole = retired == nil
         if isWhole {
             (forms, endings) = ([:], [:])
-            if !isKnown || organism.tick < tick { sheets = [:] }
+            if !isKnown || organism.tick < tick { (sheets, life) = ([:], UUID()) }
             hasToStartOver = false
             wholeTick = organism.tick
             origin = SceneOrigin(for: organism)
@@ -103,7 +105,7 @@ public final class SceneBuilder {
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
         return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep, origin: origin, hasDusk: organism.config.succession?.dusk != nil,
-                          heirs: Set(organism.branches.lazy.filter { $0.isHeirOfItsMother || $0.parent == nil && $0.generation > 0 }.map(\.id)),
+                          heirs: Set(organism.branches.lazy.filter { $0.isHeirOfItsMother || $0.parent == nil && $0.generation > 0 }.map(\.id)), life: life,
                           limbs: updates, removed: removed, sheets: changedSheets, removedSheets: removedSheets)
     }
 
@@ -123,7 +125,7 @@ public final class SceneBuilder {
         // The organism tells of small changes later, and not of the last one before a sheet is gone.
         func wants(_ key: SheetKey) -> Bool {
             guard !isWhole, let form = sheets[key] else { return true }
-            return form.vitality < Self.failing
+            return form.vitality < Self.failing || SheetForm.isFading(form.limbs, in: organism)
         }
         let changedWebs = Set(isWhole ? [] : organism.changedMembranes(since: revision)), changedFans = Set(isWhole ? [] : organism.changedFans(since: revision))
         let webs = organism.membranes.filter { changedWebs.contains($0.id) || wants(SheetKey(isFan: false, id: $0.id)) }

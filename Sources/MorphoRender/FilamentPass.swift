@@ -28,7 +28,7 @@ final class FilamentPass {
                 look: LookUniforms, profile: RenderProfile) {
         // Pixels between two columns of a sheet.
         let detail: Float = profile.kind == .exhibition ? 5 : profile.kind == .interactive ? 7 : 12
-        view.choose(from: profile.hasSheets ? store.sheets.filter { !departed.hidesSheet[$0.index] } : [], limbs: limbs, departed: departed, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
+        view.choose(from: profile.hasSheets ? store.sheets.filter { !departed.hides(sheet: $0.index) } : [], limbs: limbs, departed: departed, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
                     hasFilaments: profile.hasFilaments)
     }
 

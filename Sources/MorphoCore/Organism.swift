@@ -192,7 +192,7 @@ public final class Organism {
 
     /// Removes branches whose tissue is gone, and archives them.
     func retire(_ retired: [Branch]) {
-        // They have faded by now: a sheet lets go long before a dead limb is gone.
+        // They have faded by now: a sheet lets go long before a dead limb is gone. Where what has grown stays, they are forgotten with it.
         let orphans = retired.flatMap(\.membranes)
         if !orphans.isEmpty { loseMembranes(Set(orphans).sorted()) }
         let bared = retired.flatMap(\.fans)

@@ -134,6 +134,7 @@ struct StillCommand {
 
         for (pose, name, out) in pictures {
             let view = pose.pose(in: organism, aspect: Double(profile.width) / Double(profile.height)), light = light ?? StillPose.light(for: view)
+            renderer.recall()
             let image = try Offscreen.render(renderer, pose: view, light: light, simTime: organism.time)
             if frames > 1 {
                 try film(of: organism, from: view, light: light, with: renderer, builder: builder, to: out)

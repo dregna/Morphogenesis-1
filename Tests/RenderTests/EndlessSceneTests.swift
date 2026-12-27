@@ -30,16 +30,25 @@ extension RenderTests {
         }
         func differ(_ a: [UInt8], _ b: [UInt8]) -> Int { stride(from: 1, to: a.count, by: 4).count { abs(Int(a[$0]) - Int(b[$0])) > 40 } }
         let way = SIMD3<Double>(0, 0, 1)
-        var last = try look(way, from: 30), most = 0
+        /// Those that are left out though a part of their axis lies in the picture.
+        func missing() -> [BranchID] {
+            let up = simd_normalize(simd_cross(way, SIMD3(0.31, 0.77, -0.56))), right = simd_cross(way, up), high = tan(0.35)
+            return organism.branches.filter { branch in
+                !renderer.shows(branch.id) && stride(from: 0, through: branch.length, by: 0.25).contains {
+                    let from = branch.sample(at: $0).position - (place - 30 * way), depth = simd_dot(from, way)
+                    return depth > 0.1 && abs(simd_dot(from, up)) < high * depth && abs(simd_dot(from, right)) < high * 16 / 9 * depth
+                }
+            }.map(\.id)
+        }
+        var last = try look(way, from: 30)
+        // What was half forgotten before anyone looked is not shown at all.
+        let before = Set(missing())
+        #expect(before.allSatisfy { organism.branch(id: $0)!.dusk > 0.5 })
         while limb.dusk < 0.85 {
             organism.advance(ticks: 100)
-            let now = try look(way, from: 30)
-            most = max(most, differ(now, last))
-            last = now
-            #expect(renderer.shows(limb.id))
+            last = try look(way, from: 30)
+            #expect(renderer.shows(limb.id) && before.isSuperset(of: missing()))
         }
-        // In ten seconds little grows into the picture, and nothing goes from it.
-        #expect(most < 1500, "\(most) of 57600")
         #expect(renderer.waitingLimbs > 0)
 
         // The other way: all behind the eye is let go.

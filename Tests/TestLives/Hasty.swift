@@ -6,7 +6,7 @@ extension SimConfig {
         var config = SimConfig.endless
         // `Succession()` is what saves without the later settings decode.
         config.succession = Succession()
-        config.maxLiving = SimConfig.standard.maxLiving
+        (config.maxLiving, config.maxRetained) = (SimConfig.standard.maxLiving, SimConfig.standard.maxRetained)
         return config
     }()
 

@@ -5,7 +5,7 @@ import simd
 @testable import MorphoCore
 
 private extension Organism {
-    var outlinesInTheLight: [SIMD4<Float>] { branches.filter { $0.dusk < 1 }.flatMap { outline(of: $0) }.filter { $0.w > 0 } }
+    var outlinesInTheLight: [SIMD4<Float>] { branches.filter { $0.dusk == 0 }.flatMap { outline(of: $0) }.filter { $0.w > 0 } }
 }
 
 /// What has grown stays, see `Succession.dusk`.
@@ -86,7 +86,7 @@ struct AbidingTests {
             for k in 0..<3 { width = max(width, places.map { $0[k] }.max()! - places.map { $0[k] }.min()!) }
         }
         #expect(stoutest < 1.25, "a limb is \(stoutest) times as stout as what holds it")
-        // Places 200 apart share their water, see `Environment`. No more than the outermost tips may do so.
+        // Places 200 apart share their water, see `Environment`. No more than the outermost tips may do so. What has given way takes none.
         #expect(width < 240)
         #expect(living.min()! > 1400 && sheets.min()! > 60, "\(living) \(sheets)")
     }
@@ -122,7 +122,7 @@ struct AbidingTests {
         organism.advance(ticks: 18_000)
         #expect(organism.branches.allSatisfy { $0.dusk == 0 && organism.nightfall(on: $0) == -Branch.duskReach })
         var vitality: [Int: Double] = [:], changed = 0, kept = 0
-        while organism.time < 4000 {
+        while organism.time < 4000 || organism.root.id == 0 && organism.time < 6000 {
             organism.advance(ticks: 160)
             var now: [Int: Double] = [:]
             for fan in organism.fans where organism.branch(id: fan.branch)!.dusk > 0 {

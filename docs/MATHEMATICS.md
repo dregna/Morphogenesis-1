@@ -102,14 +102,16 @@ Twenty traits, each a factor within bounds. A child has its parent's, and each c
 
 A life began with one trunk once, and everything hung on it. New lives have no such limb.
 
-- Up to three axes of full scale lead. Such an axis may bear an **heir** at a milestone from F(9) = 34 on. Heirs keep the full scale.
-- The tissue of an axis withers from behind when it is 1,750 s old. A limb of full scale there gives way 600 s before, and it is foreseen 800 s before which side of a fork goes on. The front of withering goes at most φ times as fast as growth.
-- When the axis itself gives way, its heir takes over the lead. What lives always hangs together.
-- So the body moves on. The seed and the first trunk go like everything else, and all that is left of them is the record of descent.
+- **What has grown stays.** No limb dies of hunger or of age, and none draws in. Hunger only brings it to rest, in its full form (`Succession.dusk`).
+- **The lead passes on.** Up to four axes of full scale lead. Such an axis may bear an **heir** at a milestone from F(9) = 34 on, which keeps the full scale. Each begins to come to its end at 70 to 130 units, as long as another goes on, and then ends in a last wide spiral (`axisReach`); 180 units were the longest seen. It stands on while its heirs grow beyond it.
+- **No limb becomes a trunk.** The girth of every limb levels off by its scale, so that a child in its prime is finer than its mother by about φ (`girth`).
+- **It grows outward.** Tips that lead turn a little away from where the body came from (`outward`), so that it does not close up into a ball.
+- **Fresh ground is as richly clothed as old.** Each limb on an axis bears no more than 80 limbs, itself counted (`family`), and side limbs end at some 45 units times their scale (`reach`). Beyond that a milestone bears a resting bud. So no stretch uses up what the next will need.
+- **Only the far end goes, and it goes whole.** No computer holds a body that only grows. What is more than 2,500 s old sinks into the dark, over 56 units of length, with all that stands on it and in its full form, and is then forgotten. Where a side has to be left behind it fades as a whole within 500 s. Which side that will be is settled 1,700 s before.
 
-In two lives of 60,000 s nothing had a trend. One of them died back to a quarter once and grew full again, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+So the body moves on for ever. The seed goes like everything else, and all that is left of it is the record of descent. Two lives of 20,000 s had no trend, see [BENCHMARKS.md](BENCHMARKS.md#growth-that-stays).
 
-Lives of earlier versions keep the rules they were born with: `SimConfig.standard` with one trunk that grows for ever more slowly, and `SimConfig()` for the very first.
+Lives of earlier versions keep the rules they were born with: those from 25 and 26 December 2026 with three axes as stout as trunks, limbs that die and draw in, and an oldest end that breaks off as a hollow stump, `SimConfig.standard` with one trunk that grows for ever more slowly, and `SimConfig()` for the very first.
 
 ## Time and chance
 `RandomStream.swift`, `Organism.swift`

@@ -57,6 +57,13 @@ Air airTo(float3 place, constant FrameUniforms &frame, constant LookUniforms &lo
     return { airColor(normalize(place), look), look.hazeLimit * (1 - exp(-look.hazeDensity * beyond)), look.hazeLimit * (1 - exp(-look.hazeDensity * look.hazeGlow * beyond)) };
 }
 
+/// The same where it is dark by so much: then what is behind everything is seen in its stead.
+Air darkened(Air air, float dark, float3 place, constant LookUniforms &look) {
+    if (dark <= 0) return air;
+    float3 behind = airColor(normalize(place), look);
+    return { behind, mix(air.veil, 1.0f, dark), mix(air.dimming, 1.0f, dark) };
+}
+
 /// Tissue as it looks from the eye, through the air in between: `color` is light that it throws back, and `own` that which it makes itself,
 /// or which shines through it from behind. That grows weaker on the way and keeps its hue: distance counts by the focus, and what lies far off
 /// must not change colour because the eye looks at something else.

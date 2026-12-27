@@ -113,7 +113,7 @@ extension Branch {
 
     /// Looks around from the tip and turns `steering` toward what it finds.
     /// `buffer` is scratch space, reused between calls.
-    func sense(_ tissue: SpatialHash, veil: SpatialHash, config: SimConfig, buffer: inout [SpatialHash.Entry]) {
+    func sense(_ tissue: SpatialHash, veil: SpatialHash, source: SIMD3<Double>? = nil, config: SimConfig, buffer: inout [SpatialHash.Entry]) {
         let config = config.expressed(by: genome)
         let tip = sample(at: length)
         let range = config.sensingRange * scale
@@ -150,7 +150,7 @@ extension Branch {
         }
         isCrowded = !view.neighbours.isEmpty
         // Halfway at a time, so that the curvature changes gradually.
-        steering += (view.curvature(config: config, random: &random) + homeward(from: tip, config) - steering) / 2
+        steering += (view.curvature(config: config, random: &random) + homeward(from: tip, config) + (source.map { outward(from: $0, tip: tip, config) } ?? .zero) - steering) / 2
     }
 
     /// Learns from the tissue around the tip whether another limb has engulfed it, and

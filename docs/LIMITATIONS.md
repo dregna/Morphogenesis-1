@@ -15,8 +15,8 @@ Two things were set aside by decision and are not worked on: the palettes, and t
 
 **Where an old limb withers and its heir comes free:**
 
-- For three to four seconds thin teal slivers can be seen inside the rim of the hollow end, and small points of light or a faint wedge on the rim itself.
-- A speck of one or two pixels may light up in the hollow for a fifth of a second. Its cause was not found.
+- Only in lives that were begun on 25 or 26 December 2026, whose oldest end breaks off. For three to four seconds thin teal slivers can be seen inside the rim of the hollow end, and small points of light or a faint wedge on the rim itself.
+- In the same lives a speck of one or two pixels may light up in the hollow for a fifth of a second. Its cause was not found.
 - On the cap that is still closed there can be an orange patch with straight edges.
 - The rear of a body may be bare or end in a point. By eye that came first in about 4 of 16 pictures.
 - A fan that stands on the foot of an heir while that comes free is in no test any more. When it was tried, points of light stood before the mouth.
@@ -71,8 +71,9 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 
 ## Over long times
 
-- **That it runs for months was not proven.** The longest lives went on for 60,000 s, 16.7 hours of their time, without picture and camera. Nothing in them had a trend.
-- **A body can die back.** Once in about 240,000 s of six lives one fell from some 3,000 living limbs to 775 within two minutes, and lost nearly all its films. Eight minutes later it was as full as before. What set it off was not traced, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
+- **That it runs for months was not proven.** The longest lives went on for 60,000 s, 16.7 hours of their time, without picture and camera, and by the rules of 26 December 2026. By those of today, under which what has grown stays, two went on for 20,000 s. Nothing in any of them had a trend.
+- **The body is not all there for ever.** What is oldest, far behind where it grows, sinks into the dark and is then forgotten. From far off one can see that happen; the camera seldom shows it.
+- **By the rules of 26 December a body can die back.** Once in about 240,000 s of six lives one fell from some 3,000 living limbs to 775 within two minutes, and lost nearly all its films. Eight minutes later it was as full as before. What set it off was not traced, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 - A body that is a year old was only made up: a life of 1,800 s was given the age and the distance of 1.6 years. Picture, saving, loading and going on were sound. Its camera took another way after half a minute, and why was not traced.
 - About every twelve hours of life the scene is sent to the GPU anew. Changes that are under way then finish at once.
 - Lives with one trunk, from earlier versions, become more and more dominated by it in old age.

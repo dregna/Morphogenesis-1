@@ -21,6 +21,8 @@ public final class Organism {
     var tissue = SpatialHash()
     /// In ascending ID order.
     public internal(set) var membranes: [Membrane] = []
+    /// How many branches each limb on a leading axis bears, itself included. Worked out from the branches when a life is loaded.
+    private(set) var families: [BranchID: Int] = [:]
     var nextMembraneID = 1
     /// In ascending ID order.
     public internal(set) var fans: [Fan] = []
@@ -115,6 +117,7 @@ public final class Organism {
             try reader.require(branch.id > branches.last?.id ?? -1 && branch.id < nextID && branch.revision <= revision,
                                "order of branches")
             branches.append(branch)
+            if let family = branch.family { families[family, default: 0] += 1 }
             assignTurn(to: branch)
             // Those that have just stopped are to be visited once more.
             if branch.velocity > 0 || branch.previousLength != branch.length { growing.append(branch) }
@@ -160,6 +163,7 @@ public final class Organism {
         let child = Branch(id: nextID, origin: origin, config: config)
         nextID += 1
         branches.append(child)
+        if let family = child.family { families[family, default: 0] += 1 }
         growing.append(child)
         welcome(child)
         if config.energyLimited, let mother = child.mother {
@@ -196,6 +200,7 @@ public final class Organism {
         let ids = Set(retired.map(\.id))
         for branch in retired {
             branch.tissueHandles.forEach { tissue.remove($0) }
+            if let family = branch.family { families[family] = families[family].flatMap { $0 > 1 ? $0 - 1 : nil } }
             archive.append(ArchivedBranch(branch, at: time))
         }
         branches.removeAll { ids.contains($0.id) }
@@ -253,7 +258,8 @@ public final class Organism {
         // another.
         if config.steeringStrength > 0 {
             var buffer: [SpatialHash.Entry] = []
-            for branch in sensing { branch.sense(tissue, veil: veil, config: config, buffer: &buffer) }
+            let source = config.succession?.dusk == nil ? nil : root.line.landmark(near: max(root.rear, 0))
+            for branch in sensing { branch.sense(tissue, veil: veil, source: source, config: config, buffer: &buffer) }
         }
         for branch in growing where branch.length == branch.closingLength && branch.velocity > 0 { settle(branch) }
         markChanged(growing)

@@ -29,8 +29,8 @@ struct Environment {
     /// one place compete, and each gets less the more there are.
     private(set) var demand: [Float]
     private let yield: Double
-    /// Whether there is water everywhere. The cells then stand for places that lie 200 units apart as well, which is further than
-    /// the body reaches; and long before it comes to the next of them the last one has recovered.
+    /// Whether there is water everywhere. The cells then stand for places that lie 200 units apart as well, which is about as far as
+    /// the body reaches, so that at most its outermost tips share their water with the other end; and long before it comes to the next of them the last one has recovered.
     private let isBoundless: Bool
 
     static let cellSize = 5.0

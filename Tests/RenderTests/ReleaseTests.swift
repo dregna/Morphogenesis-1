@@ -14,7 +14,7 @@ extension RenderTests {
     @Test(.enabled(if: hasGPU, noGPU), arguments: [(1, true, 1250), (2, true, 350), (2, false, 1250), (1, false, 300)] as [(UInt64, Bool, Int)])
     func anHeirComesFreeWithoutALeap(seed: UInt64, isHasty: Bool, mostFlashes: Int) throws {
         let width = 320, height = 180
-        let organism = grown(seed: seed, to: isHasty ? 1100 : 2310, config: isHasty ? .hastyEndless : .endless)
+        let organism = grown(seed: seed, to: isHasty ? 1100 : 2310, config: isHasty ? .hastyEndless : .brokenEndless)
         func coming() -> Branch? {
             organism.branches.first { $0.isHeirOfItsMother && $0.parent != nil && organism.witheringFront(on: $0) > -15 && organism.witheringFront(on: $0) < -12 }
         }

@@ -70,6 +70,9 @@ struct LimbLife: Equatable {
     /// Its wall goes no further than here, see `EndRoom.fork`.
     var fork = Self.noFork
     static let noFork: Float = 1e6
+    /// How far the whole limb has gone into the dark, and up to where on it, as an arc length, it is night, see `Organism.nightfall`.
+    var dusk: Float = 0
+    var night = -Self.noFork
     /// So far ahead of the front its end may be broken off, in eight directions about it, see `EndRoom`.
     var roomA = SIMD4<Float>.zero, roomB = SIMD4<Float>.zero
 
@@ -81,7 +84,7 @@ struct LimbLife: Equatable {
         func mix(_ from: Float, _ to: Float) -> Float { from + (to - from) * share }
         return LimbLife(glow: mix(glow, other.glow), vigor: mix(vigor, other.vigor), damage: mix(damage, other.damage),
                         porosity: mix(porosity, other.porosity), decay: mix(decay, other.decay), growing: mix(growing, other.growing),
-                        ending: mix(ending, other.ending), front: mix(front, other.front), foot: mix(foot, other.foot), fork: mix(fork, other.fork), roomA: roomA + (other.roomA - roomA) * share, roomB: roomB + (other.roomB - roomB) * share)
+                        ending: mix(ending, other.ending), front: mix(front, other.front), foot: mix(foot, other.foot), fork: mix(fork, other.fork), dusk: mix(dusk, other.dusk), night: mix(night, other.night), roomA: roomA + (other.roomA - roomA) * share, roomB: roomB + (other.roomB - roomB) * share)
     }
 }
 

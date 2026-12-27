@@ -7,6 +7,37 @@ import simd
 @testable import MorphoRender
 
 extension RenderTests {
+    /// The limits that come with withering hold there too, though no front of it is ever seen.
+    @Test func livesWithADuskSayThatTheyWither() {
+        for (config, hasDusk) in [(SimConfig.endless, true), (.brokenEndless, false), (.standard, false)] {
+            #expect(SceneBuilder().delta(from: Organism(seed: 1, config: config)).hasDusk == hasDusk)
+        }
+    }
+
+    /// Great limbs that have sunk into the dark hide nothing, and nothing comes out at once when they go.
+    @Test(.enabled(if: hasGPU, noGPU)) func whatIsDarkGoesUnseen() throws {
+        let width = 320, height = 180, organism = grown(seed: 7, to: 2600, config: .endless), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
+        func going() -> Branch? { organism.branches.filter { $0.dusk > 0.9 && $0.dusk < 0.96 && $0.length > 12 }.max { $0.radius < $1.radius } }
+        while going() == nil, organism.time < 5000 { organism.advance(ticks: 16) }
+        let limb = try #require(going()), builder = SceneBuilder()
+        builder.renewal = .max
+        (renderer.profile.width, renderer.profile.height) = (width, height)
+        try renderer.apply(builder.delta(from: organism))
+        // Toward the body, so that what is lit stands behind it.
+        let place = limb.sample(at: 0.5 * limb.length).position, lit = organism.branches.filter { $0.dusk == 0 && $0.isLeading }.max { $0.id < $1.id }!
+        let way = simd_normalize(lit.sample(at: 0.5 * lit.length).position - place), pose = CameraPose(position: place - 12 * way, forward: way, up: simd_normalize(simd_cross(way, SIMD3(0.31, 0.77, -0.56))), fovY: 0.7, focusDistance: 12, aperture: 0)
+        var changes: [Int] = [], last: [UInt8] = []
+        while organism.branch(id: limb.id) != nil, changes.count < 1500 {
+            organism.advance(ticks: 1)
+            try renderer.apply(builder.delta(from: organism))
+            let bytes = [UInt8](try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time).dataProvider!.data! as Data)
+            if !last.isEmpty { changes.append(stride(from: 1, to: bytes.count, by: 4).count { abs(Int(bytes[$0]) - Int(last[$0])) > 30 }) }
+            last = bytes
+        }
+        #expect(changes.count > 100 && changes.last! < 100 && changes.max()! < 400, "\(changes.max()!), at last \(changes.suffix(5))")
+        print("dark limb \(limb.radius) stout: most", changes.max()!, "at last", changes.suffix(5))
+    }
+
     /// While the lead passes on several times, heirs lose the limb on which they stood, and that one goes. What is drawn step by step is what a
     /// new start would draw, and goes over evenly.
     @Test(.enabled(if: hasGPU, noGPU)) func aSceneOutlivesTheLimbsItBeganWith() throws {
@@ -170,7 +201,7 @@ extension RenderTests {
     @Test func anHeirRunsOnFromItsMotherWithoutASeam() throws {
         var joints = 0, walls = 0, step = 0.0, proud = 0.0
         for seed in [UInt64](1...3) {
-            let organism = grown(seed: seed, to: 2000, config: .endless)
+            let organism = grown(seed: seed, to: 2000, config: .brokenEndless)
             for _ in 0..<12 {
                 organism.advance(ticks: 1000)
                 let builder = SceneBuilder()

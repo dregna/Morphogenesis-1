@@ -90,6 +90,26 @@ import simd
         }
     }
 
+    /// What has sunk into the dark is not looked at, and does not make the body larger; but the camera keeps clear of it.
+    @Test func whatIsDarkIsNotLookedAt() throws {
+        let organism = Organism(seed: 7, config: .endless)
+        organism.advance(ticks: 33_000)
+        let sample = WorldObserver().look(at: organism), world = WorldView(sample), dark = organism.branches.filter { $0.dusk > 0.6 && $0.length > 5 }
+        #expect(dark.count > 10 && sample.pointsInTheLight.count < sample.points.count && sample.pointsInTheLight.count > sample.points.count / 2)
+        for limb in dark {
+            let middle = limb.sample(at: limb.length / 2).position
+            #expect(!world.regions.contains { $0.key.kind != .body && $0.limb == limb.id })
+            #expect(try #require(world.distance(to: middle, within: 1)) < 0)
+        }
+        let all = WorldView(of: organism).hull.map { simd_distance($0, world.center) }.max()!
+        #expect(all <= world.radius + 1e-6)
+        let founder = organism.root, night = try #require(organism.nightfall(on: founder))
+        for region in world.regions where region.limb == founder.id && region.key.kind == .skin {
+            let near = stride(from: 0, to: founder.length, by: 0.5).min { simd_distance(founder.sample(at: $0).position, region.center) < simd_distance(founder.sample(at: $1).position, region.center) }!
+            #expect(near > night + 0.4 * Branch.duskReach)
+        }
+    }
+
     /// Great limbs and what is rare count from the nearest leading axis. By generations all would be small and of one family after some passings.
     @Test func familiesCountFromTheLeadingAxes() {
         let organism = Organism(seed: 1, config: .hastyEndless)

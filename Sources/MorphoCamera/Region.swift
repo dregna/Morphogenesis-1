@@ -107,7 +107,17 @@ struct RegionFinder {
         regions.withUnsafeMutableBufferPointer { buffer in
             for index in buffer.indices { buffer[index].openness = openness(of: buffer[index]) }
         }
-        return regions.filter { $0.radius > 0 && $0.openness > 0.12 }
+        return regions.filter { $0.radius > 0 && $0.openness > 0.12 && !isInTheDark($0) }
+    }
+
+    /// Whether the place on its limb, or on the one that bears that, that is nearest to its middle has sunk into the dark.
+    private func isInTheDark(_ region: Region) -> Bool {
+        guard let index = index(region.limb) else { return false }
+        let limb = sample.limbs[index]
+        guard limb.firstLit > 0, !limb.isDark else { return limb.isDark }
+        let points = outline(limb), middle = SIMD3<Float>(region.center)
+        let nearest = points.indices.min { simd_distance_squared(points[$0].xyz, middle) < simd_distance_squared(points[$1].xyz, middle) }!
+        return nearest - points.startIndex < limb.firstLit
     }
 
     // MARK: Limbs
@@ -239,6 +249,8 @@ struct RegionFinder {
 
     // MARK: Sheets
 
+    private func isDark(_ sheet: WorldSample.Sheet) -> Bool { [sheet.limbs.0, sheet.limbs.1].contains { index($0).map { sample.limbs[$0].isDark } ?? false } }
+
     /// Share of a sheet's inner places that no limb covers.
     private func clearShare(_ sheet: WorldSample.Sheet) -> Double {
         let wide = WorldSample.Sheet.columns + 1
@@ -279,7 +291,7 @@ struct RegionFinder {
     private func fans() -> [Region] {
         let wide = WorldSample.Sheet.columns + 1
         let known = sample.sheets.enumerated().compactMap { index, sheet -> (size: Double, index: Int)? in
-            guard sheet.isFan, sheet.vitality > 0.3 else { return nil }
+            guard sheet.isFan, sheet.vitality > 0.3, !isDark(sheet) else { return nil }
             return (area(sheet).area, index)
         }
         let greatest = largest(50, of: known), faces = greatest.map { _, index, _ -> (middle: SIMD3<Double>, normal: SIMD3<Double>) in
@@ -332,7 +344,7 @@ struct RegionFinder {
     private func webs() -> [Region] {
         let wide = WorldSample.Sheet.columns + 1
         let known = sample.sheets.enumerated().compactMap { index, sheet -> (size: Double, index: Int)? in
-            guard !sheet.isFan, sheet.vitality > 0.3 else { return nil }
+            guard !sheet.isFan, sheet.vitality > 0.3, !isDark(sheet) else { return nil }
             let size = area(sheet).area * clearShare(sheet)
             return size > 0.25 * sheet.size * sheet.size ? (size, index) : nil
         }

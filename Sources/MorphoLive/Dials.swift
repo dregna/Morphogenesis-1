@@ -175,6 +175,15 @@ extension Dictionary where Key == String, Value == Double {
     public var config: SimConfig {
         var config = SimConfig.forNewLives
         for dial in LifeDial.all where self[dial.id] != nil { dial.apply(value(of: dial), to: &config) }
+        // A life that grows slowly also withers slowly. Else it would be used up from behind before it has come to anything: one lost seven limbs in eight.
+        let slowness = SimConfig.forNewLives.growthVelocity / config.growthVelocity
+        if slowness != 1, var succession = config.succession {
+            succession.span *= slowness
+            succession.notice *= slowness
+            succession.foresight *= slowness
+            succession.dusk = succession.dusk.map { $0 * slowness }
+            config.succession = succession
+        }
         return config
     }
 }

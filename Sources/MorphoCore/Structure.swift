@@ -70,7 +70,7 @@ struct Taper: Equatable {
         pipeExponent = config.pipeExponent
         let mature = max(config.matureRadius, 1)
         // One leading axis feeds the next, and so without end: each would have to carry all that come after it.
-        level = isLeading ? SIMD2(0.7, 0.7) * mature : reach != nil ? SIMD2(2, 0.9) * mature : nil
+        level = config.succession?.girth.map { SIMD2(0.7, 0.7) * mature * $0 * scale } ?? (isLeading ? SIMD2(0.7, 0.7) * mature : reach != nil ? SIMD2(2, 0.9) * mature : nil)
     }
 
     func radius(at s: Double) -> Double {
@@ -331,7 +331,7 @@ extension Branch {
     var surface: Surface {
         guard hasSuccession else { return Surface(taper: taper, hasHorn: parent == nil && taper.isThickening, decay: decay, isSeedling: true) }
         // Further ahead of the front than this the break is wider than any limb.
-        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: decay, rear: rear, stump: stump, wave: Succession.wave,
+        return Surface(taper: taper, hasHorn: rear > -100 && taper.isThickening, decay: abides ? 0 : decay, rear: rear, stump: stump, wave: Succession.wave,
                        worn: identity, isSeedling: forebear == nil)
     }
 

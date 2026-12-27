@@ -13,6 +13,8 @@ public struct SceneDelta: @unchecked Sendable {
     public let timeStep: Double
     /// All places in it are as seen from here. The same as in the delta before it, unless it replaces everything.
     let origin: SceneOrigin
+    /// Whether its oldest region sinks into the dark, see `Succession.dusk`. Then no front of withering is ever seen, but what it does to limbs is to be reckoned with all the same.
+    let hasDusk: Bool
     /// In ascending order of ID.
     let limbs: [LimbUpdate]
     let removed: [BranchID]

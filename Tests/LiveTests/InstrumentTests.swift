@@ -34,6 +34,16 @@ import simd
 
     // MARK: Dials
 
+    /// Whatever its velocity, a life has come equally far when its oldest tissue withers.
+    @Test func aSlowLifeWithersSlowly() throws {
+        let usual = SimConfig.forNewLives, slow = ["growth": 0.1].config, other = ["torsion": 0.2].config
+        #expect(other.succession == usual.succession)
+        let before = try #require(usual.succession), after = try #require(slow.succession)
+        for time in [\Succession.span, \.notice, \.foresight] { #expect(abs(after[keyPath: time] * 0.1 - before[keyPath: time] * usual.growthVelocity) < 1e-9) }
+        #expect(try abs(#require(after.dusk) * 0.1 - #require(before.dusk) * usual.growthVelocity) < 1e-9)
+        #expect(after.leaders == before.leaders && after.girth == before.girth)
+    }
+
     private var dials: [any Dial] { LookDial.all + LifeDial.all + [SpeedDial.life, .camera] }
 
     @Test func nothingTurnedIsExactlyWhatItIsWithoutDials() {

@@ -142,7 +142,8 @@ import Testing
     @Test func theRulesOfSuchALifeAreCheckedAndComeBack() throws {
         try SimConfig.endless.validate()
         try SimConfig.hastyEndless.validate()
-        let standard = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Succession())) as! [String: Any]
+        let standard = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SimConfig.endless.succession!)) as! [String: Any]
+        let first = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Succession())) as! [String: Any]
         #expect(standard.count == Mirror(reflecting: Succession()).children.count)
         for (name, value) in standard {
             var changed = standard
@@ -154,7 +155,9 @@ import Testing
             #expect(again == changed as NSDictionary, "\(name) was not decoded")
             // A file from before there was such a setting still loads.
             changed[name] = nil
-            #expect(try decode(changed) == Succession())
+            let earlier = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decode(changed))) as? NSDictionary
+            changed[name] = first[name]
+            #expect(earlier == changed as NSDictionary)
             for bad in [-1, 2e9] {
                 changed[name] = bad
                 var config = SimConfig.endless
@@ -188,7 +191,7 @@ import Testing
 @Suite struct WornEndTests {
     /// Not a smooth point, not the same on two axes, and nothing on it ever becomes thicker again.
     @Test func theWitheredEndIsAStumpAndNeverGrowsBack() {
-        var config = SimConfig.endless
+        var config = SimConfig.brokenEndless
         config.structuralThickness = 1
         var taper = Taper(scale: 1, config: config, isLeading: true)
         taper.length = 120

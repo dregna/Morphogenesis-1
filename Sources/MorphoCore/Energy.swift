@@ -139,7 +139,7 @@ extension Branch {
 
     /// Age in lifespans. The founder does not age: it is what everything else grows from.
     func senescence(at time: Double) -> Double {
-        parent == nil && !hasSuccession ? 0 : (time - bornAt) / (metabolism.lifespan * endurance)
+        parent == nil && !hasSuccession || abides && !isBud ? 0 : (time - bornAt) / (metabolism.lifespan * endurance)
     }
 }
 
@@ -148,6 +148,8 @@ extension Organism {
     private static let tithe = 0.25
     /// How much resting tissue collects, relative to a growing tip.
     private static let restingActivity = 0.9
+    /// What the upkeep of a limb falls to at rest where limbs abide: it is wood by then.
+    private static let restingUpkeep = 0.25
 
     /// The stages of a turn, in order. They fall on different steps, so that no single
     /// step bears the work of a whole turn.
@@ -287,7 +289,7 @@ extension Organism {
         let age = branch.isInTheLead ? min(branch.senescence(at: time), 1) : branch.senescence(at: time)
         let maintenance = branch.metabolism.maintenanceCost * duration * (1 + supply)
             * (1 + age * age * age) * (1 + 10 * crowd)
-            * branch.girth
+            * branch.girth * (branch.abides && branch.isAtRest ? Self.restingUpkeep : 1)
         var repair = 0.0
         if branch.damage > 0, branch.vigor > 0.3 {
             let healed = min(branch.damage, duration / 300)

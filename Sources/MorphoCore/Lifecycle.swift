@@ -156,7 +156,7 @@ extension Organism {
         let endures = branch.endures(config) || isLast && !branch.isCollapsing
         if !endures, branch.closingLength == nil,
            branch.vigor < Branch.closingVigor || branch.outlook < branch.patience || branch.isCollapsing || branch.hasResigned
-               || branch.senescence(at: time) > 1 {
+               || branch.senescence(at: time) > 1 || branch.hasReachedOut(config) {
             branch.close(config: config, open: branch.inclinesToOpen(config))
         }
         let full = branch.fullVelocity * (branch.endures(config) ? config.founderPace(atLength: branch.length) : 1)
@@ -192,6 +192,11 @@ extension Organism {
     private func rest(_ branch: Branch) {
         let age = branch.senescence(at: time)
         let bearing = branch.ledger.livingChildren > 0
+        if branch.abides {
+            let consolidated = time - branch.bornAt > config.ageOfConsolidation / config.growthVelocity
+            branch.state = !bearing ? .dormant : consolidated && branch.radius > 8 * branch.taper.tipRadius ? .structural : .mature
+            return
+        }
         if branch.vigor < Branch.failingVigor || age > 1 {
             branch.state = .senescent
         } else if bearing && branch.vigor > 0.4 {
@@ -218,7 +223,7 @@ extension Organism {
     /// One that has given way does not first come to its end: it stops as soon as it has starved, and dies once nothing lives on it.
     /// That is no coming to rest, and is not reported as such.
     private func waste(_ branch: Branch) {
-        guard branch.isWasting else { return }
+        guard branch.isWasting, !branch.abides else { return }
         halt(branch)
         if branch.ledger.livingChildren == 0 { die(branch) }
     }
@@ -247,6 +252,7 @@ extension Organism {
     /// lives, at once, from its tip to the outermost limb that stands on it. Should energy reach it again, this pauses until it has
     /// starved once more; what has withered stays so.
     func decay(for duration: Double) {
+        if let dusk = config.succession?.dusk { return sink(for: duration, dusk: dusk) }
         let hurry = 1 + 4 * max(0, economy.pressure.retained - 0.7)
         let wave = config.succession == nil ? Surface.usualWave : Succession.wave
         var retired: [Branch] = [], changed: [Branch] = []
@@ -298,6 +304,29 @@ extension Organism {
             retire(retired)
         }
         if !changed.isEmpty { markChanged(changed) }
+    }
+
+    /// What has given way goes into the dark with all that stands on it, in its full form, and what is quite dark is gone, children before parents.
+    private func sink(for duration: Double, dusk: Double) {
+        var retired: [Branch] = [], changed: [Branch] = [], bearing: Set<BranchID> = []
+        for branch in branches.reversed() {
+            let hasChildren = bearing.contains(branch.id)
+            if branch.isCollapsing || !branch.isLiving { branch.decay = branch.length == 0 ? 1 : min(branch.decay + duration / dusk, 1) }
+            if branch.decay >= 1, !hasChildren, branch.stump.map({ branch.rear >= min($0 + 1, branch.length) }) ?? true {
+                if branch.isLiving { die(branch) }
+                retired.append(branch)
+            } else if let mother = branch.mother {
+                bearing.insert(mother.id)
+            }
+        }
+        guard !retired.isEmpty else { return }
+        for branch in retired {
+            branch.mother?.letGo(of: branch)
+            if let mother = branch.mother { changed.append(mother) }
+        }
+        retire(retired)
+        let gone = Set(retired.map(\.id))
+        markChanged(changed.filter { !gone.contains($0.id) })
     }
 
     /// Tells observers of gradual changes once they could notice them. Single events, such

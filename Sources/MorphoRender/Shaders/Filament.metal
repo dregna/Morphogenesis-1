@@ -249,6 +249,7 @@ kernel void strandPoints(uint id [[thread_position_in_grid]], constant FrameUnif
         Limb limb = limbAt(limbs, item.owner);
         const device LimbRecord &record = limb.record;
         LimbLife life = lifeOf(record, frame);
+        share *= 1 - smoothstep(0.0f, 0.6f, darkAt(life, limb.tip * record.spacing));
         float awake = life.growing * smoothstep(0.1f, 0.7f, life.glow), scale = record.scale;
         Station here = station(limbs, limb, limb.tip);
         float4 h = fractions(scatter(record.seed, 27));
@@ -592,7 +593,7 @@ vertex BeadVertex budVertex(uint index [[vertex_id]], uint instance [[instance_i
     float3 along = normalize(here.first), normal = bearing(limbs, limb, u, along);
     float around = 2.39996f * float(item.index);
     float3 out = cos(around) * normal + sin(around) * cross(along, normal);
-    float sound = (1 - life.growing) * (1 - smoothstep(0.0f, 0.3f, life.decay)) * (1 - life.ending) * smoothstep(0.0f, 0.02f, life.vigor);
+    float sound = (1 - life.growing) * (1 - smoothstep(0.0f, 0.3f, max(life.decay, darkAt(life, limb.tip * limb.record.spacing)))) * (1 - life.ending) * smoothstep(0.0f, 0.02f, life.vigor);
     float radius = look.budSize * scale * (0.45f + 0.75f * h.y * h.y) * sound;
     BeadVertex v = beadCorner(index, here.place + out * (here.radius + 0.25f * radius) + along * 0.4f * radius, radius, item.share, frame);
     v.axis = normalize(out + 0.8f * along);

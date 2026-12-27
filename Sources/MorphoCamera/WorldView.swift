@@ -33,7 +33,7 @@ public struct WorldView: Sendable {
     public init(_ sample: WorldSample) {
         (time, tick, revision, events) = (sample.time, sample.tick, sample.revision, sample.events)
         // All of it is worked out as seen from near the body, for much is measured in single precision, and only then moved to where the body is.
-        let near = SolidTree(Self.solids(of: sample)), origin = sample.origin, hull = Self.hull(of: sample.points)
+        let near = SolidTree(Self.solids(of: sample)), origin = sample.origin, hull = Self.hull(of: sample.pointsInTheLight)
         let low = hull.reduce(hull[0]) { simd_min($0, $1) }, high = hull.reduce(hull[0]) { simd_max($0, $1) }, center = (low + high) / 2
         // At birth it is a point.
         let radius = max(hull.reduce(0) { max($0, simd_distance($1, center)) }, 1)

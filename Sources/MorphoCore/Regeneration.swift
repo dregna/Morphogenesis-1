@@ -14,7 +14,8 @@ extension Organism {
     /// room at present. These are not milestone births and leave the parent's clock alone.
     func regenerate(for duration: Double) {
         let headroom = min(max(2 * (1 - economy.pressure.living), 0), 1)
-        guard headroom > 0 else { return }
+        // Where what has grown stays, a full body in which nothing leads would never have room again.
+        guard headroom > 0 || hasToMakeRoom else { return }
         // Growing tips hold resting buds back, as they do in plants. Where few are left,
         // buds awaken sooner.
         let release = 1 / (0.12 + 4 * economy.pressure.tips)
@@ -39,7 +40,7 @@ extension Organism {
                   branch.vigor > 0.6, branch.senescence(at: time) < (branch.isLeading ? 1 : 0.7),
                   economy.random.unit() < branch.metabolism.regenerationRate * duration * headroom * release * branch.readiness(config)
                     * max(min(max((branch.outlook - 0.25) / 0.35, 0), 1), need, branch.isLeading ? 1 : 0) else { continue }
-            openCentre(on: branch)
+            if !hasFullFamily(branch) { openCentre(on: branch) }
         }
     }
 

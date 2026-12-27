@@ -56,6 +56,7 @@ extension Organism {
     func membraneReach(_ size: Double) -> Double { config.membraneSpan * size }
 
     /// Lets the branches whose turn it is form membranes with their neighbours.
+    private static let websPerFamily = 6
     func seekPartners(lot: Int) {
         guard config.membraneDensity > 0 else { return }
         let cycle = Self.membraneCourtship
@@ -66,6 +67,7 @@ extension Organism {
         let turn = UInt64(economy.turns % cycle * Self.sheetLots + lot)
         for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.sheetLots) == turn {
             guard membranes.count < config.maxMembranes else { return }
+            if config.succession?.family != nil, let family = branch.family, Self.websPerFamily <= membranes.reduce(0, { $0 + (self.branch(id: $1.branchB)?.family == family ? 1 : 0) }) { continue }
             guard canCourt(branch) else { continue }
             var best: (site: MembraneSite, excess: Double)?
             for site in membraneSites(of: branch) where canCourt(site.a) && canCourt(site.b) {

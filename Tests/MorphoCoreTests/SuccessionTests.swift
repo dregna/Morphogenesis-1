@@ -25,7 +25,7 @@ struct SuccessionTests {
     }
 
     @Test func thereIsFoodEverywhere() {
-        let environment = Environment(config: .endless), bounded = Environment(config: .standard)
+        let environment = Environment(config: .brokenEndless), bounded = Environment(config: .standard)
         var richest = 0.0
         for k in 0..<200 {
             let far = SIMD3(1e5 + 7 * Double(k), -3e4, 2e5)
@@ -44,9 +44,18 @@ struct SuccessionTests {
         #expect(furthest > 0.05 && furthest < 0.35)
     }
 
+    /// Digest taken with the code from before there was a dusk: who has saved such a life goes on with it as it was.
+    @Test func livesWithABreakAreTheSameToTheBit() throws {
+        let text = String(decoding: try JSONEncoder().encode(SimConfig.brokenEndless), as: UTF8.self)
+        #expect(!text.contains("dusk") && !text.contains("\"girth\""))
+        let organism = Organism(seed: 3, config: .brokenEndless)
+        organism.advance(ticks: 26_000)
+        #expect(organism.stateDigest() == 0x307a_dbb5_bd2d_d674)
+    }
+
     /// One life, watched closely while the lead passes on several times.
     @Test func theLeadPassesOnAndTheOldWithers() {
-        let organism = Organism(seed: 1, config: .endless), config = organism.config
+        let organism = Organism(seed: 1, config: .brokenEndless), config = organism.config
         var leads: [BranchID] = [0], milestones: [BranchID: Int] = [:], heirs = 0
         var before: [BranchID: [Double]] = [:], lastSeen: [BranchID: (Double, Bool)] = [:]
         let frontStep = config.succession!.pace * config.growthVelocity * Double(config.economyInterval) * config.timeStep
@@ -122,7 +131,7 @@ struct SuccessionTests {
     /// An axis that gives way does not stand bare until the last limb on it is dead: once it has starved it withers from its tip inward,
     /// as far as nothing living stands on it, and what lives keeps its hold.
     @Test func whatFallsWithersFromTheTip() {
-        let organism = Organism(seed: 1, config: .endless), config = organism.config
+        let organism = Organism(seed: 1, config: .brokenEndless), config = organism.config
         var fell: [BranchID: Double] = [:], starved: [BranchID: Double] = [:], bare: Set<BranchID> = [], begun: [Double] = [], late: [Double] = [], gone: [Double] = [], held = 0
         while organism.time < 3800 {
             organism.advance(ticks: 5 * config.economyInterval)
@@ -171,12 +180,12 @@ struct SuccessionTests {
             return axis.children.filter { !known.contains($0) }.compactMap { organism.branch(id: $0)?.attachS }
         }
         // Where there is room and food for limbs, as the same life shows while the front is not there yet.
-        let twin = Organism(seed: 3, config: .endless)
+        let twin = Organism(seed: 3, config: .brokenEndless)
         twin.advance(ticks: 9000)
         let open = bear(on: twin.root, of: twin).filter { $0 < 0.6 * twin.root.length }
         #expect(open.count > 3)
 
-        let organism = Organism(seed: 3, config: .endless)
+        let organism = Organism(seed: 3, config: .brokenEndless)
         organism.advance(ticks: 9000)
         let axis = organism.root
         axis.rear = open.max()! + 0.5
@@ -202,7 +211,7 @@ struct SuccessionTests {
     /// The body between two passings of the lead: rich in limbs, some of them stout, and with nothing that hangs free. Each look is one
     /// of those every 10 s from 1500 s on, or one of those every 100 s where the volume is measured.
     @Test func theBodyIsRichAndHoldsTogether() {
-        let organism = Organism(seed: 396_631_521, config: .endless)
+        let organism = Organism(seed: 396_631_521, config: .brokenEndless)
         var tissue: [BranchID: [Double]] = [:], lastPlaces: [BranchID: [Double]] = [:]
         var density = 0.0, stout = 0.0, looks = 0.0, living: [Double] = [], hungry = 0.0, width = 0.0
         while organism.time < 3500 {
@@ -267,7 +276,7 @@ struct SuccessionTests {
     /// Descent does not end where an heir is let go, though it then has no parent any more. In a life the last of the limb that it
     /// stood on goes in that same step, so this looks in between: when the front has passed, and before what has withered is cleared away.
     @Test func historyGoesOnPastAnHeirThatWasLetGo() throws {
-        var config = SimConfig.endless
+        var config = SimConfig.brokenEndless
         // By the same rules, but limbs last for less and the body is small.
         config.maxLiving = 300
         (config.succession!.span, config.succession!.notice, config.succession!.foresight) = (900, 300, 400)
@@ -304,7 +313,7 @@ struct SuccessionTests {
             #expect(zip(radii, radii.dropFirst()).allSatisfy { $0 >= $1 - 1e-12 })
             return taper
         }
-        let taper = limb(.endless)
+        let taper = limb(.brokenEndless)
         #expect(child <= 1.25 * taper.radius(at: 2))
         // It is round at the end: well on its way in at a quarter of the stretch beyond the joint.
         if beyond > 0.1 { #expect(taper.radius(at: 2 + 0.75 * beyond) < 0.9 * taper.radius(at: 2)) }
@@ -319,7 +328,7 @@ struct SuccessionTests {
 
     /// Neither as the limb grows on beyond the joint, nor as its child grows stouter, does it thin anywhere.
     @Test func nothingThinsALimbAboutAJoint() {
-        let config = SimConfig.endless
+        let config = SimConfig.brokenEndless
         var taper = Taper(scale: 0.4, config: config)
         taper.length = 2.001
         taper.addSupport(for: 0, attachS: 2)
@@ -344,7 +353,7 @@ struct SuccessionTests {
 
     /// A leading axis gathers all along its length, so its tip costs no more the longer it is.
     @Test func anAxisIsItsOwnSource() {
-        let organism = Organism(seed: 3, config: .endless)
+        let organism = Organism(seed: 3, config: .brokenEndless)
         organism.advance(ticks: 6000)
         for branch in organism.branches {
             #expect(organism.supplyDistance(of: branch) == (branch.isLeading ? 0 : branch.axisDistance + branch.standingLength))
@@ -353,7 +362,7 @@ struct SuccessionTests {
 
     /// What a limb far out on an axis is given does not depend on where the axis began: that end will not last.
     @Test func anAxisFeedsAllThatStandsOnItAlike() {
-        let organism = Organism(seed: 3, config: .endless), bounded = Organism(seed: 3, config: .standard)
+        let organism = Organism(seed: 3, config: .brokenEndless), bounded = Organism(seed: 3, config: .standard)
         for life in [organism, bounded] { life.advance(ticks: 6000) }
         for branch in organism.branches where branch.mother?.isLeading == true {
             #expect(organism.arrival(at: branch, along: branch.mother!) == 1)
@@ -375,7 +384,7 @@ struct SuccessionTests {
         #expect(left(1, at: 0, wave: Succession.wave) == 0)
 
         // In life: from when a great limb begins to decay until it is gone, and whether it shortens all the while.
-        let organism = Organism(seed: 1, config: .endless)
+        let organism = Organism(seed: 1, config: .brokenEndless)
         // What is dead stands for a while before it decays, but what gives way may begin at once, even while it lives, and then waits for
         // the limbs on it, which do stand. So how long it lingers counts for both from when a dead limb would begin.
         var begun: [BranchID: Double] = [:], due: [BranchID: Double] = [:], length: [BranchID: Double] = [:]
@@ -411,7 +420,7 @@ struct SuccessionTests {
 
     /// With hardly any axes in the lead the last one once starved, old and alone, and bore no heir: after 3600 s one limb was left.
     @Test func theLastAxisIsNotTheEnd() {
-        var config = SimConfig.endless
+        var config = SimConfig.brokenEndless
         config.succession!.leaders = 2
         let organism = Organism(seed: 1, config: config)
         organism.advance(ticks: 36_000)
@@ -425,7 +434,7 @@ struct SuccessionTests {
         // A multiple of the 200 units after which the cells of the water come again. The body then lies across a corner at which
         // eight blocks of the hash meet.
         let shift = SIMD3<Double>(59, -27, 5) * 51_200
-        let grown = Organism(seed: 1, config: .endless), aside = SIMD3<Double>(200, 0, 0)
+        let grown = Organism(seed: 1, config: .brokenEndless), aside = SIMD3<Double>(200, 0, 0)
         grown.advance(ticks: 20_000)
         let file = PersistenceTests.bytes(of: grown), lives = try (0..<3).map { _ in try SaveFile.decode(file).organism }
         lives[1].move(by: shift)
@@ -447,7 +456,7 @@ struct SuccessionTests {
     }
 
     @Test func theSameSeedGivesTheSameLife() {
-        let lives = (0..<2).map { _ in Organism(seed: 3, config: .endless) }
+        let lives = (0..<2).map { _ in Organism(seed: 3, config: .brokenEndless) }
         for life in lives { life.advance(ticks: 20_000) }
         #expect(lives[0].stateDigest() == lives[1].stateDigest())
     }

@@ -32,6 +32,7 @@ extension Organism {
     private static let largestTurning = 2.2
 
     /// Lets the limbs whose turn it is form fans.
+    private static let fansPerFamily = 4
     func seekFans(lot: Int) {
         guard config.membraneDensity > 0, config.fanDensity > 0 else { return }
         let cycle = Self.membraneCourtship
@@ -42,6 +43,7 @@ extension Organism {
         for branch in branches where branch.identity >> 8 % UInt64(cycle * Self.sheetLots) == turn {
             guard fans.count < config.maxFans else { return }
             guard branch.endsOpen && branch.isAtRest ? isFit(branch) : isFlourishing(branch),
+                  config.succession?.family == nil || branch.family == nil || Self.fansPerFamily > fans.reduce(0, { $0 + (self.branch(id: $1.branch)?.family == branch.family ? 1 : 0) }),
                   time >= branch.fanRestUntil, branch.fans.count < Self.fansPerLimb else { continue }
             func excess(_ site: FanSite) -> Double {
                 score(site).total(config) * branch.metabolism.membraneTendency * config.fanDensity

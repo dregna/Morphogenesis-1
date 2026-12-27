@@ -102,6 +102,12 @@ extension SimConfig {
                 try require(limit.range.contains(succession[keyPath: limit.field]), "succession, \(limit.name)")
             }
             try require((1...1000).contains(succession.leaders), "succession, leaders")
+            try require(succession.girth.map((0.1...4).contains) ?? true, "succession, girth")
+            try require(succession.dusk.map((1...1e9).contains) ?? true, "succession, dusk")
+            try require(succession.family.map((1...1_000_000).contains) ?? true, "succession, family")
+            try require(succession.reach.map((1...1e6).contains) ?? true, "succession, reach")
+            try require(succession.axisReach.map((1...1e6).contains) ?? true, "succession, axisReach")
+            try require(succession.outward.map((0...1).contains) ?? true, "succession, outward")
             try require((1...Self.lastThresholdIndex).contains(succession.heirIndex), "succession, heirIndex")
             // No limb of such a life goes on for ever.
             try require(founderReach == nil, "founderReach")

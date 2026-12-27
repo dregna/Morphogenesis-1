@@ -8,7 +8,9 @@ import simd
     /// looks at: they have their own steps and accounts, and share the veil.
     static let small = small(.standard)
     /// The same without a centre, where sheets spread by other settings.
-    static let smallEndless = small(.endless)
+    static let smallEndless = small(.brokenEndless)
+    /// And where what has grown stays. Sheets last there for as long as what bears them.
+    static let smallAbiding = small(.endless)
 
     private static func small(_ base: SimConfig) -> SimConfig {
         var config = base
@@ -61,9 +63,9 @@ import simd
     // MARK: A long life, watched step by step
 
     /// Everything a membrane must keep to from one step to the next.
-    @Test(arguments: [(1, false), (2, false), (1, true)] as [(UInt64, Bool)])
-    func membranesKeepToTheirLawsThroughoutALongLife(seed: UInt64, isEndless: Bool) {
-        let organism = Organism(seed: seed, config: isEndless ? Self.smallEndless : Self.small), config = organism.config
+    @Test(arguments: [(1, false, false), (2, false, false), (1, true, false), (1, true, true)] as [(UInt64, Bool, Bool)])
+    func membranesKeepToTheirLawsThroughoutALongLife(seed: UInt64, isEndless: Bool, abides: Bool) {
+        let organism = Organism(seed: seed, config: abides ? Self.smallAbiding : isEndless ? Self.smallEndless : Self.small), config = organism.config
         // Webs that spread faster than limbs grow follow those that have grown ahead of them.
         let haste = max(1, config.membraneGrowth)
         var violations: [String: Int] = [:]
@@ -189,10 +191,10 @@ import simd
         }
         #expect(violations == [:])
         for what in ["formed web", "formed frill", "perforated", "thickened", "tearing", "healed", "fading",
-                     "recovering", "lost", "grown into a spiral"] {
+                     "recovering", "lost", "grown into a spiral"] where !abides || what != "thickened" {
             #expect(seen[what, default: 0] > 0, "\(what)")
         }
-        #expect(seen["lost"]! > 50)
+        #expect(seen["lost"]! > (abides ? 10 : 50))
         #expect(organism.economy.membranes.formed == organism.economy.membranes.lost + organism.membranes.count)
         #expect(organism.veil.count == organism.membranes.reduce(0) { $0 + $1.handles.count })
     }

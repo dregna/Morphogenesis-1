@@ -12,17 +12,18 @@ struct ClipCommand {
     private var file: URL?
     private var profile = RenderProfile.interactive
     private var from: StillPose?, to: StillPose?
-    private var seconds = 20.0, framesPerSecond = 30, rate = 1.0, slide = 0.0
+    private var seconds = 20.0, framesPerSecond = 30, rate = 1.0, slide = 0.0, follows = false, near: Double?
     private var film: URL?, stills: URL?, sheet: URL?
     private var every = 1.0, columns = 5
     private var palette: Palette?, look: Data?, light: SIMD3<Double>?
 
     static let usage = """
         morpho-tool clip [--seed N] [--age SECONDS] [--load FILE] [--profile development|interactive|exhibition] [--size WxH]
-                         [--palette NAME] [--look FILE.json] [--light X,Y,Z] --from POSE [--to POSE] [--slide SHARE] [--seconds N] [--fps N] [--rate FACTOR]
+                         [--palette NAME] [--look FILE.json] [--light X,Y,Z] --from POSE [--to POSE] [--slide SHARE] [--seconds N] [--fps N] [--rate FACTOR] [--follow yes|no|DISTANCE]
                          [--film FILE.mov] [--stills FOLDER] [--sheet FILE.jpg] [--every SECONDS] [--columns N]
         From one pose to the other, evenly in the logarithm of the distance; and sideways by a share of the distance in focus. With neither it holds
-        still. The organism lives on at --rate, 0 is a standstill.
+        still. The organism lives on at --rate, 0 is a standstill. With --follow the camera goes along with the body and keeps it in the
+        frame, for lives in the time lapse; or with the growing front of a life that has no centre, always at the same distance.
         """
 
     init(arguments: [String]) throws {
@@ -69,6 +70,9 @@ struct ClipCommand {
             case "--slide": slide = try number(-10...10)
             case "--seconds": seconds = try number(0.1...3600)
             case "--fps": framesPerSecond = Int(try number(1...120))
+            case "--follow":
+                follows = value != "no"
+                if follows, value != "yes" { near = try number(1...10000) }
             case "--rate": rate = try number(0...100)
             case "--film":
                 film = URL(fileURLWithPath: value)
@@ -99,6 +103,20 @@ struct ClipCommand {
         return pose
     }
 
+    /// Where the tips are in the mean, and how far from there nearly all of them lie.
+    private static func middle(of organism: Organism) -> (place: SIMD3<Double>, size: Double) {
+        let tips = organism.branches.filter { $0.length > 0 }.map { $0.sample(at: $0.length).position }
+        let place = tips.reduce(.zero, +) / Double(max(tips.count, 1)), ways = tips.map { simd_distance($0, place) }.sorted()
+        return (place, max(ways.isEmpty ? 1 : ways[ways.count * 97 / 100], 1))
+    }
+
+    /// Where a life grows on: the middle of where its leading limbs are at present, a little back from their tips.
+    private static func front(of organism: Organism) -> SIMD3<Double> {
+        let tips = organism.branches.filter { $0.isLeading && $0.isLiving && $0.velocity > 0 && $0.dusk == 0 }
+        guard !tips.isEmpty else { return middle(of: organism).place }
+        return tips.reduce(.zero) { $0 + $1.sample(at: 0.85 * $1.length).position } / Double(tips.count)
+    }
+
     func run() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw RenderError.noDevice }
         let organism: Organism
@@ -122,6 +140,9 @@ struct ClipCommand {
         if let stills { try FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true) }
         let frames = max(Int((seconds * Double(framesPerSecond)).rounded()), 1), began = organism.time, step = organism.config.timeStep
         var images: [CGImage] = [], gpu: [Double] = [], due = 0.0, picture = 0
+        var middle = Self.middle(of: organism)
+        let outset = middle
+        var ahead = Self.front(of: organism)
         for frame in 0..<frames {
             let time = Double(frame) / Double(framesPerSecond), x = frames > 1 ? Double(frame) / Double(frames - 1) : 0
             // It sets out and comes to rest softly, and goes evenly in between.
@@ -131,6 +152,17 @@ struct ClipCommand {
             // Between two steps of the organism, as in the application.
             let now = began + time * rate
             while organism.time < now - 1e-9 { organism.advance(ticks: 1) }
+            if follows, let near {
+                ahead += (1 - exp(-1 / (3 * Double(framesPerSecond)))) * (Self.front(of: organism) - ahead)
+                (pose.focusDistance, pose.aperture) = (near, pose.aperture * near / pose.focusDistance)
+                pose.position = ahead - near * pose.forward
+            } else if follows {
+                let present = Self.middle(of: organism), share = 1 - exp(-1 / (2 * Double(framesPerSecond)))
+                middle = (middle.place + share * (present.place - middle.place), middle.size + share * (present.size - middle.size))
+                let target = pose.position + pose.focusDistance * pose.forward + middle.place - outset.place, wider = middle.size / outset.size
+                (pose.focusDistance, pose.aperture) = (pose.focusDistance * wider, pose.aperture * wider)
+                pose.position = target - pose.focusDistance * pose.forward
+            }
             let delta = builder.delta(from: organism)
             if delta.base == nil || delta.revision != renderer.revision { try renderer.apply(delta) }
             let isDue = (stills != nil || sheet != nil) && time >= due - 1e-9

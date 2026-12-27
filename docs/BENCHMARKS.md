@@ -187,9 +187,41 @@ With the scene on the GPU (seed 1, `bench/soak-seed-1-scene.json`: 60,000 s were
 
 **Watched at 60,000 s** (seed 2, `bench/test-05.json`): 57.6 FPS on average in the interactive profile, 34.7 in the slowest single frame, 86.0 in the development profile. That is about what lives of 900 and 6,000 s take, with a similar number of structures: 18.0 ms on the GPU against 16.3 and 15.2. This is one seed, in `bench`. In the application such a life was not measured.
 
+## Growth that stays
+
+This is how new lives grow since 27 December 2026: what has grown stays, and only the oldest region sinks into the dark, see [MATHEMATICS.md](MATHEMATICS.md#no-centre-and-no-end). Two were lived for 20,000 s from birth, growth alone, looked at every 1,000 s. Seed 3 has the usual settings: `morpho-tool axes --seed 3 --at 2000,3000,...,20000`, `bench/outward-seed-3.txt`. Seed 708950125 has slower growth and other changes to the dials, with the settings of `bench/outward-slow.json`: `bench/outward-slow.txt`.
+
+| Seed | Age, s | Living | Present | Webs | Fans | Width of the body | Greatest limb |
+|---|---|---|---|---|---|---|---|
+| 3 | 4,000 | 4,108 | 4,649 | 175 | 158 | 157 × 172 × 93 | 12 % |
+| 3 | 8,000 | 4,118 | 4,438 | 162 | 145 | 123 × 137 × 156 | 10 % |
+| 3 | 12,000 | 3,765 | 3,997 | 325 | 200 | 203 × 126 × 204 | 9 % |
+| 3 | 16,000 | 4,020 | 4,156 | 155 | 148 | 187 × 141 × 104 | 8 % |
+| 3 | 20,000 | 3,705 | 4,035 | 151 | 135 | 113 × 145 × 164 | 8 % |
+| 708950125 | 4,000 | 4,833 | 4,936 | 92 | 98 | 164 × 154 × 174 | 11 % |
+| 708950125 | 8,000 | 3,243 | 3,243 | 27 | 51 | 101 × 190 × 146 | 9 % |
+| 708950125 | 12,000 | 3,922 | 4,291 | 68 | 68 | 106 × 147 × 138 | 17 % |
+| 708950125 | 16,000 | 3,526 | 4,584 | 83 | 67 | 123 × 168 × 154 | 13 % |
+| 708950125 | 20,000 | 3,792 | 3,865 | 50 | 79 | 231 × 136 × 123 | 12 % |
+
+The width includes what is on its way into the dark. The greatest limb is given by its share of the volume of all.
+
+- **No trend.** From 3,000 s on there were 3,227 to 5,329 living in the one and 3,243 to 4,833 in the other, 3,802 and 3,762 on average, and never a die-back like the one below. After these two lives sheets were made to fade earlier near the dark, and a full body without a leader to bear an heir; the second had the same numbers of limbs, births, webs and fans at 4,000 s with that.
+- **No trunk.** The greatest limb had at most 14 % and 17 % of the volume. In the life of the same seed by the rules of 26 December it had up to 44 %.
+
+**On the GPU**, at 1920 × 1080 along 240 s of the camera's own way from 4,000 s on, 60 pictures each (`morpho-tool journey --camera 3 --seconds 240 --fps 6 --size 1920x1080 --every 4`), with nothing else at work:
+
+| Life | Middle, ms | Ninetieth of a hundred, ms | Most, ms | Step of life, ms |
+|---|---|---|---|---|
+| Seed 1, these rules | 32.4 | 36.8 | 42.9 | 2.95 |
+| Seed 708950125, slower growth | 28.3 | 35.0 | 40.2 | 2.68 |
+| Seed 1, rules of 26 December | 41.0 | 51.7 | 65.2 | 2.57 |
+
+A frame at 30 FPS has 33.3 ms, so near views do not all reach that at full size. The app then draws at a somewhat lower resolution.
+
 ## Lives without a centre
 
-This is how new lives grow now. Two were lived with the settings of today: seed 3 for 60,000 s from its birth, seed 7 for 60,000 s from a save that the app made at 1,510 s. Growth and saves alone, **without picture and without camera** (`bench/soak-new-seed-3.json`, `bench/soak-new-seed-7.json`; build 33586f3, whose rules of growth are those of 5f9f617). The settings are in `bench/new-life.json`: `morpho-tool soak --config docs/bench/new-life.json --seed 3 --duration 60000 --every 1000 --store FOLDER --out FILE`. Other work ran on the machine at the same time.
+These are the rules of 25 and 26 December 2026, under which limbs died and drew in. Two were lived with the settings of the 26th: seed 3 for 60,000 s from its birth, seed 7 for 60,000 s from a save that the app made at 1,510 s. Growth and saves alone, **without picture and without camera** (`bench/soak-new-seed-3.json`, `bench/soak-new-seed-7.json`; build 33586f3, whose rules of growth are those of 5f9f617). The settings are in `bench/new-life.json`: `morpho-tool soak --config docs/bench/new-life.json --seed 3 --duration 60000 --every 1000 --store FOLDER --out FILE`. Other work ran on the machine at the same time.
 
 | Seed | Age, s | Living | Present | Generation | Births | Deaths | Step, ms | Process, MB | Save, MB | Files | Store, MB | Log, MB |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|

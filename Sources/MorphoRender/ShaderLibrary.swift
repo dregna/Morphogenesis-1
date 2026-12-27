@@ -17,6 +17,7 @@ enum ShaderLibrary {
             #define nodesPerPage \(NodeStore.nodesPerPage)u
             #define nearDistance \(Frustum.near)f
             #define longestFoot \(Rooting.longestFoot)f
+            #define duskReach \(Float(Branch.duskReach))f
             #define witheringReach \(Float(Branch.witheringReach))f
 
             """

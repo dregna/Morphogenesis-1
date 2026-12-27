@@ -13,7 +13,8 @@ import Foundation
 /// `ByteReader.version`. Files of every earlier version must go on loading.
 public struct SaveFile {
     /// 2: lives without a centre, see `SuccessionRecord`, and events of kind `passing`.
-    public static let formatVersion = 2
+    /// 3: lives in which what has grown stays, see `Succession.dusk`. Nothing is written otherwise, but an earlier app would go on with them by its own rules.
+    public static let formatVersion = 3
 
     /// About a save, without having to load it. No part of the organism.
     public struct Meta: Codable, Equatable, Sendable {

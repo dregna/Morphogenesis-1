@@ -67,6 +67,7 @@ public final class SceneBuilder {
         Self.inParallel(updated.count) { index in
             let front = organism.witheringFront(on: updated[index])
             updatedForms[index].front = Float(front)
+            if let night = organism.nightfall(on: updated[index]) { updatedForms[index].night = Float(night) }
             updatedForms[index].room = EndRoom(of: updated[index], front: front, in: organism)
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
@@ -94,7 +95,7 @@ public final class SceneBuilder {
         let updates = Set(known.keys).union(rerooted).union(reended).sorted().map { id in
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
-        return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep, origin: origin,
+        return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep, origin: origin, hasDusk: organism.config.succession?.dusk != nil,
                           limbs: updates, removed: removed, sheets: changedSheets, removedSheets: removedSheets)
     }
 

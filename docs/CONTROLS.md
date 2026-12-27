@@ -156,6 +156,7 @@ If the app was broken off, the next start goes on from the newest save that is s
 | `clip` | Films along a way from one pose to another |
 | `bench` | Tests 01 to 05 of the specification, see [BENCHMARKS.md](BENCHMARKS.md) |
 | `soak` | A very long life with its saves |
+| `axes` | How a life of today spreads over its limbs: how many live, how wide the body is, and the share of its greatest limbs |
 
 Without a command it prints all options. Mind that the tool and the app begin with different lives: `still`, `journey`, `grow`, `bench`, `soak` and `clip` take the earlier rules with one trunk, unless `still` and `journey` are given `--life endless` or `grow` and `soak` a file with `--config`. A saved life can be loaded with `--load` in all but `grow`. In `bench` any test then measures that life, and test 05 needs one.
 

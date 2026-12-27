@@ -121,7 +121,7 @@ extension Organism {
 
     /// The age of a sheet in units of its lifespan.
     func senescence(of sheet: some Sheet) -> Double {
-        sheet.age / (config.membraneLifespan * sqrt(sheet.size))
+        config.succession?.dusk != nil ? 0 : sheet.age / (config.membraneLifespan * sqrt(sheet.size))
     }
 
     /// Meets the upkeep of a sheet for one turn. Returns how far it was met, 0 to 1, and

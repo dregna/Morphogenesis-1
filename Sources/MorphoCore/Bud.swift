@@ -20,10 +20,15 @@ extension Organism {
     /// A bud wakes with this vigour.
     private static let wakingVigor = 0.6
 
+    /// Whether limbs may be born although the body is full: the line has to go on, or nothing would ever go.
+    var hasToMakeRoom: Bool { config.succession?.dusk != nil && soundLeaders == 0 }
+
     /// Whether what is born to this mother now, with `endowment` as a share of what it should have, stays a bud.
     func bearsBud(_ mother: Branch, endowment: Double) -> Bool {
+        // Nothing begins on what is going into the dark.
+        if mother.abides && mother.isCollapsing { return true }
         let crowd = economy.pressure.living
-        if crowd >= Self.full { return true }
+        if crowd >= Self.full && !hasToMakeRoom || hasFullFamily(mother) { return true }
         guard endowment < Self.pittance else { return false }
         let limit = crowd >= Self.crowded ? 1 : Self.lastOfTheDestitute
         var generations = 0, next: Branch? = mother
@@ -35,7 +40,7 @@ extension Organism {
     func tend(_ bud: Branch) {
         if bud.vigor < Branch.fatalVigor || bud.senescence(at: time) > 1 {
             die(bud)
-        } else if bud.vigor > Self.wakingVigor, !bud.isCollapsing, economy.pressure.living < Self.full {
+        } else if bud.vigor > Self.wakingVigor, !bud.isCollapsing, economy.pressure.living < Self.full || hasToMakeRoom, !hasFullFamily(bud) {
             // It has not looked around by itself yet.
             bud.outlook = bud.mother?.outlook ?? 1
             bud.state = bud.isRegeneration ? .regenerating : .embryonic

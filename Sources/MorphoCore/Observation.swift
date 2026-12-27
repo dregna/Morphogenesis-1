@@ -24,6 +24,12 @@ extension Branch {
     /// So far ahead of its front withering can be seen in the tissue.
     public static let witheringReach = 28.0
 
+    /// Over this length behind the lit body the dusk deepens until nothing is seen, see `Succession.dusk`.
+    public static let duskReach = 56.0
+
+    /// How far it has gone into the dark with all that stands on it, 0 to 1. It keeps its form all the while.
+    public var dusk: Double { abides ? decay : 0 }
+
     /// How far it has decayed as observers were last told, see `Organism.changedBranches`.
     public var reportedDecay: Double { Double(reported[4]) / 5 }
 
@@ -50,10 +56,18 @@ extension Organism {
     /// Where on a limb the front of withering stands, in arc length from its base, or by how much it has yet to come; never less than
     /// `-Branch.witheringReach`, and that in lives in which nothing withers. Every change is among `changedBranches`.
     public func witheringFront(on branch: Branch) -> Double {
-        guard branch.hasSuccession else { return -Branch.witheringReach }
+        guard branch.hasSuccession, !branch.abides else { return -Branch.witheringReach }
         // It sets in little by little: the young founder stands on a sound horn.
         let founder = branches[0], onset = founder.forebear == nil ? min(max(founder.rear / 8, 0), 1) : 1
         return min(max(branch.rear - (1 - onset) * Branch.witheringReach, -Branch.witheringReach), branch.length)
+    }
+
+    /// Up to where on a limb it is night, in arc length from its base: beyond, it grows light over `Branch.duskReach`. Only in lives with a dusk.
+    public func nightfall(on branch: Branch) -> Double? {
+        guard branch.abides else { return nil }
+        // It comes little by little: nothing about the seed is dark while it is young.
+        let succession = config.succession!, onset = min(max((time - succession.span) / max(succession.notice, 1) + 1, 0), 1)
+        return branch.rear - (1 - onset) * Branch.duskReach
     }
 
     /// Nodes from one point of an `outline` to the next.

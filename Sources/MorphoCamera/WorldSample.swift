@@ -22,6 +22,10 @@ public struct WorldSample: Sendable {
         var gone = 0.0
         /// Whether tissue has begun to wither from its tip, though it may live.
         var isWasting = false
+        /// From where on it is to be seen, as an index into its outline: what lies before that has sunk into the dark, see `Succession.dusk`. All of it where
+        /// this is the number of its points. Tissue in the dark is no part of the body to look at, but the camera keeps clear of it.
+        var firstLit = 0
+        var isDark: Bool { firstLit >= points.count }
     }
 
     struct Sheet: Sendable {
@@ -103,15 +107,21 @@ public final class WorldObserver {
                 }
             }
             points.append(contentsOf: outline.dropFirst(gone))
-            let isGrowing = branch.velocity > 0 && branch.isLiving
+            var firstLit = 0
+            if let night = organism.nightfall(on: branch) {
+                // Where it is more than half dark.
+                firstLit = branch.dusk > 0.5 ? points.count - first : min(max(Int(((night + 0.5 * Branch.duskReach) / step).rounded(.up)), 0), points.count - first)
+            }
+            let isDark = firstLit >= points.count - first
+            let isGrowing = branch.velocity > 0 && branch.isLiving && !isDark
             limbs.append(.init(id: branch.id, parent: branch.parent, lineage: branch.lineage, generation: branch.generation,
                                scale: branch.scale, radius: gone > 0 ? branch.radius : Double(points[first].w), length: length - Double(gone) * step,
                                velocity: isGrowing ? branch.velocity : 0, glow: branch.glow, vigor: branch.vigor,
                                porosity: branch.porosity, bornAt: branch.bornAt, attachS: branch.attachS,
-                               isLiving: branch.isLiving, isDormant: branch.state == .dormant,
+                               isLiving: branch.isLiving && !isDark, isDormant: branch.state == .dormant,
                                isRegeneration: branch.isRegeneration, isEngulfed: branch.isEngulfed, childCount: branch.children.count,
                                tipDirection: isGrowing ? branch.sample(at: branch.length).frame.tangent : .zero,
-                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step, isWasting: branch.decay > 0))
+                               points: first..<points.count, isLeading: branch.isLeading, isRoot: branch.id == root, gone: Double(gone) * step, isWasting: branch.decay > 0, firstLit: firstLit))
         }
         let sheets = fans(of: organism) + webs(of: organism)
         let news = organism.events.recent, known = Set(passings.map(\.id))
@@ -172,5 +182,14 @@ public final class WorldObserver {
                          perforation: web.perforation, tear: web.tear, age: web.age, thickness: web.thickness,
                          isYoung: web.age < 200, grid: shape.grid)
         }
+    }
+}
+
+extension WorldSample {
+    /// Those of `points` that make up the body as it is seen; all of them, should there be none.
+    var pointsInTheLight: [SIMD4<Float>] {
+        guard limbs.contains(where: { $0.firstLit > 0 }) else { return points }
+        let lit = limbs.flatMap { points[$0.points].dropFirst($0.firstLit) }
+        return lit.isEmpty ? points : lit
     }
 }

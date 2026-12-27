@@ -91,6 +91,14 @@ SurfacePoint surfacePoint(Limbs limbs, const device NodeGirth *rest, SurfacePiec
     return point;
 }
 
+/// How much of a place on the skin is still there: what is all but dark thins away, so that nothing is hidden by what is not seen, and nothing comes
+/// out at once when it goes.
+float leftInTheDark(Limb limb, Limbs limbs, SurfacePoint point) {
+    float dark = darkAt(lifeOf(limb.record, limbs.frame), point.skin.along);
+    if (point.hostShare > 0 && limb.record.host != noLimb) dark = mix(dark, darkAt(lifeOf(limbs.records[limb.record.host], limbs.frame), point.hostSkin.along), point.hostShare);
+    return 1 - smoothstep(0.7f, 1.0f, dark);
+}
+
 struct SurfaceVertex {
     float4 position [[position, invariant]];
     /// Relative to the eye.
@@ -129,7 +137,7 @@ vertex SurfaceVertex surfaceVertex(uint vertexIndex [[vertex_id]], uint instance
     out.normal = point.normal;
     out.forth = point.forth;
     out.place = point.place;
-    out.coverage = point.coverage;
+    out.coverage = point.coverage * leftInTheDark(limbAt(limbs, piece.limb), limbs, point);
     out.age = point.age;
     out.skin = float4(point.skin.bearing, point.skin.along, point.skin.radius);
     out.hostSkin = float4(point.hostSkin.bearing, point.hostSkin.along, point.hostSkin.radius);
@@ -158,6 +166,23 @@ struct DepthVertex {
     float coverage;
 };
 
+DepthVertex depthOnly(uint vertexIndex, uint instance,
+                               constant FrameUniforms &frame,
+                               const device LimbRecord *records,
+                               const device NodeShape *shapes,
+                               const device NodeGirth *girths,
+                               const device float4 *origins,
+                               const device SurfacePiece *pieces,
+                               constant PieceGrid &grid,
+                               const device CollarColumn *columns,
+                               const device CollarPlace *places) {
+    Limbs limbs = { records, shapes, girths, origins, frame };
+    Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
+    SurfacePoint point = drawnPoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
+                                      vertexIndex & ((1u << grid.level) - 1), grid);
+    return { frame.clipFromEye * float4(point.place, 1), point.coverage * leftInTheDark(limbAt(limbs, pieces[instance].limb), limbs, point) };
+}
+
 vertex DepthVertex depthVertex(uint vertexIndex [[vertex_id]], uint instance [[instance_id]],
                                constant FrameUniforms &frame [[buffer(0)]],
                                const device LimbRecord *records [[buffer(1)]],
@@ -168,11 +193,25 @@ vertex DepthVertex depthVertex(uint vertexIndex [[vertex_id]], uint instance [[i
                                constant PieceGrid &grid [[buffer(6)]],
                                const device CollarColumn *columns [[buffer(7)]],
                                const device CollarPlace *places [[buffer(8)]]) {
-    Limbs limbs = { records, shapes, girths, origins, frame };
-    Collar collar = { columns + (instance << grid.level), places + ((instance * grid.rows) << grid.level) };
-    SurfacePoint point = drawnPoint(limbs, pieces[instance], collar, vertexIndex >> grid.level,
-                                      vertexIndex & ((1u << grid.level) - 1), grid);
-    return { frame.clipFromEye * float4(point.place, 1), point.coverage };
+    return depthOnly(vertexIndex, instance, frame, records, shapes, girths, origins, pieces, grid, columns, places);
+}
+
+/// For the shadows, which know no share of a sample: there piece after piece goes, each at a time of its own.
+vertex DepthVertex shadowVertex(uint vertexIndex [[vertex_id]], uint instance [[instance_id]],
+                                constant FrameUniforms &frame [[buffer(0)]],
+                                const device LimbRecord *records [[buffer(1)]],
+                                const device NodeShape *shapes [[buffer(2)]],
+                                const device NodeGirth *girths [[buffer(3)]],
+                                const device float4 *origins [[buffer(4)]],
+                                const device SurfacePiece *pieces [[buffer(5)]],
+                                constant PieceGrid &grid [[buffer(6)]],
+                                const device CollarColumn *columns [[buffer(7)]],
+                                const device CollarPlace *places [[buffer(8)]]) {
+    DepthVertex out = depthOnly(vertexIndex, instance, frame, records, shapes, girths, origins, pieces, grid, columns, places);
+    SurfacePiece piece = pieces[instance];
+    float left = 1 - smoothstep(0.7f, 1.0f, darkAt(lifeOf(records[piece.limb], frame), piece.from));
+    if (left < 1 && left <= fract(0.618034f * piece.from + float(records[piece.limb].seed & 1023) / 1024)) out.position = float4(0, 0, -1, 1);
+    return out;
 }
 
 /// Limbs finer than a pixel cover only some of its samples: always the same ones, so that both
@@ -357,7 +396,13 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
             shine *= 1 - hidden;
         }
     }
-    return float4(sound(throughAir(color, shine, airTo(in.place, frame, look))), 1);
+    Air air = airTo(in.place, frame, look);
+    if (hasWithered) {
+        float dark = in.hostShare < 1 ? darkAt(lifeOf(limb, frame), skin.along) : 0;
+        if (in.hostShare > 0 && limb.host != noLimb) dark = mix(dark, darkAt(lifeOf(records[limb.host], frame), hostSkin.along), in.hostShare);
+        air = darkened(air, dark, in.place, look);
+    }
+    return float4(sound(throughAir(color, shine, air)), 1);
 }
 
 /// The background, behind all limbs.

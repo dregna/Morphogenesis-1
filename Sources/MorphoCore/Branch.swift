@@ -67,6 +67,10 @@ public final class Branch {
     let rank: Int
     let axisDistance: Double
     let hasSuccession: Bool
+    /// The limb on a leading axis by which it hangs on that, itself if it stands there. Nil for leading axes.
+    let family: BranchID?
+    /// See `Succession.dusk`: it keeps its form until it is gone.
+    let abides: Bool
     /// How far the front of withering has come, in arc length from the base; negative while it has not yet got here.
     public internal(set) var rear = 0.0
     /// The child that has taken over the lead, and where it stands.
@@ -230,7 +234,9 @@ public final class Branch {
         forebear = origin.parent
         hasSuccession = config.succession != nil
         isLeading = hasSuccession && (origin.parent == nil || origin.isHeir)
+        abides = config.succession?.dusk != nil
         rank = !hasSuccession ? origin.generation : isLeading ? 0 : origin.mother!.rank + 1
+        family = rank == 0 || !hasSuccession ? nil : origin.mother!.family ?? id
         axisDistance = !hasSuccession || isLeading ? 0 : origin.mother!.axisDistance + origin.attachS
         rear = hasSuccession ? origin.mother.map { $0.rear - origin.attachS } ?? 0 : 0
         childOrdinal = origin.childOrdinal
@@ -284,6 +290,8 @@ public final class Branch {
         generation = record?.generation ?? self.mother.map { $0.generation + 1 } ?? 0
         forebear = record?.forebear ?? parent
         (isLeading, rank, axisDistance) = (record?.isLeading ?? false, record?.rank ?? generation, record?.axisDistance ?? 0)
+        family = rank == 0 || !hasSuccession ? nil : self.mother?.family ?? id
+        abides = config.succession?.dusk != nil
         childOrdinal = try reader.int(in: 0...Plausible.count, "ordinal")
         regenerationCount = try reader.int(in: 0...Plausible.count, "number of centres")
         lineage = try reader.int(in: Plausible.ids, "branch")

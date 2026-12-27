@@ -118,6 +118,8 @@ public final class Renderer {
     private let hairPipeline: MTLRenderPipelineState
     /// Whether the scene has a limb that withers from behind.
     private var hasWithered = false
+    /// Whether limbs of any size may cover a part of their samples only, as they do where they are all but dark.
+    private var hasDusk = false
     private var surfacePipelines: [SurfaceParts: SurfacePipelines] = [:]
     /// `LimbFlow`s of all limbs, for each frame in flight.
     private var flowBuffers: [MTLBuffer]
@@ -298,9 +300,9 @@ public final class Renderer {
             store.staging.discard()
         }
         timeStep = delta.timeStep
-        if delta.base == nil { hasWithered = false }
+        if delta.base == nil { (hasWithered, hasDusk) = (false, delta.hasDusk) }
         // Once it has begun it goes on for as long as the life does.
-        hasWithered = hasWithered || delta.limbs.contains { $0.record.life.front > LimbLife().front || $0.record.lifeBefore.front > LimbLife().front }
+        hasWithered = hasWithered || delta.hasDusk || delta.limbs.contains { $0.record.life.front > LimbLife().front || $0.record.lifeBefore.front > LimbLife().front }
         do {
             try store.apply(delta)
             try sheetStore.apply(delta, limbs: store)
@@ -513,7 +515,7 @@ public final class Renderer {
         var uniforms = uniforms
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 0)
         picture.draw(uniforms, slot: slot, limbs: drawnLimbs, indices: indexBuffers, with: encoder) {
-            $0.level <= 3 ? fineDepthPipeline : depthPipeline
+            $0.level <= 3 || hasDusk ? fineDepthPipeline : depthPipeline
         }
         timer?.stop(encoder)
         timer?.start("depth of sheets", encoder)

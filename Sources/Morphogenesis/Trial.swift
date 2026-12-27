@@ -214,7 +214,8 @@ final class Trial {
         }
         let (waited, parts) = main { (session.shown!.timeIntervalSince(session.begun), session.arrivalTimes) }
         say(String(format: "a life after %.2f s of darkness (%@)", waited, parts.map { String(format: "%@ %.2f", $0.what, $0.seconds) }.joined(separator: ", ")))
-        check("it comes out of the dark", wait(15) { loop.ask { $0.curtain.isOpen } })
+        // The first start of a new build has its shaders made for this GPU, for half a minute or so.
+        check("it comes out of the dark", wait(60) { loop.ask { $0.curtain.isOpen } })
         if options.fault == .standstill { loop.ask { $0.stage?.runner.stop() } }
         return true
     }

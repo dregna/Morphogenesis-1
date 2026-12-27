@@ -90,7 +90,8 @@ Measured on a Radeon Pro 5300 at 1920 × 1080, see [BENCHMARKS.md](BENCHMARKS.md
 ## In the tests
 
 - The app's own trial (`--autotest`) reports one fault every time at present: "of what is seen, without the panel", a comparison of pictures of the window (likeness 0.969 to 0.988). The cause was not found. So `scripts/validate.sh` will report it too.
-- At the very first start of a new build the trial also failed in "it comes out of the dark" and in its first picture, `observer.png`, which was black (0 % lit). Probably the shaders were not ready yet. Two more starts with the same life came out of the dark.
+- At the very first start of a new build the trial also failed in "it comes out of the dark" and in its first picture, `observer.png`, which was black (0 % lit). Probably the shaders were not ready yet. Two more starts with the same life came out of the dark. The trial now waits a minute for it.
+- With `--autotest` on a life that has already gone on for long, "and the body stays well in the picture" can fail: the check takes the middle of the body to be near the middle of the picture at its start, and at 0.48 to 0.50 of the way to the edge it was not. The app of 26 December did the same with the same life (0.60 after it, against 0.65 on 27 December).
 - `anHeirComesFreeWithoutALeap` does not see everything it is named for: flicker early in the opening, and bright lines one pixel wide. One of its lives passes with little room (3.72 of 4).
 - That dead limbs lose their light is tested for the formula only, not for its use.
 - With the Command Line Tools the linker warns that their `Testing.framework` is made for macOS 14. It concerns only the tests.

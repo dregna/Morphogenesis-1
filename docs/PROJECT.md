@@ -7,7 +7,7 @@ What it is, how far it is, why it is as it is, and how to go on. It is the first
 27 December 2026, branch `morphogenesis-v1`. The figures for each day say by which rules they were taken.
 
 - All parts of the [plan](plans/morphogenesis-v1.md) are built.
-- **Tests:** 600 in 49 suites passed on 27 December 2026, in 1,932 s.
+- **Tests:** 602 in 49 suites passed on 27 December 2026, in 3,055 s, partly beside other work.
 - **Long lives:** two of 60,000 s without picture and camera, by the rules of 26 December 2026, and two of 20,000 s by those of today, with nothing that rises or runs dry. One of the former died back to a quarter once and grew full again, see [BENCHMARKS.md](BENCHMARKS.md#lives-without-a-centre).
 - **`scripts/validate.sh`** was written after that. Its parts `docs`, `build` and `tests` were run on 25 December 2026 and all is well: 301, 119, 79 and 89 tests, in about 33 minutes with other work beside them. Its part `app` was not run through the script; the trial that it starts was run by hand, as said above.
 - **The app** was tried with three lives, one of them 17 h 41 min old: 30 frames a second with none dropped of 149 each. **One check of its trial fails in all three:** "of what is seen, without the panel", which compares pictures of the window (likeness 0.969 to 0.988). The cause was not found. **Two more failed in one of them,** which was the very first start of the new build: "it comes out of the dark", and the first picture, which was black. The same life was started twice more and came out of the dark both times. Full screen was not tried with this build.

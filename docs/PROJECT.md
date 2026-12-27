@@ -35,7 +35,7 @@ They come from [SPEC.md](SPEC.md) and may not be given up. [MATHEMATICS.md](MATH
 | Growth on the processor, form of the skin on the GPU | The laws have to be exact and repeatable, the skin has to be fine |
 | Budgets act as prices and not as walls | A wall would end evolution. SPEC 30 forbids that |
 | New lives have no centre (`SimConfig.endless`) | A trunk is a beginning that stays, and it ends up ruling the body. Growth was to have neither beginning nor end |
-| What has grown stays, and only the far end sinks into the dark (`Succession.dusk`) | Limbs that die and draw in looked like shrinking, the opposite of endless growth |
+| What has grown stays, and what must go goes only out of view (`Succession.dusk`, `Departed`) | Limbs that die and draw in looked like shrinking, and limbs that sank into the dark like ghosts: both the opposite of endless growth |
 | A life keeps the rules it was born with | Nobody's saved life changes under their hands |
 | Breathing is only drawn, and follows the flow of energy | SPEC 14 wants no artificial pulse of the whole body |
 | Psychedelic qualities come from convincing biology: depth, layers, slowness | See [ART-DIRECTION.md](ART-DIRECTION.md). No filters and no effects on the picture |

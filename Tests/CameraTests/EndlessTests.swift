@@ -90,12 +90,12 @@ import simd
         }
     }
 
-    /// What has sunk into the dark is not looked at, and does not make the body larger; but the camera keeps clear of it.
+    /// What has given way is not looked at, and does not make the body larger; but the camera keeps clear of it.
     @Test func whatIsDarkIsNotLookedAt() throws {
         let organism = Organism(seed: 7, config: .endless)
         organism.advance(ticks: 33_000)
-        let sample = WorldObserver().look(at: organism), world = WorldView(sample), dark = organism.branches.filter { $0.dusk > 0.6 && $0.length > 5 }
-        #expect(dark.count > 10 && sample.pointsInTheLight.count < sample.points.count && sample.pointsInTheLight.count > sample.points.count / 2)
+        let sample = WorldObserver().look(at: organism), world = WorldView(sample), dark = organism.branches.filter { $0.dusk > 0 && $0.length > 5 }
+        #expect(dark.count > 10 && sample.pointsInTheLight.count < sample.points.count && sample.pointsInTheLight.count > sample.points.count / 3)
         for limb in dark {
             let middle = limb.sample(at: limb.length / 2).position
             #expect(!world.regions.contains { $0.key.kind != .body && $0.limb == limb.id })

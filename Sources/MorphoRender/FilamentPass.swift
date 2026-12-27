@@ -24,11 +24,11 @@ final class FilamentPass {
     }
 
     /// `lamp` is what the finer map of shadows shows. What casts shadows from outside of the picture is drawn coarsely.
-    func choose(from store: MembraneStore, limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, lamp: Frustum?,
+    func choose(from store: MembraneStore, limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, departed: Departed, lamp: Frustum?,
                 look: LookUniforms, profile: RenderProfile) {
         // Pixels between two columns of a sheet.
         let detail: Float = profile.kind == .exhibition ? 5 : profile.kind == .interactive ? 7 : 12
-        view.choose(from: profile.hasSheets ? store.sheets : [], limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
+        view.choose(from: profile.hasSheets ? store.sheets.filter { !departed.hidesSheet[$0.index] } : [], limbs: limbs, departed: departed, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp,
                     hasFilaments: profile.hasFilaments)
     }
 

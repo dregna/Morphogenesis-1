@@ -67,7 +67,6 @@ public final class SceneBuilder {
         Self.inParallel(updated.count) { index in
             let front = organism.witheringFront(on: updated[index])
             updatedForms[index].front = Float(front)
-            if let night = organism.nightfall(on: updated[index]) { updatedForms[index].night = Float(night) }
             updatedForms[index].room = EndRoom(of: updated[index], front: front, in: organism)
             updatedForms[index].update(from: updated[index], tick: organism.tick, previousTick: previousTick) {
                 organism.branch(id: $0)!
@@ -80,6 +79,14 @@ public final class SceneBuilder {
             round += 1
             for form in updatedForms where !form.changedLeaves.isEmpty || form.mother == nil && form.rooting.host != nil {
                 addTouched(by: form, to: &unrooted)
+            }
+            // Also what still rose from a limb that is gone, further up than its mother.
+            if !removed.isEmpty {
+                let gone = Set(removed)
+                for form in forms.values where form.touchedIn != round && form.rooting.host.map(gone.contains) ?? false {
+                    form.touchedIn = round
+                    unrooted.append(form)
+                }
             }
         }
         let rooting = unrooted.sorted { $0.id < $1.id }
@@ -96,6 +103,7 @@ public final class SceneBuilder {
             limbUpdate(forms[id]!, known[id] ?? organism.branch(id: id)!, isUpdated: known[id] != nil)
         }
         return SceneDelta(base: base, revision: revision, tick: tick, timeStep: organism.config.timeStep, origin: origin, hasDusk: organism.config.succession?.dusk != nil,
+                          heirs: Set(organism.branches.lazy.filter { $0.isHeirOfItsMother || $0.parent == nil && $0.generation > 0 }.map(\.id)),
                           limbs: updates, removed: removed, sheets: changedSheets, removedSheets: removedSheets)
     }
 

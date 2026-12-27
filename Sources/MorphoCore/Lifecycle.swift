@@ -84,7 +84,8 @@ extension Organism {
         var living = 0, tips = 0
         for branch in branches where branch.isLiving {
             adjustAttributes(of: branch, for: duration, onYolk: onYolk)
-            living += 1
+            // What only stands there until it is forgotten takes no room from the others.
+            if !branch.isOnTheWayOut { living += 1 }
             if branch.isGrowing { tips += 1 }
         }
         economy.pressure = (Double(living) / Double(config.maxLiving), Double(tips) / Double(config.maxActiveTips),
@@ -306,12 +307,14 @@ extension Organism {
         if !changed.isEmpty { markChanged(changed) }
     }
 
-    /// What has given way goes into the dark with all that stands on it, in its full form, and what is quite dark is gone, children before parents.
+    /// What has given way stands there in its full form with all that is on it, and is forgotten after `dusk` seconds, children before parents. Sooner only
+    /// where there would be more than can be held.
     private func sink(for duration: Double, dusk: Double) {
+        let hurry = 1 + 10 * max(0, economy.pressure.retained - 0.8)
         var retired: [Branch] = [], changed: [Branch] = [], bearing: Set<BranchID> = []
         for branch in branches.reversed() {
             let hasChildren = bearing.contains(branch.id)
-            if branch.isCollapsing || !branch.isLiving { branch.decay = branch.length == 0 ? 1 : min(branch.decay + duration / dusk, 1) }
+            if branch.isCollapsing || !branch.isLiving { branch.decay = branch.length == 0 ? 1 : min(branch.decay + hurry * duration / dusk, 1) }
             if branch.decay >= 1, !hasChildren, branch.stump.map({ branch.rear >= min($0 + 1, branch.length) }) ?? true {
                 if branch.isLiving { die(branch) }
                 retired.append(branch)

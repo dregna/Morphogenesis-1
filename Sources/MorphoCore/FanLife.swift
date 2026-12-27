@@ -25,6 +25,8 @@ extension Organism {
         var lost: [Int] = [], changed: [Int] = []
         for index in fans.indices where Int(fans[index].seed) % Self.sheetLots == lot {
             let branch = branch(id: fans[index].branch)!
+            // It stays as it is on a limb that has given way, and is forgotten with it.
+            if branch.isOnTheWayOut { continue }
             var fan = fans[index]
             tend(&fan, branch, for: duration)
             if fan.vitality <= 0 { lost.append(fan.id) }
@@ -40,7 +42,7 @@ extension Organism {
 
     /// One turn in the life of a fan. It lives as webs do, but grows along its ribs.
     private func tend(_ fan: inout Fan, _ branch: Branch, for duration: Double) {
-        let holders = SheetHolders(a: branch, b: nil, accounts: \.fans, isWithering: isWithering(branch, at: fan.root.start))
+        let holders = SheetHolders(a: branch, b: nil, accounts: \.fans, isWithering: !branch.abides && isWithering(branch, at: fan.root.start))
         fan.age += duration
         // A limb may stouten at once when it bears a new load; the fan follows gradually.
         let size = fanSize(branch, radius: branch.surfaceRadius(at: fan.measuredAt))

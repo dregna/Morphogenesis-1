@@ -14,28 +14,66 @@ extension RenderTests {
         }
     }
 
-    /// Great limbs that have sunk into the dark hide nothing, and nothing comes out at once when they go.
-    @Test(.enabled(if: hasGPU, noGPU)) func whatIsDarkGoesUnseen() throws {
-        let width = 320, height = 180, organism = grown(seed: 7, to: 2600, config: .endless), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice()))
-        func going() -> Branch? { organism.branches.filter { $0.dusk > 0.9 && $0.dusk < 0.96 && $0.length > 12 }.max { $0.radius < $1.radius } }
+    /// What is in the picture stays in it, however long ago it has given way. Once it was out of the picture it is gone, with all that stands on it, and does
+    /// not come back; and what is left hangs together.
+    @Test(.enabled(if: hasGPU, noGPU)) func nothingGoesWhileItIsSeen() throws {
+        let organism = grown(seed: 7, to: 2600, config: .endless), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), builder = SceneBuilder()
+        (renderer.profile.width, renderer.profile.height) = (320, 180)
+        func going() -> Branch? { organism.branches.filter { $0.dusk > 0 && $0.dusk < 0.2 && $0.length > 12 && !$0.isHeirOfItsMother && $0.mother != nil }.max { $0.radius < $1.radius } }
         while going() == nil, organism.time < 5000 { organism.advance(ticks: 16) }
-        let limb = try #require(going()), builder = SceneBuilder()
-        builder.renewal = .max
-        (renderer.profile.width, renderer.profile.height) = (width, height)
-        try renderer.apply(builder.delta(from: organism))
-        // Toward the body, so that what is lit stands behind it.
-        let place = limb.sample(at: 0.5 * limb.length).position, lit = organism.branches.filter { $0.dusk == 0 && $0.isLeading }.max { $0.id < $1.id }!
-        let way = simd_normalize(lit.sample(at: 0.5 * lit.length).position - place), pose = CameraPose(position: place - 12 * way, forward: way, up: simd_normalize(simd_cross(way, SIMD3(0.31, 0.77, -0.56))), fovY: 0.7, focusDistance: 12, aperture: 0)
-        var changes: [Int] = [], last: [UInt8] = []
-        while organism.branch(id: limb.id) != nil, changes.count < 1500 {
-            organism.advance(ticks: 1)
+        let limb = try #require(going()), place = limb.sample(at: 0.5 * limb.length).position
+        func look(_ way: SIMD3<Double>, from distance: Double) throws -> [UInt8] {
             try renderer.apply(builder.delta(from: organism))
-            let bytes = [UInt8](try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time).dataProvider!.data! as Data)
-            if !last.isEmpty { changes.append(stride(from: 1, to: bytes.count, by: 4).count { abs(Int(bytes[$0]) - Int(last[$0])) > 30 }) }
-            last = bytes
+            let up = simd_normalize(simd_cross(way, SIMD3(0.31, 0.77, -0.56)))
+            let pose = CameraPose(position: place - distance * way, forward: way, up: up, fovY: 0.7, focusDistance: distance, aperture: 0)
+            return [UInt8](try Offscreen.render(renderer, pose: pose, light: noon, simTime: organism.time).dataProvider!.data! as Data)
         }
-        #expect(changes.count > 100 && changes.last! < 100 && changes.max()! < 400, "\(changes.max()!), at last \(changes.suffix(5))")
-        print("dark limb \(limb.radius) stout: most", changes.max()!, "at last", changes.suffix(5))
+        func differ(_ a: [UInt8], _ b: [UInt8]) -> Int { stride(from: 1, to: a.count, by: 4).count { abs(Int(a[$0]) - Int(b[$0])) > 40 } }
+        let way = SIMD3<Double>(0, 0, 1)
+        var last = try look(way, from: 30), most = 0
+        while limb.dusk < 0.85 {
+            organism.advance(ticks: 100)
+            let now = try look(way, from: 30)
+            most = max(most, differ(now, last))
+            last = now
+            #expect(renderer.shows(limb.id))
+        }
+        // In ten seconds little grows into the picture, and nothing goes from it.
+        #expect(most < 1500, "\(most) of 57600")
+        #expect(renderer.waitingLimbs > 0)
+
+        // The other way: all behind the eye is let go.
+        _ = try look(-way, from: -60)
+        #expect(!renderer.shows(limb.id))
+        for branch in organism.branches where renderer.departed.limbs.contains(branch.id) {
+            #expect(branch.dusk > 0)
+            for id in branch.children where !organism.branch(id: id)!.isHeirOfItsMother && organism.branch(id: id)!.length > 0.1 { #expect(!renderer.shows(id)) }
+        }
+        let without = try look(way, from: 30)
+        #expect(!renderer.shows(limb.id) && differ(without, last) > 500)
+
+        // A new start of the scene knows it still, and another life does not.
+        builder.startOver()
+        _ = try look(way, from: 30)
+        #expect(!renderer.shows(limb.id))
+        try renderer.apply(SceneBuilder().delta(from: Organism(seed: 7, config: .standard)))
+        #expect(renderer.shows(limb.id))
+    }
+
+    /// Twigs may be seated on a limb further up than their mother. When that is forgotten they find another seat.
+    @Test(.enabled(if: hasGPU, noGPU)) func whatIsForgottenBearsNothing() throws {
+        var config = SimConfig.endless
+        config.succession?.dusk = 200
+        let organism = grown(seed: 1, to: 2000, config: config), renderer = try Renderer(device: #require(MTLCreateSystemDefaultDevice())), builder = SceneBuilder()
+        var retired = 0
+        while organism.time < 4200 {
+            let before = Set(organism.branches.map(\.id))
+            organism.advance(ticks: 40)
+            retired += before.subtracting(organism.branches.map(\.id)).count
+            try renderer.apply(builder.delta(from: organism))
+            #expect(builder.forms.values.allSatisfy { $0.rooting.host.map { builder.forms[$0] != nil } ?? true })
+        }
+        #expect(retired > 500 && organism.root.id != 0)
     }
 
     /// While the lead passes on several times, heirs lose the limb on which they stood, and that one goes. What is drawn step by step is what a

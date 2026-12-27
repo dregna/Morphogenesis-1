@@ -23,7 +23,7 @@ struct GPUTypesTests {
             Layout(LimbRoot.self, [("exit", \.exit), ("end", \.end), ("seat", \.seat), ("width", \.width)]),
             Layout(LimbLife.self, [
                 ("glow", \.glow), ("vigor", \.vigor), ("damage", \.damage), ("porosity", \.porosity), ("decay", \.decay),
-                ("growing", \.growing), ("ending", \.ending), ("front", \.front), ("foot", \.foot), ("fork", \.fork), ("dusk", \.dusk), ("night", \.night), ("roomA", \.roomA), ("roomB", \.roomB),
+                ("growing", \.growing), ("ending", \.ending), ("front", \.front), ("foot", \.foot), ("fork", \.fork), ("dusk", \.dusk), ("roomA", \.roomA), ("roomB", \.roomB),
             ]),
             Layout(LimbRecord.self, [
                 ("firstNode", \.firstNode), ("nodeCount", \.nodeCount), ("host", \.host), ("spacing", \.spacing),
@@ -54,7 +54,7 @@ struct GPUTypesTests {
                 ("right", \.right), ("up", \.up), ("forward", \.forward), ("focalPixels", \.focalPixels), ("tolerance", \.tolerance),
                 ("minimumRadius", \.minimumRadius), ("focusDistance", \.focusDistance), ("tick", \.tick), ("tickFraction", \.tickFraction),
                 ("timeStep", \.timeStep), ("blur", \.blur), ("corner", \.corner), ("beat", \.beat),
-                ("beatPart", \.beatPart),
+                ("beatPart", \.beatPart), ("start", \.start),
             ]),
             Layout(ShadowUniforms.self, [
                 ("clipFromEye", \.clipFromEye), ("texel", \.texel), ("uvPerUnit", \.uvPerUnit), ("size", \.size), ("search", \.search),

@@ -39,7 +39,7 @@ struct LimbRoot {
 };
 
 struct LimbLife {
-    float glow, vigor, damage, porosity, decay, growing, ending, front, foot, fork, dusk, night;
+    float glow, vigor, damage, porosity, decay, growing, ending, front, foot, fork, dusk;
     float4 roomA, roomB;
 };
 
@@ -102,7 +102,7 @@ struct FrameUniforms {
     float tickFraction, timeStep, blur;
     float2 corner;
     int beat;
-    float beatPart;
+    float beatPart, start;
 };
 
 /// The radius of the disk that a point at this distance becomes through the lens, in pixels; negative in
@@ -176,16 +176,17 @@ LimbLife lifeOf(const device LimbRecord &limb, constant FrameUniforms &frame) {
     LimbLife a = limb.lifeBefore, b = limb.life;
     float t = progress(frame, limb.lifeTick, limb.lifeTicks);
     return { mix(a.glow, b.glow, t), mix(a.vigor, b.vigor, t), mix(a.damage, b.damage, t), mix(a.porosity, b.porosity, t),
-             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t), mix(a.ending, b.ending, t), mix(a.front, b.front, t), mix(a.foot, b.foot, t), mix(a.fork, b.fork, t), mix(a.dusk, b.dusk, t), mix(a.night, b.night, t), mix(a.roomA, b.roomA, t), mix(a.roomB, b.roomB, t) };
+             mix(a.decay, b.decay, t), mix(a.growing, b.growing, t), mix(a.ending, b.ending, t), mix(a.front, b.front, t), mix(a.foot, b.foot, t), mix(a.fork, b.fork, t), mix(a.dusk, b.dusk, t), mix(a.roomA, b.roomA, t), mix(a.roomB, b.roomB, t) };
 }
 
 /// How far the tissue has withered at a place, from 0 to 1. `front` is `LimbLife.front`.
 float witheredAt(float front, float along) { return 1 - smoothstep(0.0f, witheringReach, along - front); }
 
-/// How dark it is at a place on a limb that the body has left behind, from 0 to 1. It keeps its form, and goes.
-float darkAt(LimbLife life, float along) {
-    float night = 1 - smoothstep(0.0f, duskReach, along - life.night), dusk = smoothstep(0.0f, 1.0f, life.dusk);
-    return max(night, dusk);
+/// How dark it is at a place on a limb, from 0 to 1: where the body begins once its older part is left out, see `Departed`. A limb that has been in the
+/// picture all the while until it is forgotten goes dark at the very last.
+float darkAt(const device LimbRecord &limb, constant FrameUniforms &frame, float along) {
+    float night = 1 - smoothstep(0.0f, duskReach, limb.pathDistance + along - frame.start);
+    return max(night, smoothstep(0.92f, 1.0f, lifeOf(limb, frame).dusk));
 }
 
 /// A limb at the moment of the frame.

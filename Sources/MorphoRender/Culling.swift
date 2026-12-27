@@ -65,7 +65,7 @@ struct Culling {
     var triangleCount: Int { zip(pieces, Self.grids).reduce(0) { $0 + $1.0.count * 2 * $1.1.rows << $1.1.level } }
 
     mutating func choose(from limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms,
-                         detail: Detail) {
+                         detail: Detail, departed: Departed = Departed()) {
         for index in pieces.indices { pieces[index].removeAll(keepingCapacity: true) }
         visibleLimbs = 0
         // All of them first: a host may come after what rises from it, and an index may have been another limb's.
@@ -74,7 +74,7 @@ struct Culling {
             if place >= girths.count { girths.append(contentsOf: repeatElement(0, count: place + 1 - girths.count)) }
             girths[place] = limbs[index].bounds.whole.girth
         }
-        for index in limbs.indices {
+        for index in limbs.indices where !departed.hides(limbs[index].index) {
             let before = pieceCount
             choose(limbs[index], frustum: frustum, frame: frame, detail: detail)
             if pieceCount > before { visibleLimbs += 1 }

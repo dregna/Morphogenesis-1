@@ -26,7 +26,7 @@ struct SheetChoice {
             + (0..<Self.strandGrids.count).reduce(0) { $0 + (strands[$1].count + roots[$1].count + hairs[$1].count) * 2 * Int(Self.strandGrids[$1].points * Self.strandGrids[$1].sides) }
     }
 
-    mutating func choose(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
+    mutating func choose(from given: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, departed: Departed = Departed(), frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
                          detail: Float, lamp: Frustum?, hasFilaments: Bool) {
         order.removeAll(keepingCapacity: true)
         for index in sheets.indices { sheets[index].removeAll(keepingCapacity: true) }
@@ -40,7 +40,7 @@ struct SheetChoice {
         // Two at the same distance keep the order of their birth.
         order.sort { ($1.distance, sheets[$0.level][$0.place].sheet) < ($0.distance, sheets[$1.level][$1.place].sheet) }
         guard hasFilaments else { return }
-        for limb in limbs { chooseTip(of: limb, frustum: frustum, frame: frame, look: look) }
+        for limb in limbs where !departed.hides(limb.index) { chooseTip(of: limb, frustum: frustum, frame: frame, look: look) }
     }
 
     private func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {

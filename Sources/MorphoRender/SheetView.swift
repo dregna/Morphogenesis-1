@@ -100,9 +100,9 @@ final class SheetView {
     var bytes: Int { itemBuffers.reduce(0) { $0 + $1.length } + posts.buffer.length + columns.buffer.length + vertices.buffer.length + points.buffer.length }
     var drawCalls: Int { batches.count }
 
-    func choose(from sheets: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
+    func choose(from sheets: [MembraneStore.Sheet], limbs: ContiguousArray<NodeStore.Limb>, departed: Departed = Departed(), frustum: Frustum, frame: FrameUniforms, look: LookUniforms,
                 detail: Float, lamp: Frustum?, hasFilaments: Bool) {
-        choice.choose(from: sheets, limbs: limbs, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
+        choice.choose(from: sheets, limbs: limbs, departed: departed, frustum: frustum, frame: frame, look: look, detail: detail, lamp: lamp, hasFilaments: hasFilaments)
     }
 
     /// Without anything to draw it needs no more memory than it has.

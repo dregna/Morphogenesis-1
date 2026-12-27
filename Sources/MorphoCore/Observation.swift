@@ -24,10 +24,10 @@ extension Branch {
     /// So far ahead of its front withering can be seen in the tissue.
     public static let witheringReach = 28.0
 
-    /// Over this length behind the lit body the dusk deepens until nothing is seen, see `Succession.dusk`.
+    /// Over this length the beginning of a body comes out of the dark, when what was before it is forgotten, see `Succession.dusk`.
     public static let duskReach = 56.0
 
-    /// How far it has gone into the dark with all that stands on it, 0 to 1. It keeps its form all the while.
+    /// How far it has come, with all that stands on it, from giving way to being forgotten, 0 to 1. It keeps its form all the while.
     public var dusk: Double { abides ? decay : 0 }
 
     /// How far it has decayed as observers were last told, see `Organism.changedBranches`.
@@ -62,12 +62,14 @@ extension Organism {
         return min(max(branch.rear - (1 - onset) * Branch.witheringReach, -Branch.witheringReach), branch.length)
     }
 
-    /// Up to where on a limb it is night, in arc length from its base: beyond, it grows light over `Branch.duskReach`. Only in lives with a dusk.
+    /// Up to where on a limb it is night for whoever is not to look at where the body begins, in arc length from its base: beyond, it grows light over
+    /// `Branch.duskReach`. That is where the limb begins from which all others hang, once this is not the seed's. Only in lives with a dusk.
     public func nightfall(on branch: Branch) -> Double? {
         guard branch.abides else { return nil }
-        // It comes little by little: nothing about the seed is dark while it is young.
-        let succession = config.succession!, onset = min(max((time - succession.span) / max(succession.notice, 1) + 1, 0), 1)
-        return branch.rear - (1 - onset) * Branch.duskReach
+        guard !branch.isOnTheWayOut else { return branch.length }
+        var first = branch
+        while let mother = first.mother, !mother.isOnTheWayOut { first = mother }
+        return first.id == 0 ? -Branch.duskReach : max(first.pathDistanceAtBase - branch.pathDistanceAtBase, -Branch.duskReach)
     }
 
     /// Nodes from one point of an `outline` to the next.

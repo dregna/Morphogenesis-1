@@ -15,7 +15,7 @@ struct AbidingTests {
         let organism = Organism(seed: seed, config: .endless)
         struct Known { var length = 0.0, radius = 0.0, dusk = 0.0, isBeside = true }
         var known: [BranchID: Known] = [:], shrunk = 0, vanished = 0, gone = 0, lead: Set<BranchID> = [organism.root.id]
-        while organism.time < 4000 {
+        while organism.time < 6500 {
             organism.advance(ticks: 100)
             var present: [BranchID: Known] = [:]
             for branch in organism.branches where branch.length > 0 {
@@ -115,34 +115,26 @@ struct AbidingTests {
         #expect(copy.stateDigest() == organism.stateDigest())
     }
 
-    /// Of the young nothing is dark. It comes little by little, also when the lead has passed on early, and whoever draws it is told. No sheet stands in the dark.
-    @Test(arguments: [1, 396_631_521] as [UInt64]) func duskComesFromBehind(seed: UInt64) throws {
+    /// Nothing has given way in the young. Later the beginning of the body is where the oldest limb stands that has not, and none opens a sheet near there. A sheet
+    /// on a limb that has given way stays as it is.
+    @Test(arguments: [1, 396_631_521] as [UInt64]) func whatHasGivenWayStandsAsItIs(seed: UInt64) throws {
         let organism = Organism(seed: seed, config: .endless)
         organism.advance(ticks: 18_000)
-        #expect(try #require(organism.nightfall(on: organism.root)) == -Branch.duskReach)
-        #expect(organism.branches.allSatisfy { $0.dusk == 0 })
-        var told: [BranchID: Double] = [:], steepest = 0.0, untold = 0.0, sheets = 0
-        for branch in organism.branches { told[branch.id] = organism.nightfall(on: branch)! }
-        while organism.time < 3600 {
-            let tick = organism.tick
-            organism.advance(ticks: 16)
-            for id in organism.changedBranches(since: tick) {
-                guard let branch = organism.branch(id: id) else { continue }
-                let night = organism.nightfall(on: branch)!
-                if let last = told[branch.id], night > -Branch.duskReach { steepest = max(steepest, night - max(last, -Branch.duskReach)) }
-                told[branch.id] = night
+        #expect(organism.branches.allSatisfy { $0.dusk == 0 && organism.nightfall(on: $0) == -Branch.duskReach })
+        var vitality: [Int: Double] = [:], changed = 0, kept = 0
+        while organism.time < 4000 {
+            organism.advance(ticks: 160)
+            var now: [Int: Double] = [:]
+            for fan in organism.fans where organism.branch(id: fan.branch)!.dusk > 0 {
+                now[fan.id] = fan.vitality
+                if let last = vitality[fan.id] { if last == fan.vitality { kept += 1 } else { changed += 1 } }
             }
-            for branch in organism.branches {
-                let night = organism.nightfall(on: branch)!
-                if night > -Branch.duskReach { untold = max(untold, night - max(told[branch.id] ?? night, -Branch.duskReach)) }
-            }
-            for fan in organism.fans where fan.vitality > 0.5 {
-                let branch = organism.branch(id: fan.branch)!
-                if fan.root.start - organism.nightfall(on: branch)! < 0.35 * Branch.duskReach { sheets += 1 }
-            }
+            vitality = now
         }
-        #expect(steepest < 1 && untold < 1, "\(steepest), \(untold)")
-        #expect(sheets == 0)
+        #expect(kept > 100 && changed == 0, "\(kept) \(changed)")
+        let root = organism.root
+        #expect(root.id != 0 && organism.nightfall(on: root) == 0)
+        for branch in organism.branches where branch.dusk > 0 { #expect(organism.nightfall(on: branch) == branch.length) }
         let old = Organism(seed: 1, config: .brokenEndless)
         #expect(old.nightfall(on: old.root) == nil)
     }

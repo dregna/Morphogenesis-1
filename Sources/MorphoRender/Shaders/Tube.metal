@@ -94,8 +94,8 @@ SurfacePoint surfacePoint(Limbs limbs, const device NodeGirth *rest, SurfacePiec
 /// How much of a place on the skin is still there: what is all but dark thins away, so that nothing is hidden by what is not seen, and nothing comes
 /// out at once when it goes.
 float leftInTheDark(Limb limb, Limbs limbs, SurfacePoint point) {
-    float dark = darkAt(lifeOf(limb.record, limbs.frame), point.skin.along);
-    if (point.hostShare > 0 && limb.record.host != noLimb) dark = mix(dark, darkAt(lifeOf(limbs.records[limb.record.host], limbs.frame), point.hostSkin.along), point.hostShare);
+    float dark = darkAt(limb.record, limbs.frame, point.skin.along);
+    if (point.hostShare > 0 && limb.record.host != noLimb) dark = mix(dark, darkAt(limbs.records[limb.record.host], limbs.frame, point.hostSkin.along), point.hostShare);
     return 1 - smoothstep(0.7f, 1.0f, dark);
 }
 
@@ -209,7 +209,8 @@ vertex DepthVertex shadowVertex(uint vertexIndex [[vertex_id]], uint instance [[
                                 const device CollarPlace *places [[buffer(8)]]) {
     DepthVertex out = depthOnly(vertexIndex, instance, frame, records, shapes, girths, origins, pieces, grid, columns, places);
     SurfacePiece piece = pieces[instance];
-    float left = 1 - smoothstep(0.7f, 1.0f, darkAt(lifeOf(records[piece.limb], frame), piece.from));
+    // Slowly, all the while, and also for what is left out of the picture: it may have cast its shadow into that.
+    float left = 1 - max(smoothstep(0.7f, 1.0f, darkAt(records[piece.limb], frame, piece.from)), smoothstep(0.1f, 1.0f, lifeOf(records[piece.limb], frame).dusk));
     if (left < 1 && left <= fract(0.618034f * piece.from + float(records[piece.limb].seed & 1023) / 1024)) out.position = float4(0, 0, -1, 1);
     return out;
 }
@@ -398,8 +399,8 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], constant FrameUni
     }
     Air air = airTo(in.place, frame, look);
     if (hasWithered) {
-        float dark = in.hostShare < 1 ? darkAt(lifeOf(limb, frame), skin.along) : 0;
-        if (in.hostShare > 0 && limb.host != noLimb) dark = mix(dark, darkAt(lifeOf(records[limb.host], frame), hostSkin.along), in.hostShare);
+        float dark = in.hostShare < 1 ? darkAt(limb, frame, skin.along) : 0;
+        if (in.hostShare > 0 && limb.host != noLimb) dark = mix(dark, darkAt(records[limb.host], frame, hostSkin.along), in.hostShare);
         air = darkened(air, dark, in.place, look);
     }
     return float4(sound(throughAir(color, shine, air)), 1);

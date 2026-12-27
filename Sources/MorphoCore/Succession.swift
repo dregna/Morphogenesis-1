@@ -39,7 +39,7 @@ public struct Succession: Codable, Equatable {
     /// a child in its prime is by the golden ratio finer than its mother, and none becomes a trunk. Nil where only leading axes level off.
     public var girth: Double?
     /// What has grown stays. No limb dies of hunger or age, and none ever draws in: hunger brings it to rest, in full form. Only what the front of
-    /// withering has nearly come to, and all that stands on it, sinks as a whole into the dark, in this many seconds, and is then forgotten.
+    /// withering has nearly come to, and all that stands on it, gives way: it stands as it is, takes no more part in life, and is forgotten after this many seconds.
     /// Nil where limbs die and withdraw.
     public var dusk: Double?
     /// How many limbs one that stands on a leading axis may come to bear, itself included. So no stretch of the body uses up what the next will need, and
@@ -163,7 +163,7 @@ extension Organism {
 
     /// Whether the front of withering is near enough that sheets let go.
     func isWithering(_ branch: Branch, at s: Double) -> Bool {
-        // Under a dusk they fade with the light, and are gone before the limb itself is dark.
+        // Where what has grown stays, none begins where it is night. Those that are there stay as well.
         if let night = nightfall(on: branch) { return s - night < 0.9 * Branch.duskReach }
         guard config.succession != nil, branch.rear > 0 || root.id != 0 else { return false }
         return s - branch.rear < Self.horn(branch.taper.radius(at: s))
@@ -239,7 +239,7 @@ extension Organism {
                 markChanged([head, heir])
             }
         }
-        guard moved || succession.dusk != nil && time > succession.span - succession.notice && time < succession.span + 2 * duration else { return }
+        guard moved else { return }
         var changed: [Branch] = []
         for branch in branches {
             if let mother = branch.mother { branch.rear = mother.rear - branch.attachS }
@@ -316,6 +316,9 @@ extension Organism {
 }
 
 extension Branch {
+    /// Whether it has given way and stands in full form until it is forgotten, see `Succession.dusk`.
+    var isOnTheWayOut: Bool { abides && (isCollapsing || !isLiving) }
+
     func canBearHeir(_ need: Organism.Need) -> Bool {
         need != .none && !isCollapsing && !hasResigned && (isLeading || need == .limbs && scale > 0.3)
     }

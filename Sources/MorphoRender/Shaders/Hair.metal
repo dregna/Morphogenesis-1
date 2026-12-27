@@ -67,7 +67,7 @@ fragment float4 hairFragment(HairVertex in [[stage_in]], constant FrameUniforms 
 
     // None are left where the skin is dull and dead.
     float left = 1 - smoothstep(0.0f, 0.3f, witheredAt(lifeOf(records[in.limb], frame).front, along));
-    left *= 1 - smoothstep(0.0f, 0.6f, darkAt(lifeOf(records[in.limb], frame), along));
+    left *= 1 - smoothstep(0.0f, 0.6f, darkAt(records[in.limb], frame, along));
     if (left <= 0) discard_fragment();
 
     WeaveLevel level = weaveLevel(in.rest, look);

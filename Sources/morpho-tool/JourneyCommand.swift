@@ -123,6 +123,7 @@ struct JourneyCommand {
                 writer = try FilmFile(in: film.deletingLastPathComponent(), named: film.deletingPathExtension().lastPathComponent, size: SIMD2(profile.width, profile.height), framesPerSecond: framesPerSecond, only: codec)
             }
         }
+        var waiting: [Int] = [], vanished: [Double] = []
         var images: [CGImage] = [], statistics = JourneyStatistics(), nextPicture = skipped, picture = 0
         var movement: (Behaviour, RegionKey?, Bool)?, gpu: [Double] = []
         let dt = 1 / Double(framesPerSecond), frames = Int((seconds * Double(framesPerSecond)).rounded())
@@ -144,6 +145,8 @@ struct JourneyCommand {
             if delta.base == nil || delta.revision != renderer.revision { try renderer.apply(delta) }
             let image = try Offscreen.render(renderer, pose: journey.pose, light: director.light, simTime: journey.simTime)
             gpu.append(renderer.stats.gpuTime)
+            waiting.append(renderer.waitingLimbs)
+            vanished.append(organism.branches.lazy.filter { $0.dusk > 0.92 && renderer.shows($0.id) }.map(\.length).reduce(0, +))
             try writer?.add(image, at: Double(frame) * dt)
             if isDue {
                 nextPicture += every
@@ -162,6 +165,9 @@ struct JourneyCommand {
         print(String(format: "costs: step %.2f ms per simulated tick, look %.1f ms and world %.1f ms each of %d, director %.3f ms per frame, %.2f ms at most",
                      costs.steps * 1e3 / Double(max(counts.ticks, 1)), costs.looks * 1e3 / Double(max(counts.looks, 1)),
                      costs.worlds * 1e3 / Double(max(counts.looks, 1)), counts.looks, costs.updates * 1e3 / Double(max(counts.updates, 1)), costs.slowestUpdate * 1e3))
+        if waiting.contains(where: { $0 > 0 }) {
+            print("given way and still in the picture: \(waiting.max()!) limbs at most, \(waiting.reduce(0, +) / waiting.count) on average; that had to fade in it: \(Int(vanished.max()!)) units of limb at most, in \(vanished.filter { $0 > 0 }.count) of \(vanished.count) pictures")
+        }
         if !gpu.isEmpty {
             let sorted = gpu.sorted()
             print(String(format: "GPU at %dx%d: middle %.1f ms, ninetieth %.1f ms, most %.1f ms of %d frames", profile.width, profile.height, sorted[sorted.count / 2] * 1e3,

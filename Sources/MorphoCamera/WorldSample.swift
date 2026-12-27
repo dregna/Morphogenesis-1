@@ -109,8 +109,8 @@ public final class WorldObserver {
             points.append(contentsOf: outline.dropFirst(gone))
             var firstLit = 0
             if let night = organism.nightfall(on: branch) {
-                // Where it is more than half dark.
-                firstLit = branch.dusk > 0.5 ? points.count - first : min(max(Int(((night + 0.5 * Branch.duskReach) / step).rounded(.up)), 0), points.count - first)
+                // What has given way is let go of as soon as nobody looks, and the beginning of the rest is more than half dark then.
+                firstLit = branch.dusk > 0 ? points.count - first : min(max(Int(((night + 0.5 * Branch.duskReach) / step).rounded(.up)), 0), points.count - first)
             }
             let isDark = firstLit >= points.count - first
             let isGrowing = branch.velocity > 0 && branch.isLiving && !isDark

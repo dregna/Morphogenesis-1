@@ -75,8 +75,8 @@ final class LimbView {
         pieceBuffers.reduce(0) { $0 + $1.length } + (collars.map { $0.columns.buffer.length + $0.restColumns.buffer.length + $0.places.buffer.length } ?? 0)
     }
 
-    func choose(from limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, detail: Culling.Detail) {
-        culling.choose(from: limbs, frustum: frustum, frame: frame, detail: detail)
+    func choose(from limbs: ContiguousArray<NodeStore.Limb>, frustum: Frustum, frame: FrameUniforms, detail: Culling.Detail, departed: Departed = Departed()) {
+        culling.choose(from: limbs, frustum: frustum, frame: frame, detail: detail, departed: departed)
     }
 
     /// Decides on the draw calls and makes room for all they need.

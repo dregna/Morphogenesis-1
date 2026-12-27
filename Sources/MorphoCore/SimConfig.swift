@@ -233,8 +233,9 @@ public struct SimConfig: Codable, Equatable {
         // With three axes, each as stout as all that it bears together, one always looked like the trunk, and where that broke off like its foot.
         config.succession?.leaders = 4
         config.succession?.girth = 0.45
-        // What has grown stays, and the body grows on outward for ever. Only its oldest region, far behind, sinks into the dark.
-        config.succession?.dusk = 500
+        // What has grown stays, and the body grows on outward for ever. What is oldest is forgotten, but only so
+        // long after it has given way that whoever shows the body has had it out of the picture by then, see `Departed`.
+        config.succession?.dusk = 3000
         config.succession?.span = 2500
         // The lead passes on from limb to limb, each a great one and none a trunk, and it is settled early which side of a fork goes on.
         config.succession?.axisReach = 100
@@ -243,6 +244,7 @@ public struct SimConfig: Codable, Equatable {
         config.succession?.reach = 45
         config.succession?.outward = 0.35
         config.maxLiving = 9000
+        config.maxRetained = 24_000
         // The sheets that stand on stout limbs are younger here than in other lives, on average a quarter of their
         // lifespan and not half of it or more, and axes grow at half the pace. Spreading as
         // slowly, most would still be small. So they spread faster, are cheaper to lay down and to keep, and may become larger.

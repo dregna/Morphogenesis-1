@@ -31,10 +31,10 @@ enum ShaderLibrary {
     /// Within an application the resources lie beside its other ones, where the accessor that
     /// the package manager generates does not look.
     private static func directory() -> URL {
-        let name = "Morphogenesis_MorphoRender.bundle/Shaders"
-        if let url = Bundle.main.resourceURL?.appendingPathComponent(name),
-           FileManager.default.fileExists(atPath: url.path) { return url }
-        return Bundle.module.bundleURL.appendingPathComponent("Shaders")
+        let own = Bundle.main.resourceURL.flatMap { Bundle(url: $0.appendingPathComponent("Morphogenesis_MorphoRender.bundle")) }
+        // Newer package managers put the files into Contents/Resources of the bundle, older ones into the bundle itself. `resourceURL` knows both.
+        let bundle = own ?? Bundle.module
+        return (bundle.resourceURL ?? bundle.bundleURL).appendingPathComponent("Shaders")
     }
 
     static func make(device: MTLDevice, appending extra: String = "") throws -> MTLLibrary {

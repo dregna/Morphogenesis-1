@@ -11,6 +11,8 @@ let package = Package(
         .target(name: "MorphoLive", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender"]),
         .executableTarget(name: "Morphogenesis", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
         .executableTarget(name: "morpho-tool", dependencies: ["MorphoCore", "MorphoCamera", "MorphoRender", "MorphoLive"]),
+        // The infinite world: lines by one law at every size. Needs none of the above.
+        .executableTarget(name: "Infinity", resources: [.copy("Shaders")]),
         // Lives that several of the test targets watch.
         .target(name: "TestLives", dependencies: ["MorphoCore"], path: "Tests/TestLives"),
         .testTarget(name: "MorphoCoreTests", dependencies: ["MorphoCore", "TestLives"], resources: [.copy("Fixtures")]),

@@ -1,0 +1,8 @@
+import Foundation
+import ImageIO
+import CoreGraphics
+// differ <a> <b> <out.jpg> [gain] : where two pictures differ
+let a = CommandLine.arguments; func load(_ p: String) -> ([UInt8], Int, Int) { let i = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil)!, 0, nil)!; var b = [UInt8](repeating: 0, count: i.width * i.height * 4); CGContext(data: &b, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height)); return (b, i.width, i.height) }
+let (x, w, h) = load(a[1]), (y, _, _) = load(a[2]), k = a.count > 4 ? Int(a[4])! : 4; var z = [UInt8](repeating: 0, count: x.count), s = 0; for i in x.indices { let d = abs(Int(x[i]) - Int(y[i])); s += i % 4 < 3 ? d : 0; z[i] = UInt8(min(255, d * k)) }; print("mean difference", Double(s) / Double(w * h * 3))
+let c = CGContext(data: &z, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, o = CGContext(data: nil, width: 1400, height: 1400 * h / w, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!; o.interpolationQuality = .high; o.draw(c.makeImage()!, in: CGRect(x: 0, y: 0, width: 1400, height: 1400 * h / w))
+let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[3]) as CFURL, "public.jpeg" as CFString, 1, nil)!; CGImageDestinationAddImage(d, o.makeImage()!, nil); CGImageDestinationFinalize(d)

@@ -1,0 +1,13 @@
+*.bin
+*.body
+*.app/
+tmp/
+tries/
+work/
+state/
+out/
+grow/first-version/
+meristem/run
+skin/run
+wireframe/run
+vessels/vessels

@@ -1,0 +1,6 @@
+// Mean brightness of two pictures and how far apart they are.
+import Foundation
+import ImageIO
+import CoreGraphics
+func load(_ p: String) -> ([UInt8], Int, Int) { let i = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil)!, 0, nil)!; var b = [UInt8](repeating: 0, count: i.width * i.height * 4); CGContext(data: &b, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height)); return (b, i.width, i.height) }
+let a = load(CommandLine.arguments[1]), b = load(CommandLine.arguments[2]); var s = 0.0, ma = 0.0, mb = 0.0; for i in 0..<a.0.count where i % 4 != 3 { let x = Double(a.0[i]), y = Double(b.0[i]); s += (x - y) * (x - y); ma += x; mb += y }; let n = Double(a.0.count / 4 * 3); var bins = [Double](repeating: 0, count: 8), num = bins; for i in 0..<a.0.count where i % 4 != 3 { let y = Double(b.0[i]), k = Int(y / 32); bins[k] += (Double(a.0[i]) - y) * (Double(a.0[i]) - y); num[k] += 1 }; print("rms by brightness of the second", (0..<8).map { ((bins[$0] / max(num[$0], 1)).squareRoot() * 10).rounded() / 10 }); print("means", ma / n, mb / n, "rms difference", (s / n).squareRoot())

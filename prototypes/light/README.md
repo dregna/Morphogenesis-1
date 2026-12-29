@@ -1,0 +1,10 @@
+# Light: a path tracer for living tissue
+`Light.swift` + `Light.metal` (compiled at run time). Build with ABSOLUTE paths, or the shader is not found:
+`swiftc -O -suppress-warnings /abs/prototypes/light/Light.swift /abs/your/main.swift -o /abs/your/run`
+See `test/main.swift` for a whole example. Do not edit these two files: copy them into your own folder if you need changes.
+- `Light(width:height:)`; `add(Body) -> Int` triangle mesh from GPU or CPU buffers: `place`, `normal` packed float3; `corner` packed uint3; per vertex `flesh` float4 = colour the tissue should have (0..0.985) and w = how far light wanders in it, in scene units; `glow` float4 = light given off inside at every scattering (rgb, small: 0.001..0.3) and w = how much thin-film colour the wet skin has (0..1). `kind` 0 tissue (closed surface, outward winding), 1 lamp (its glow.rgb is the radiance), 2 solid, not translucent. `add(b, as: n)` replaces mesh n (rebuild 9 M triangles: well under a second).
+- `place([Placed])` instances: transform, tint (rgb times flesh, w times glow), mesh number. Call again after changing meshes. One level of instances.
+- `scene`: `look(from:at:)`, `focal` (2.4 = 45 degrees high), `lens` radius and `focus` distance for depth of field, `film` nanometres (300-500), `rough`, `coat` (refractive index), `haze` + `hazeTint`, `skyLow/High`, `bounces`, `wander` (most steps inside tissue). `lamps`: balls with radiance; light.w 0 = not seen by the camera. `print`: exposure, bloom, contrast, colour, edge.
+- `render(samples:calm:seed:)`: calm 0-5 passes of grain removal (use few; 0 for stills with 512+ paths; vary seed by frame). `save("x.png")`, `Light.Film(path, width:, height:, fps:, megabits:)`, `.add(l.image())`, `.end()`.
+Measured, alone on the machine: 3840x2160 full of tissue, 9 M triangles: 45 ms at 1 path a pixel, 1.05 s at 64. Checked: white tissue in white light stays white (light is conserved).
+Tips: a mean free path (flesh.w) of 1-5 % of the body's thin parts reads as wax/jelly; back light and light from within make tissue live; keep key light soft and from the side; dark, not black, surroundings; low exposure washes nothing out.

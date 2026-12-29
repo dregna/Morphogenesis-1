@@ -1,0 +1,8 @@
+import Foundation
+import ImageIO
+import CoreGraphics
+// pulse <folder> <from> <to> <beat in pictures> : how strongly each piece of the picture brightens and darkens with the heart (part of its mean), and when
+let a = CommandLine.arguments, lo = Int(a[2])!, hi = Int(a[3])!, T = Double(a[4])!, nx = 16, ny = 9; var s = [[Double]](repeating: [], count: nx * ny)
+for i in lo..<hi { let p = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(URL(fileURLWithPath: String(format: "%@/%05d.png", a[1], i)) as CFURL, nil)!, 0, nil)!; var b = [UInt8](repeating: 0, count: nx * ny * 4); let c = CGContext(data: &b, width: nx, height: ny, bitsPerComponent: 8, bytesPerRow: nx * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!; c.interpolationQuality = .high; c.draw(p, in: CGRect(x: 0, y: 0, width: nx, height: ny)); for k in 0..<nx * ny { s[k].append(Double(b[k * 4]) * 0.3 + Double(b[k * 4 + 1]) * 0.6 + Double(b[k * 4 + 2]) * 0.1) } }
+var amp: [Double] = []; for y in 0..<ny { var line = ""; for x in 0..<nx { let v = s[y * nx + x], m = v.reduce(0, +) / Double(v.count); var c = 0.0, d = 0.0; for (i, q) in v.enumerated() { let w = 2 * Double.pi * Double(i) / T; c += (q - m) * cos(w); d += (q - m) * sin(w) }; let r = 2 * (c * c + d * d).squareRoot() / Double(v.count) / m; amp.append(r); line += String(format: "%4.1f", r * 100) }; print(line) }
+amp.sort(); print("part of brightness that goes with the heart, percent: middle", amp[amp.count / 2] * 100, "largest", amp.last! * 100); let all = (0..<hi - lo).map { i in s.reduce(0) { $0 + $1[i] } / Double(nx * ny) }; print("whole picture", all.enumerated().filter { $0.offset % 6 == 0 }.map { ($0.element * 10).rounded() / 10 })
